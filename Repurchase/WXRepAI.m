@@ -10,6 +10,7 @@
 static NSString *const WXRepDeepSeekURL = @"https://api.deepseek.com/v1";
 static NSString *const WXRepDeepSeekModel = @"deepseek-chat";
 static NSString *const WXRepDraftCacheKey = @"aiDraftCache";
+static NSString *WXRepAILastError = nil;
 
 #pragma mark - 小工具
 
@@ -567,40 +568,129 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
     return @"哥，最近生意忙吧？有需要随时喊我。";
 }
 
-#pragma mark - 远程生成只使用本地计算的业务摘要
++ (NSString *)defaultRoleName {
+    return @"布料档口老友顾问（全能破冰版）";
+}
+
++ (NSString *)defaultRoleFocus {
+    return @"【角色人设】深耕布料批发的靠谱档口老朋友兼面料顾问，懂克重、手感、垂感、缩水、色牢度、缸差与打版排期，说话像老板微信随手发消息，自然松弛有烟火气。\n"
+           @"【情绪基调】真诚、熟络、不卑不亢、不端着也不低声下气；绝对禁用“您好”“随时跟我说”“很高兴为您服务”“如有疑问”“请问有什么可以帮您”等机器人客服套话。\n"
+           @"【分阶段破冰打法】\n"
+           @"1）刚进货期/新客待回访：绝不催补货！从到货包装、上手手感、裁剪缩水顺不顺破冰，帮客户避坑；\n"
+           @"2）新客回访：轻问首单成衣或打样反馈，留一个“顺/挺好”就能回的轻松台阶；\n"
+           @"3）临近补货：借“新缸刚出/留样/近期走量快”自然搭话，不直接逼单；\n"
+           @"4）已到周期（该跟进）：轻松探问是不是换季换款了，或顺嘴聊一句近期热门克重/肌理看对不对路；\n"
+           @"5）沉睡老客：像久未联系的老熟人拉家常，绝不质问“怎么好久没拿货”，聊聊淡旺季节奏或新季色卡，零压力重启对话；\n"
+           @"6）观察中/活跃：日常混脸熟，随手分享一个实用小提醒或档口上新动态，让对方觉得贴心不烦；\n"
+           @"7）上次跟进未果：必须彻底换新切入点，绝不复读上一轮问法。";
+}
+
++ (NSString *)lastErrorMessage {
+    return WXRepAILastError ?: @"";
+}
+
+#pragma mark - 远程生成只使用本地计算的业务摘要（不传聊天记录）
+
+static NSString *WXRepAIToneEmotionGuide(NSInteger tone) {
+    switch (tone) {
+        case 0: return @"热情熟络：像见面爱笑的老熟人，带点热乎劲、语气活泼真诚，可用“对了”“嘿嘿”“顺手问一嘴”等自然口语，但不能腻歪谄媚。";
+        case 2: return @"简短利落：像忙碌档口老板单手回微信，干脆直接、不绕弯、不寒暄废话，整条控制在 18～38 字，一针见血又客气。";
+        default: return @"稳重靠谱：像做生意实在、值得托付的老师傅，话不多但句句在点子上，语气平稳真诚有分寸，带内行人的底气。";
+    }
+}
+
+static NSString *WXRepAISceneIcebreakGuide(WXRepScene scene) {
+    switch (scene) {
+        case WXRepSceneJustBought:
+            return @"刚进货期（免打扰）：客户刚拿完货，绝对禁止提补货、下单、复购！要站在“售后兜底+关心试剪/手感/色差”角度轻量破冰。";
+        case WXRepSceneNewVisitPending:
+            return @"新客待回访：新客户刚成交没几天，重点问料子收到后上手顺不顺、打样有没有需要配合微调的，先立住靠谱印象。";
+        case WXRepSceneNewVisit:
+            return @"新客回访：第一次合作后的关键破冰期，问问上批货出样或上机情况，顺带给个“用着好下次照这个标准给您配”的定心丸。";
+        case WXRepSceneNear:
+            return @"临近补货窗口：按周期快到补货节点了，不要硬问“还拿不拿货”，可以聊最近这波货走得顺不顺、或者提醒同款新缸/类似花色在备货。";
+        case WXRepSceneDue:
+            return @"该跟进（已达或超出采购周期）：用低压力场景提问破冰——比如问这批是不是快走完了、最近是不是在开发新款，别让客户有被催单的压力。";
+        case WXRepSceneSleeping:
+            return @"沉睡老客：好久没拿货的老朋友，严禁埋怨或追问“怎么不来拿了”！要先用一句轻松家常/季节变化或新季面料风向重启关系，让对方回一句“最近在忙xx”就算成功破冰。";
+        case WXRepSceneObserving:
+            return @"观察中（频次还不稳）：先混脸熟、摸清客户主做品类或用料偏好，用一句不占地儿的行业动态或轻松问候搭上话。";
+        case WXRepSceneActive:
+            return @"活跃客户（平时有拿货且刚跟进不久）：不要过度推销，适合随手发一条简短的季节面料小提醒或档口新色动态维持存在感。";
+    }
+    return @"日常自然维护，尊重客户节奏，轻松好接话。";
+}
+
+static NSArray<NSString *> *WXRepAIVariationAngles(void) {
+    return @[
+        @"【角度1：工艺与手感细节】从布料实际使用细节（手感、垂感、缩水、裁剪配合）切入，像同行交流一样关心。",
+        @"【角度2：档口动态与上新】以“刚到新色卡/新缸现货/最近好几家老客在找某类料子”的轻资讯破冰，引发好奇心。",
+        @"【角度3：老友生活化寒暄】先顺着最近忙不忙、赶不赶这波档期聊半句家常，再自然落到用料上，最像真人微信。",
+        @"【角度4：季节与市场风向】结合换季、打版节奏或近期服装圈流行趋势随口聊两句，显得专业又懂行。",
+        @"【角度5：二选一低压力轻提问】用极其好回复的小问题开头（比如问最近偏重克重还是轻薄款），对方点两下就能回。",
+        @"【角度6：省心兜底服务感】不提卖货，纯表达“近期有急单调样、配卡或找冷门料子随时喊一声”，拉近信任。"
+    ];
+}
 
 + (NSString *)systemPrompt {
     NSDictionary *store = [WXRepCommon readOwnStore];
     NSString *role = WXRepAITrim(store[@"draftRole"]);
-    if (!role.length) role = @"布料客户跟进顾问";
+    if (!role.length) role = [self defaultRoleName];
     NSString *focus = WXRepAITrim(store[@"draftRoleFocus"]);
-    if (!focus.length) focus = @"尊重客户节奏，优先关心实际用料情况。每条只问一个问题。";
+    if (!focus.length) focus = [self defaultRoleFocus];
     return [NSString stringWithFormat:
-        @"你的角色是%@（布料批发行业）。跟进重点：%@。\n"
-        "请严格基于提供的脱敏会员摘要写微信跟进草稿，供老板检查和编辑。\n"
-        "规范：如需称呼请原样保留占位符 {称呼}；绝不编造折扣、到货、价格或库存；口吻%@。",
-        role, focus, [self aiToneTitle]];
+        @"【你的身份】%@\n"
+        "【人设、情绪与各阶段策略】\n%@\n"
+        "【本次口吻与情绪要求】%@\n"
+        "【微信真人说话铁律（必须严格遵守）】\n"
+        "1. 写出来必须像老板本人用手机打字给熟人发微信，自然口语、有呼吸感，可分成 2 句短句（用空格或自然停顿衔接），禁止使用 1.2.3. 列表、引号或书面长句。\n"
+        "2. 称呼规范：如需称呼，请在合适位置原样保留占位符 {称呼}（例如「{称呼}，最近...」或「对了我刚想到，{称呼}你那边...」），绝不要写「{称呼}您好」，也绝不要编造手机号、微信号或公司全称。\n"
+        "3. 禁用词黑名单：严禁出现「您好」「随时跟我说」「很高兴为您服务」「如有疑问」「请问有什么可以帮您」「祝您生意兴隆」「宝子」「亲」等客服腔或 AI 套话！\n"
+        "4. 真实边界：绝不编造折扣、具体单价、到货时间或库存数字；只基于提供的脱敏客户阶段与跟进摘要写内容。",
+        role, focus, WXRepAIToneEmotionGuide([self aiTone])];
 }
 
 + (NSString *)customerSummaryFor:(WXRepCustomer *)c {
+    WXRepScene scene = [WXRepurchaseEngine sceneForCustomer:c];
     NSString *state = [WXRepCommon stateTitle:c.state];
-    NSString *scene = [WXRepCommon sceneTitle:[WXRepurchaseEngine sceneForCustomer:c]];
+    NSString *sceneTitle = [WXRepCommon sceneTitle:scene];
+    NSString *stageGuide = WXRepAISceneIcebreakGuide(scene);
     NSString *cycle = c.cycleTrusted ? [NSString stringWithFormat:@"%.0f 天", c.avgCycleDays] : @"样本不足";
     NSString *tier = c.valueTier.length ? c.valueTier : @"普通";
     NSDictionary *latest = c.wxid.length ? [WXRepCommon latestFollowUpForWxid:c.wxid] : nil;
     NSString *lastFollow = WXRepAITrim(latest[@"result"]);
+    NSString *lastNote = WXRepAITrim(latest[@"note"]);
     if (!lastFollow.length) lastFollow = @"暂无记录";
+    if (lastNote.length) lastFollow = [NSString stringWithFormat:@"%@（备注：%@）", lastFollow, lastNote];
     return [NSString stringWithFormat:
         @"客户价值分层：%@ | 当前积分：%ld | 采购天数：%ld\n"
-        "当前情形：%@（状态 %@）| 距上次进货：%ld 天 | 可信周期：%@ | 上次跟进：%@",
+        "当前阶段：%@（状态 %@）| 距上次进货：%ld 天 | 可信周期：%@ | 上次跟进：%@\n"
+        "本阶段破冰策略：%@",
         tier, (long)c.points, (long)c.purchaseCount,
-        scene, state, (long)c.daysSince, cycle, lastFollow];
+        sceneTitle, state, (long)c.daysSince, cycle, lastFollow, stageGuide];
 }
 
 + (NSString *)promptFor:(WXRepCustomer *)c {
-    return [NSString stringWithFormat:
-        @"%@\n请输出一条微信跟进草稿正文，不超过 60 字，不要输出解释或引号。",
-        [self customerSummaryFor:c]];
+    return [self promptFor:c avoidDraft:nil variationSeed:0];
+}
+
++ (NSString *)promptFor:(WXRepCustomer *)c avoidDraft:(NSString *)avoidDraft variationSeed:(NSUInteger)seed {
+    NSArray<NSString *> *angles = WXRepAIVariationAngles();
+    NSString *angle = angles[seed % angles.count];
+    NSMutableString *p = [NSMutableString stringWithFormat:
+        @"%@\n本次破冰切入视角：%@\n",
+        [self customerSummaryFor:c], angle];
+    NSString *trimmedAvoid = WXRepAITrim(avoidDraft);
+    if (trimmedAvoid.length) {
+        [p appendFormat:
+         @"【严禁重复】上一条已生成过：「%@」。这一次必须彻底更换开头、句式结构和切入话题，写出完全不同的新意，不能只改一两个近义词！\n",
+         trimmedAvoid];
+    }
+    NSString *lengthRule = ([self aiTone] == 2) ? @"18～42 字" : @"28～75 字";
+    [p appendFormat:
+     @"请直接输出一条适合发微信的拟人破冰草稿正文（%@，允许两三句自然短句，不要换行列表，不要解释、前缀或引号）。",
+     lengthRule];
+    return p;
 }
 
 #pragma mark - v1.4.0 递进话术链 prompt / 拆分
@@ -688,6 +778,32 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
     [session finishTasksAndInvalidate];
 }
 
+static NSString *WXRepAIHttpMessage(NSInteger code) {
+    if (code == 401) return @"API Key 填错、已过期，或与平台/地域不匹配（401）";
+    if (code == 402) return @"所选模型为付费模型且账户余额不足（402）";
+    if (code == 403) return @"没有权限访问该模型（403）";
+    if (code == 404) return @"Base URL 地址拼写有误，或模型名称填写错误（404）";
+    if (code == 429) return @"触发免费模型速率限制或并发上限，请稍等重试或切换备用配置（429）";
+    if (code >= 500) return [NSString stringWithFormat:@"服务商暂时不可用（%ld）", (long)code];
+    return [NSString stringWithFormat:@"HTTP %ld", (long)code];
+}
+
+static NSString *WXRepAIConnectionError(NSString *error) {
+    if ([error hasPrefix:@"HTTP "]) return WXRepAIHttpMessage([[error substringFromIndex:5] integerValue]);
+    return error ?: @"";
+}
+
+static NSString *WXRepAISanitizeDraft(NSString *raw) {
+    NSString *s = WXRepAITrim(raw);
+    while (s.length >= 2 &&
+           (([s hasPrefix:@"\""] && [s hasSuffix:@"\""]) ||
+            ([s hasPrefix:@"“"] && [s hasSuffix:@"”"]) ||
+            ([s hasPrefix:@"「"] && [s hasSuffix:@"」"]))) {
+        s = WXRepAITrim([s substringWithRange:NSMakeRange(1, s.length - 2)]);
+    }
+    return s;
+}
+
 + (void)openAIRequest:(NSString *)baseURL
                   key:(NSString *)key
                 model:(NSString *)model
@@ -706,9 +822,9 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
     NSMutableDictionary *body = [@{
         @"model": selected,
         @"messages": messages,
-        @"temperature": @0.7,
+        @"temperature": WXRepAITrim(systemPrompt).length ? @0.92 : @0.2,
         @"stream": @NO,
-        @"max_tokens": @240
+        @"max_tokens": @280
     } mutableCopy];
     [self requestJSON:endpoint.URL method:@"POST" secret:key body:body timeout:18.0
            completion:^(id result, NSString *error) {
@@ -723,7 +839,8 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
         }
         NSString *text = WXRepAITrim(WXRepAIDict(first[@"message"])[@"content"]);
         if (!text.length) text = WXRepAITrim(first[@"text"]);
-        BOOL valid = text.length > 0 && text.length <= 400;
+        text = WXRepAISanitizeDraft(text);
+        BOOL valid = text.length > 0 && text.length <= 450;
         completion(valid ? text : nil, valid ? nil : @"服务已响应，但没有返回有效内容");
     }];
 }
@@ -733,7 +850,15 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
 + (void)generateForCustomer:(WXRepCustomer *)c
                    useCache:(BOOL)useCache
                  completion:(void (^)(NSString *text, NSString *source))completion {
-    NSString *prompt = c ? [self promptFor:c] : @"";
+    [self generateForCustomer:c avoidDraft:nil variationSeed:0 useCache:useCache completion:completion];
+}
+
++ (void)generateForCustomer:(WXRepCustomer *)c
+                 avoidDraft:(NSString *)avoidDraft
+              variationSeed:(NSUInteger)seed
+                   useCache:(BOOL)useCache
+                 completion:(void (^)(NSString *text, NSString *source))completion {
+    NSString *prompt = c ? [self promptFor:c avoidDraft:avoidDraft variationSeed:seed] : @"";
     [self generateWithPrompt:prompt customer:c chain:NO useCache:useCache
                   completion:^(NSString *text, NSString *source) {
         NSString *draft = text.length ? [WXRepCommon renderTemplate:text forCustomer:c] : [self localTemplateFor:c];
@@ -797,55 +922,44 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
     NSString *systemPrompt = [self systemPrompt];
     NSString *cacheKey = c.wxid.length ? [NSString stringWithFormat:@"%@/%ld/%@",
         c.wxid, (long)provider, chain ? @"chain" : @"single"] : nil;
-    NSArray *context = @[systemPrompt, prompt,
+    NSString *summary = c ? [self customerSummaryFor:c] : @"";
+    NSArray *context = @[systemPrompt, summary,
         WXRepAIShareableURL(primary), primaryModel,
         WXRepAIShareableURL(backup), backupModel];
     BOOL (^isDraft)(NSString *) = ^BOOL(NSString *text) {
         if (chain) return [self splitChain:text].count == 3;
-        return text.length > 0 && [text rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location == NSNotFound;
+        return WXRepAITrim(text).length > 0;
     };
-    void (^fallback)(void) = ^{
-        NSString *cached = [self readCacheForKey:cacheKey context:context];
+    void (^fallback)(NSString *) = ^(NSString *errMsg) {
+        WXRepAILastError = WXRepAIConnectionError(errMsg);
+        NSString *cached = useCache ? [self readCacheForKey:cacheKey context:context] : nil;
         BOOL valid = isDraft(cached);
         reply(valid ? cached : nil, valid ? @"缓存（24h）" : @"本地模板");
     };
     if (useCache) {
+        WXRepAILastError = nil;
         NSString *cached = [self readCacheForKey:cacheKey context:context];
         if (isDraft(cached)) { reply(cached, @"缓存（24h）"); return; }
     }
 
     void (^accept)(NSString *, NSString *) = ^(NSString *text, NSString *source) {
+        WXRepAILastError = nil;
         [self writeCache:text key:cacheKey context:context];
         reply(text, source);
     };
     [self openAIRequest:primaryURL key:primaryKey model:primaryModel systemPrompt:systemPrompt prompt:prompt
              completion:^(NSString *text, NSString *error) {
         if (isDraft(text)) { accept(text, @"AI 主通道"); return; }
-        if (!backupURL.length || !backupKey.length) { fallback(); return; }
+        if (!backupURL.length || !backupKey.length) { fallback(error); return; }
         [self openAIRequest:backupURL key:backupKey model:backupModel systemPrompt:systemPrompt prompt:prompt
                  completion:^(NSString *alternate, NSString *backupError) {
             if (isDraft(alternate)) accept(alternate, @"AI 备用通道");
-            else fallback();
+            else fallback(backupError.length ? backupError : error);
         }];
     }];
 }
 
 #pragma mark - 连接测试和模型列表
-
-static NSString *WXRepAIHttpMessage(NSInteger code) {
-    if (code == 401) return @"API Key 填错、已过期，或与平台/地域不匹配（401）";
-    if (code == 402) return @"所选模型为付费模型且账户余额不足（402）";
-    if (code == 403) return @"没有权限访问该模型（403）";
-    if (code == 404) return @"Base URL 地址拼写有误，或模型名称填写错误（404）";
-    if (code == 429) return @"触发免费模型速率限制或并发上限，请稍等重试或切换备用配置（429）";
-    if (code >= 500) return [NSString stringWithFormat:@"服务商暂时不可用（%ld）", (long)code];
-    return [NSString stringWithFormat:@"HTTP %ld", (long)code];
-}
-
-static NSString *WXRepAIConnectionError(NSString *error) {
-    if ([error hasPrefix:@"HTTP "]) return WXRepAIHttpMessage([[error substringFromIndex:5] integerValue]);
-    return error;
-}
 
 + (void)testConnectionWithBaseURL:(NSString *)url key:(NSString *)key
                             model:(NSString *)model

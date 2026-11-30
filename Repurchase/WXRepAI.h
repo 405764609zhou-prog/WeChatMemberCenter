@@ -50,6 +50,20 @@
                    useCache:(BOOL)useCache
                  completion:(void (^)(NSString *text, NSString *source))completion;
 
+// 支持传入要避开的上一条草稿与轮换序号，防止「换一句」重复同一句式
++ (void)generateForCustomer:(WXRepCustomer *)c
+                 avoidDraft:(NSString *)avoidDraft
+              variationSeed:(NSUInteger)seed
+                   useCache:(BOOL)useCache
+                 completion:(void (^)(NSString *text, NSString *source))completion;
+
+// 最近一次请求失败的可读报错（如 401/402/404/429），供界面给出具体定位提示
++ (NSString *)lastErrorMessage;
+
+// 默认角色名称与全面的人设/情绪/8阶段破冰规则
++ (NSString *)defaultRoleName;
++ (NSString *)defaultRoleFocus;
+
 // 本地模板兜底（永远有结果）
 + (NSString *)localTemplateFor:(WXRepCustomer *)c;
 

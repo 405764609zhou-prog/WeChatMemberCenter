@@ -204,6 +204,8 @@ static void WXRepPresentAlert(UIView *from, UIAlertController *ac) {
 @interface WXRepStack : UIScrollView
 @property (nonatomic, strong) NSMutableArray *items;
 - (void)add:(UIView *)v height:(CGFloat)h gap:(CGFloat)g;
+- (void)setHeight:(CGFloat)h forView:(UIView *)v;
+- (CGFloat)totalHeight;
 @end
 
 @implementation WXRepStack
@@ -221,6 +223,28 @@ static void WXRepPresentAlert(UIView *from, UIAlertController *ac) {
     [_items addObject:@[v, @(h), @(g)]];
     [self addSubview:v];
     [self setNeedsLayout];
+}
+- (void)setHeight:(CGFloat)h forView:(UIView *)v {
+    if (!v) return;
+    for (NSUInteger i = 0; i < _items.count; i++) {
+        NSArray *it = _items[i];
+        if (it[0] == v) {
+            if (fabs([it[1] doubleValue] - h) > 0.5) {
+                _items[i] = @[v, @(h), it[2]];
+                [self setNeedsLayout];
+            }
+            return;
+        }
+    }
+}
+- (CGFloat)totalHeight {
+    CGFloat y = 6;
+    for (NSArray *it in _items) {
+        UIView *v = it[0];
+        if (v.hidden) continue;
+        y += [it[1] doubleValue] + [it[2] doubleValue];
+    }
+    return y + 16;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -251,9 +275,15 @@ static void WXRepPresentAlert(UIView *from, UIAlertController *ac) {
 @implementation WXRepPaddedBox
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGRect f = CGRectMake(10, 6, self.bounds.size.width - 20, self.bounds.size.height - 12);
+    CGRect f = CGRectMake(12, 8, MAX(0, self.bounds.size.width - 24), MAX(0, self.bounds.size.height - 16));
     for (UIView *v in self.subviews) {
         if (!CGRectEqualToRect(v.frame, f)) v.frame = f;
+        if ([v isKindOfClass:[UIButton class]]) {
+            UILabel *tl = ((UIButton *)v).titleLabel;
+            if (tl && fabs(tl.preferredMaxLayoutWidth - f.size.width) > 0.5) {
+                tl.preferredMaxLayoutWidth = f.size.width;
+            }
+        }
     }
 }
 @end
@@ -374,6 +404,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
 @property (nonatomic, strong) NSString *aiText;          // v1.2.0 AI 生成的话术（兼容旧逻辑）
 @property (nonatomic, strong) NSString *aiSource;        // 来源标注：AI 主通道 / 缓存 / 本地模板
 @property (nonatomic, assign) BOOL aiLoading;
+@property (nonatomic, assign) NSUInteger aiVariationSeed;
 @property (nonatomic, copy) NSString *selectedLocalScript;
 @property (nonatomic, strong) NSArray<NSString *> *shownScripts; // 当前三条已渲染话术（复制/采用用原文）
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *editedDrafts;
@@ -682,7 +713,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
         [stack add:followStatus height:42 gap:4];
         UIView *aiHeader = [UIView new];
         aiHeader.tag = 8456;
-        UILabel *aiTitle = [WXRepTheme label:@"AI 草稿" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
+        UILabel *aiTitle = [WXRepTheme label:@"AI 草稿（长按直接复制）" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
         aiTitle.tag = 8457;
         [aiHeader addSubview:aiTitle];
         UIButton *aiAction = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -695,7 +726,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
         [aiAction addTarget:self action:@selector(onAIAction) forControlEvents:UIControlEventTouchUpInside];
         [aiHeader addSubview:aiAction];
         [stack add:aiHeader height:44 gap:2];
-        UILabel *source = [WXRepTheme label:@"本地话术" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
+        UILabel *source = [WXRepTheme label:@"本地话术（长按直接复制）" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
         source.tag = 8453;
 
         NSMutableArray<UIButton *> *draftButtons = [NSMutableArray array];
@@ -705,10 +736,11 @@ static NSString *WXRepQueueAction(WXRepState state) {
             draft.tag = i;
             draft.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
             draft.titleLabel.adjustsFontForContentSizeCategory = YES;
-            draft.titleLabel.numberOfLines = 5;
-            draft.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+            draft.titleLabel.numberOfLines = 0;
+            draft.titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
             draft.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-            draft.accessibilityHint = @"打开编辑器后可复制";
+            draft.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+            draft.accessibilityHint = @"轻点编辑，长按直接复制";
             draft.accessibilityIdentifier = i == 0 ? @"follow-up-draft" : @"follow-up-ai-draft";
             [draft setTitleColor:[WXRepTheme ink] forState:UIControlStateNormal];
             [draft setTitleColor:[WXRepTheme ink2] forState:UIControlStateDisabled];
@@ -722,6 +754,11 @@ static NSString *WXRepQueueAction(WXRepState state) {
             box.layer.borderColor = [WXRepTheme line].CGColor;
             box.layer.borderWidth = 1.0;
             [box addSubview:draft];
+            UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc]
+                initWithTarget:self action:@selector(onLongPressDraft:)];
+            longPress.minimumPressDuration = 0.35;
+            longPress.cancelsTouchesInView = YES;
+            [box addGestureRecognizer:longPress];
             [stack add:box height:(i == 1 ? 82 : 94) gap:10];
             [draftButtons insertObject:draft atIndex:0];
             UIView *controls = [UIView new];
@@ -756,6 +793,27 @@ static NSString *WXRepQueueAction(WXRepState state) {
     return self;
 }
 
+- (void)updateDraftBoxHeightsForCardWidth:(CGFloat)cardW {
+    CGFloat pad = [WXRepTheme pad];
+    CGFloat rowWidth = cardW - 2 * pad;
+    CGFloat textWidth = MAX(120, rowWidth - 24);
+    WXRepStack *stack = (WXRepStack *)[[self viewWithTag:8201] viewWithTag:8206];
+    for (NSUInteger idx = 0; idx < self.draftButtons.count; idx++) {
+        UIButton *btn = self.draftButtons[idx];
+        UIView *box = [stack viewWithTag:8410 + (NSInteger)idx];
+        NSString *title = btn.enabled ? [btn titleForState:UIControlStateNormal]
+                                      : ([btn titleForState:UIControlStateDisabled] ?: [btn titleForState:UIControlStateNormal]);
+        UIFont *font = btn.titleLabel.font ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        CGRect measured = [(title ?: @"") boundingRectWithSize:CGSizeMake(textWidth, CGFLOAT_MAX)
+                                                       options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                                    attributes:@{NSFontAttributeName: font}
+                                                       context:nil];
+        CGFloat minH = (idx == 1 ? 82.0 : 94.0);
+        CGFloat targetH = MAX(minH, ceil(measured.size.height) + 26.0);
+        [stack setHeight:targetH forView:box];
+    }
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
@@ -765,9 +823,12 @@ static NSString *WXRepQueueAction(WXRepState state) {
     CGFloat inset = MAX(16, MAX(self.safeAreaInsets.top, self.safeAreaInsets.bottom));
     UIView *card = [self viewWithTag:8201];
     UILabel *name = (UILabel *)[card viewWithTag:8202];
+    WXRepStack *stack = (WXRepStack *)[card viewWithTag:8206];
     CGFloat nameWidth = MAX(0, cardW - pad - 76);
     CGFloat nameHeight = MAX(32, MIN(84, [name sizeThatFits:CGSizeMake(nameWidth, 84)].height));
-    CGFloat desiredHeight = 569 + nameHeight;
+    [self updateDraftBoxHeightsForCardWidth:cardW];
+    CGFloat contentTop = 68 + nameHeight;
+    CGFloat desiredHeight = contentTop + [stack totalHeight] + 68;
     CGFloat availableHeight = self.hostController ? h - self.safeAreaInsets.top - self.safeAreaInsets.bottom - 28
                                                   : h - 2 * inset;
     CGFloat cardH = MAX(0, MIN(availableHeight, desiredHeight));
@@ -788,14 +849,13 @@ static NSString *WXRepQueueAction(WXRepState state) {
     UIButton *close = (UIButton *)[card viewWithTag:8204];
     close.frame = CGRectMake(cardW - 66, 12, 54, 44);
 
-    WXRepStack *stack = (WXRepStack *)[card viewWithTag:8206];
-    CGFloat contentTop = 68 + nameHeight;
     stack.frame = CGRectMake(0, contentTop, cardW, MAX(0, cardH - contentTop - 68));
     CGFloat rowWidth = cardW - 2 * pad;
     CGFloat half = (rowWidth - 8) / 2.0;
+    CGFloat aiButtonW = 92.0;
     UIView *aiHeader = [stack viewWithTag:8456];
-    [aiHeader viewWithTag:8457].frame = CGRectMake(0, 0, half, 44);
-    [aiHeader viewWithTag:8454].frame = CGRectMake(half, 0, rowWidth - half, 44);
+    [aiHeader viewWithTag:8457].frame = CGRectMake(0, 0, MAX(0, rowWidth - aiButtonW), 44);
+    [aiHeader viewWithTag:8454].frame = CGRectMake(MAX(0, rowWidth - aiButtonW), 0, aiButtonW, 44);
 
     for (NSNumber *tag in @[@8455, @8458]) {
         UIView *row = [stack viewWithTag:tag.integerValue];
@@ -803,6 +863,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
         row.subviews.lastObject.frame = CGRectMake(half + 8, 0, half, 44);
     }
     [card viewWithTag:8601].frame = CGRectMake(pad, cardH - 58, rowWidth, 46);
+    [stack layoutIfNeeded];
 }
 
 - (void)reload {
@@ -849,13 +910,15 @@ static NSString *WXRepQueueAction(WXRepState state) {
     self.shownScripts = @[local ?: @"", self.aiText ?: @""];
     BOOL configured = [self hasAIConfiguration];
     BOOL failed = [self.aiSource isEqualToString:@"failed"];
+    NSString *lastErr = [WXRepAIService lastErrorMessage];
     for (NSUInteger index = 0; index < self.draftButtons.count; index++) {
         NSString *original = self.shownScripts[index];
         UIButton *button = self.draftButtons[index];
         NSString *draft = self.editedDrafts[@(index)] ?: [WXRepCommon renderTemplate:original forCustomer:self.customer];
         if (index == 1 && !original.length) {
-            draft = self.aiLoading ? @"正在生成草稿…" :
-                (failed ? @"生成失败，请重试" : (configured ? @"还没有生成草稿" : @"AI 未连接"));
+            if (self.aiLoading) draft = @"正在生成拟人破冰草稿…";
+            else if (failed) draft = lastErr.length ? [NSString stringWithFormat:@"生成失败：%@", lastErr] : @"生成失败，请重试";
+            else draft = configured ? @"还没有生成草稿" : @"AI 未连接";
         }
         [button setTitle:draft forState:UIControlStateNormal];
         [button setTitle:draft forState:UIControlStateDisabled];
@@ -866,10 +929,10 @@ static NSString *WXRepQueueAction(WXRepState state) {
     NSString *title = configured ? @"生成草稿" : @"去设置";
     if (self.aiLoading) title = @"生成中…";
     else if (failed) title = @"重试";
-    else if (self.aiText.length) title = @"";
+    else if (self.aiText.length) title = @"一键复制";
     [ai setTitle:title forState:UIControlStateNormal];
     ai.enabled = !self.aiLoading && title.length;
-    [(UILabel *)[card viewWithTag:8453] setText:@"本地话术"];
+    [(UILabel *)[card viewWithTag:8453] setText:@"本地话术（长按直接复制）"];
     UIButton *aiSwap = (UIButton *)[card viewWithTag:8502];
     UIButton *aiMore = (UIButton *)[card viewWithTag:8603];
     aiSwap.enabled = configured && !self.aiLoading && self.aiText.length;
@@ -878,11 +941,49 @@ static NSString *WXRepQueueAction(WXRepState state) {
     aiMore.alpha = aiMore.enabled ? 1 : 0.55;
     aiMore.menu = [self followUpMenuForDraft:1];
     ((UIButton *)[card viewWithTag:8602]).menu = [self followUpMenuForDraft:0];
+    CGFloat cardW = MIN(self.bounds.size.width - 28, 440);
+    if (cardW > 40) [self updateDraftBoxHeightsForCardWidth:cardW];
     [[card viewWithTag:8206] setNeedsLayout];
     [self setNeedsLayout];
 }
 
+- (void)copyDraftAtIndex:(NSUInteger)index {
+    if (index >= self.shownScripts.count) return;
+    NSString *original = self.shownScripts[index];
+    if (!original.length) return;
+    NSString *text = self.editedDrafts[@(index)] ?: [WXRepCommon renderTemplate:original forCustomer:self.customer];
+    if (!text.length) return;
+    [UIPasteboard generalPasteboard].string = text;
+    if (index == 0) {
+        self.selectedLocalScript = original;
+        WXRepScene scene = [WXRepurchaseEngine sceneForCustomer:self.customer];
+        [WXRepCommon bumpUseCountForScene:scene text:original];
+    }
+    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [haptic impactOccurred];
+    UIView *box = [[self viewWithTag:8201] viewWithTag:8410 + (NSInteger)index];
+    if (box) {
+        box.layer.borderColor = [WXRepTheme accent].CGColor;
+        box.layer.borderWidth = 2.0;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            box.layer.borderColor = [WXRepTheme line].CGColor;
+            box.layer.borderWidth = 1.0;
+        });
+    }
+    WXRepToast(@"已复制话术，去聊天框粘贴即可");
+}
+
+- (void)onLongPressDraft:(UILongPressGestureRecognizer *)gr {
+    if (gr.state != UIGestureRecognizerStateBegan) return;
+    NSInteger index = gr.view.tag - 8410;
+    if (index >= 0) [self copyDraftAtIndex:(NSUInteger)index];
+}
+
 - (void)onAIAction {
+    if (self.aiText.length && !self.aiLoading && ![self.aiSource isEqualToString:@"failed"]) {
+        [self copyDraftAtIndex:1];
+        return;
+    }
     if ([self hasAIConfiguration]) {
         [self generateDraftsUsingCache:!self.aiText.length && !self.aiSource.length];
         return;
@@ -972,11 +1073,16 @@ static NSString *WXRepQueueAction(WXRepState state) {
 - (void)generateDraftsUsingCache:(BOOL)useCache {
     if (self.aiLoading || ![self hasAIConfiguration]) return;
     self.aiLoading = YES;
+    if (!useCache) self.aiVariationSeed += 1;
+    NSString *previousDraft = useCache ? nil : (self.editedDrafts[@1] ?: self.aiText);
     [self refreshTemplates];
 
     __weak WXRepDetailPanel *weakSelf = self;
-    [WXRepAIService generateForCustomer:self.customer useCache:useCache
-         completion:^(NSString *draft, NSString *source) {
+    [WXRepAIService generateForCustomer:self.customer
+                             avoidDraft:previousDraft
+                          variationSeed:self.aiVariationSeed
+                               useCache:useCache
+                             completion:^(NSString *draft, NSString *source) {
         WXRepDetailPanel *strong = weakSelf;
         if (!strong) return;
         strong.aiLoading = NO;
@@ -992,7 +1098,10 @@ static NSString *WXRepQueueAction(WXRepState state) {
             strong.aiSource = source;
             [strong.editedDrafts removeObjectForKey:@1];
         } else {
+            if (!useCache) strong.aiText = @"";
             strong.aiSource = @"failed";
+            NSString *err = [WXRepAIService lastErrorMessage];
+            if (err.length) WXRepToast(err);
         }
         [strong refreshTemplates];
     }];
@@ -1034,8 +1143,11 @@ static NSString *WXRepQueueAction(WXRepState state) {
     __weak typeof(self) weakSelf = self;
     UIAction *favorite = [UIAction actionWithTitle:@"收藏当前草稿" image:[UIImage systemImageNamed:@"bookmark"]
         identifier:nil handler:^(UIAction *action) { [weakSelf adoptDraftAtIndex:index]; }];
-    if (index == 1) return [UIMenu menuWithTitle:@"AI 草稿" children:@[favorite]];
+    UIAction *copyAction = [UIAction actionWithTitle:@"复制当前草稿" image:[UIImage systemImageNamed:@"doc.on.doc"]
+        identifier:nil handler:^(UIAction *action) { [weakSelf copyDraftAtIndex:index]; }];
+    if (index == 1) return [UIMenu menuWithTitle:@"AI 草稿" children:@[favorite, copyAction]];
     NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
+    [actions addObject:copyAction];
     [actions addObject:[UIAction actionWithTitle:@"打开话术库" image:[UIImage systemImageNamed:@"text.book.closed"]
         identifier:nil handler:^(UIAction *action) { [weakSelf onOpenLibrary]; }]];
     [actions addObject:favorite];
@@ -2125,12 +2237,21 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     [self.focusField.heightAnchor constraintEqualToConstant:248].active = YES;
 
     UILabel *name = [WXRepTheme label:@"角色名称" font:[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline] color:UIColor.labelColor];
-    UILabel *focus = [WXRepTheme label:@"跟进重点" font:[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline] color:UIColor.labelColor];
-    for (UILabel *label in @[name, focus]) label.adjustsFontForContentSizeCategory = YES;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[name, self.nameField, focus, self.focusField]];
+    UILabel *focus = [WXRepTheme label:@"人设、情绪与各阶段破冰策略" font:[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline] color:UIColor.labelColor];
+    UILabel *guide = [WXRepTheme label:@"建议写清：① 角色身份 ② 情绪口吻与禁用套话 ③ 新客/临近/超周期/沉睡客户怎么破冰"
+                                  font:[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]
+                                 color:UIColor.secondaryLabelColor];
+    guide.numberOfLines = 0;
+    for (UILabel *label in @[name, focus, guide]) label.adjustsFontForContentSizeCategory = YES;
+    UIButton *resetPreset = [UIButton buttonWithType:UIButtonTypeSystem];
+    [resetPreset setTitle:@"一键填入内置「全阶段破冰老友模板」" forState:UIControlStateNormal];
+    resetPreset.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    [resetPreset addTarget:self action:@selector(applyDefaultPlaybook) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[name, self.nameField, focus, guide, self.focusField, resetPreset]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 8;
     [stack setCustomSpacing:20 afterView:self.nameField];
+    [stack setCustomSpacing:12 afterView:self.focusField];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     self.scroll = [UIScrollView new];
     self.scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
@@ -2172,6 +2293,11 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     if (!field.isFirstResponder || !field.selectedTextRange) return;
     CGRect caret = [field caretRectForPosition:field.selectedTextRange.end];
     [self.scroll scrollRectToVisible:CGRectInset([field convertRect:caret toView:self.scroll], 0, -16) animated:NO];
+}
+- (void)applyDefaultPlaybook {
+    self.nameField.text = [WXRepAIService defaultRoleName];
+    self.focusField.text = [WXRepAIService defaultRoleFocus];
+    WXRepToast(@"已填入内置全阶段破冰模板，点右上角保存即可生效");
 }
 - (void)saveRole {
     NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
@@ -2228,14 +2354,26 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
 - (void)chooseDraftRole {
     NSArray *roles = @[
-        @[@"布料客户跟进顾问", @"尊重客户节奏，先了解实际需求，每条只问一个问题。"],
-        @[@"新客售后", @"先确认用料感受和可能的问题，避免引导立即复购。"],
-        @[@"熟客补货", @"礼貌了解现有用料和补货时间，避免催促。"],
-        @[@"问价与看样", @"先询问一个关键规格或使用场景，避免承诺价格或库存。"],
-        @[@"老客回访", @"自然问候，了解近况，给客户保留轻松回复的空间。"]
+        @[[WXRepAIService defaultRoleName], [WXRepAIService defaultRoleFocus]],
+        @[@"新客首单破冰售后",
+          @"【角色人设】细心靠谱的面料老档口老板，刚合作完第一单最看重对方体验。\n"
+          @"【情绪基调】真诚实在、替客户着想、不带任何推销压迫感，禁用“您好”“随时跟我说”等客服腔。\n"
+          @"【各阶段破冰打法】刚收货先问包装和上手第一手感；进车间后轻问裁剪缩水/色差顺不顺；哪怕客户目前不缺货，也给个“有需要调样或补一点边料随时喊”的松弛感。"],
+        @[@"熟客周期补货唤醒",
+          @"【角色人设】配合很久的老搭档，说话直接不客套、自带老熟人默契。\n"
+          @"【情绪基调】松弛亲切、节奏轻快，多用“这几天”“对了”“顺手问一嘴”等口语。\n"
+          @"【各阶段破冰打法】临近周期提一嘴同款新缸色正或最近走货快；到周期了轻松探探是不是换新款、手头库存还有多少；如果客户忙没回复，下次换新品/花色/天气角度聊。"],
+        @[@"问价看样未下单跟进",
+          @"【角色人设】懂行不逼单的面料顾问，能帮服装客户算克重、成分和性价比。\n"
+          @"【情绪基调】专业平和、给台阶下、绝不追着问“考虑得怎么样了”。\n"
+          @"【各阶段破冰打法】先找一个轻切入点（比如问版师试样反馈、大货打算走什么定位或偏爱什么垂感/手感），给客户一个回复一两个字就能接上的话题。"],
+        @[@"沉睡老客温和重启",
+          @"【角色人设】好久没聚的老生意朋友，记挂老客但绝不抱怨。\n"
+          @"【情绪基调】温暖克制、零压力、像微信随口问候近况。\n"
+          @"【各阶段破冰打法】绝对禁止问“怎么这么久不来拿货”！可以从换季出新色卡、最近市场流行风向、或者随口关心一句“最近在忙什么新款”自然破冰。"]
     ];
-    UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"AI 跟进角色"
-        message:@"选一个预设，可以再改名称和跟进重点。" preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"AI 跟进角色与破冰人设"
+        message:@"选一个预设后可直接微调人设、情绪和各阶段破冰规则。" preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSArray *role in roles) {
         [picker addAction:[UIAlertAction actionWithTitle:role[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             dispatch_async(dispatch_get_main_queue(), ^{ [self editDraftRole:role]; });
@@ -2387,7 +2525,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         // section 4 mapped from display section 1
         if (ip.row == 0) {
             c.textLabel.text = @"跟进角色与重点";
-            c.detailTextLabel.text = [WXRepCommon readOwnStore][@"draftRole"] ?: @"布料客户跟进顾问";
+            c.detailTextLabel.text = [WXRepCommon readOwnStore][@"draftRole"] ?: [WXRepAIService defaultRoleName];
         } else if (ip.row == 1) {
             c.textLabel.text = @"表达口吻";
             c.detailTextLabel.text = [WXRepAIService aiToneTitle];

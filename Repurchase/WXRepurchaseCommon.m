@@ -613,10 +613,46 @@ static double WXRepNumSetting(NSString *key, double def) {
     [self writeOwnStore:d];
 }
 
+static NSString *WXRepFriendlySalutation(NSString *rawName) {
+    NSString *s = [rawName isKindOfClass:[NSString class]] ? rawName : @"";
+    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!s.length) return @"哥";
+    // 去掉连续 7 位及以上数字（手机号/固话/编号），避免把备注里的电话直接念出来
+    NSRegularExpression *phoneRe = [NSRegularExpression regularExpressionWithPattern:@"(?:\\+?86[-\\s]?)?\\d{7,}"
+                                                                           options:0 error:nil];
+    if (phoneRe) {
+        s = [phoneRe stringByReplacingMatchesInString:s options:0 range:NSMakeRange(0, s.length) withTemplate:@" "];
+    }
+    s = [s stringByReplacingOccurrencesOfString:@"®" withString:@" "];
+    s = [s stringByReplacingOccurrencesOfString:@"™" withString:@" "];
+    s = [s stringByReplacingOccurrencesOfString:@"©" withString:@" "];
+    NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@" ·•/|-—_()（）[]【】"];
+    NSArray<NSString *> *parts = [s componentsSeparatedByCharactersInSet:seps];
+    NSMutableArray<NSString *> *clean = [NSMutableArray array];
+    for (NSString *part in parts) {
+        NSString *t = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length) [clean addObject:t];
+    }
+    if (!clean.count) return @"老板";
+    if (clean.count == 1) return clean.firstObject;
+    NSArray<NSString *> *bizWords = @[@"纺织", @"布业", @"布行", @"面料", @"服饰", @"服装",
+                                      @"公司", @"商行", @"贸易", @"档口", @"客户", @"工厂", @"制衣", @"印花", @"柯桥"];
+    NSMutableArray<NSString *> *personCandidates = [NSMutableArray array];
+    for (NSString *part in clean) {
+        BOOL looksLikeBiz = NO;
+        for (NSString *kw in bizWords) {
+            if ([part containsString:kw]) { looksLikeBiz = YES; break; }
+        }
+        if (!looksLikeBiz) [personCandidates addObject:part];
+    }
+    if (personCandidates.count) return personCandidates.lastObject;
+    return clean.lastObject;
+}
+
 /// 变量化：只替换账户级稳定变量，值全部来自传入的客户对象（只读主数据）
 + (NSString *)renderTemplate:(NSString *)tpl forCustomer:(WXRepCustomer *)c {
     if (![tpl isKindOfClass:[NSString class]]) return @"";
-    NSString *name = c.name.length ? c.name : @"哥";
+    NSString *name = WXRepFriendlySalutation(c.name);
     NSString *days = [NSString stringWithFormat:@"%ld", (long)c.daysSince];
     NSString *meters = [NSString stringWithFormat:@"%ld", (long)c.meters];
     NSString *cycle = c.cycleTrusted
