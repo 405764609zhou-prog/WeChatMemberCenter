@@ -1,0 +1,7 @@
+Package: com.wxp.wechatpoints
+Name: WeChatMemberCenter
+Version: 0.18.13
+Architecture: iphoneos-arm
+Description: 会员账本、复购跟进与商城周榜。可选在线 AI 话术。
+Maintainer: local
+Section: Tweaks
