@@ -223,6 +223,8 @@ static void WXPopOrDismiss(UIViewController *vc) {
         self.editButtonItem
     ];
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"blk"];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 56;
 }
 
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
@@ -392,6 +394,8 @@ static void WXPopOrDismiss(UIViewController *vc) {
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
                                                       target:self action:@selector(addTemplate)];
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"tpl"];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 54;
 }
 
 - (void)back { WXPopOrDismiss(self); }
@@ -589,6 +593,8 @@ static void WXPopOrDismiss(UIViewController *vc) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 58;
     [self reloadGroups];
 }
 - (void)viewWillAppear:(BOOL)animated {
@@ -876,6 +882,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 58;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
@@ -955,6 +963,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 52;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.pwdField = [self makeFieldWithPlaceholder:@"新密码（至少 4 位）" secure:YES];
     self.confirmField = [self makeFieldWithPlaceholder:@"再次输入确认新密码" secure:YES];
@@ -1263,15 +1273,38 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         search.searchBar.placeholder = @"名称、标签或识别码";
         self.navigationItem.searchController = search;
         self.navigationItem.hidesSearchBarWhenScrolling = NO;
+        UIView *emptyBg = [UIView new];
+        UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:38 weight:UIImageSymbolWeightLight];
+        UIImageView *emptyIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.circle.badge.plus" withConfiguration:sym]];
+        emptyIcon.tag = 8803;
+        emptyIcon.tintColor = [UIColor secondaryLabelColor];
+        emptyIcon.contentMode = UIViewContentModeScaleAspectFit;
+
         self.customerEmptyLabel = [UILabel new];
         self.customerEmptyLabel.textAlignment = NSTextAlignmentCenter;
         self.customerEmptyLabel.textColor = [UIColor secondaryLabelColor];
-        self.customerEmptyLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        self.customerEmptyLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
         self.customerEmptyLabel.adjustsFontForContentSizeCategory = YES;
         self.customerEmptyLabel.numberOfLines = 0;
-        self.tableView.backgroundView = self.customerEmptyLabel;
+
+        UIStackView *emptyStack = [[UIStackView alloc] initWithArrangedSubviews:@[emptyIcon, self.customerEmptyLabel]];
+        emptyStack.translatesAutoresizingMaskIntoConstraints = NO;
+        emptyStack.axis = UILayoutConstraintAxisVertical;
+        emptyStack.alignment = UIStackViewAlignmentCenter;
+        emptyStack.spacing = 10;
+        [emptyBg addSubview:emptyStack];
+        [NSLayoutConstraint activateConstraints:@[
+            [emptyStack.centerXAnchor constraintEqualToAnchor:emptyBg.centerXAnchor],
+            [emptyStack.centerYAnchor constraintEqualToAnchor:emptyBg.centerYAnchor constant:-30],
+            [emptyStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:emptyBg.leadingAnchor constant:24],
+            [emptyStack.trailingAnchor constraintLessThanOrEqualToAnchor:emptyBg.trailingAnchor constant:-24],
+        ]];
+        self.tableView.backgroundView = emptyBg;
         return;
     }
+
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 58;
 
     if (self.navigationController.viewControllers.firstObject == self) {
         self.navigationItem.leftBarButtonItem =
@@ -1320,8 +1353,15 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         }
         self.customers = matched;
     }
-    self.customerEmptyLabel.hidden = self.customers.count > 0;
-    self.customerEmptyLabel.text = query.length ? @"未找到匹配的客户" : @"记账后，客户会出现在这里";
+    self.tableView.backgroundView.hidden = self.customers.count > 0;
+    UIImageView *icon = [self.tableView.backgroundView viewWithTag:8803];
+    if (icon) {
+        UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:38 weight:UIImageSymbolWeightLight];
+        icon.image = [UIImage systemImageNamed:(query.length ? @"magnifyingglass" : @"person.crop.circle.badge.plus") withConfiguration:sym];
+    }
+    self.customerEmptyLabel.text = query.length
+        ? @"未找到匹配的客户"
+        : @"暂无客户\n在微信聊天中发送 #下单100米 即可自动建档";
 }
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
