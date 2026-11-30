@@ -580,6 +580,13 @@ static void WXPopOrDismiss(UIViewController *vc) {
 @end
 
 @implementation WXLevelCustomersVC
+- (instancetype)initWithStyle:(UITableViewStyle)style {
+    if (self = [super initWithStyle:style]) {
+        self.title = @"按会员等级查看";
+        _levels = [WXSettings shared].levels;
+    }
+    return self;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self reloadGroups];
