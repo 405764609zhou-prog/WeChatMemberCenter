@@ -392,7 +392,8 @@ static UIView *FirstViewOfClass(UIView *root, Class type) {
             [groups loadViewIfNeeded];
             BOOL grouped = [groups.title isEqualToString:@"按会员等级查看"] &&
                 groups.tableView.numberOfSections == [WXSettings shared].levels.count;
-            [self check:grouped message:@"Tier groups did not reflect current member levels"];
+            [self check:grouped message:[NSString stringWithFormat:@"Tier groups did not reflect current member levels (top=%@ title=%@ sections=%ld levels=%ld)",
+                NSStringFromClass([groups class]), groups.title, (long)groups.tableView.numberOfSections, (long)[WXSettings shared].levels.count]];
             if (grouped) {
                 NSIndexPath *benefitPath = [NSIndexPath indexPathForRow:0 inSection:0];
                 UITableViewCell *benefitRow = [groups.tableView.dataSource tableView:groups.tableView cellForRowAtIndexPath:benefitPath];
