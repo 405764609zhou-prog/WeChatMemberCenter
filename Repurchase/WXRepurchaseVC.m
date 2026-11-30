@@ -831,7 +831,6 @@ static NSString *WXRepQueueAction(WXRepState state) {
 
 - (BOOL)hasAIConfiguration {
     NSInteger provider = [WXRepAIService aiProvider];
-    if (provider == 1) return [WXRepAIService wbToken].length > 0;
     return provider == 0 && ([WXRepAIService aiKey].length > 0 || [WXRepAIService aiBackupKey].length > 0 ||
         [WXRepAIService backupModelIndex] >= 0);
 }
@@ -1478,6 +1477,275 @@ static NSString *WXRepQueueAction(WXRepState state) {
 }
 @end
 
+#pragma mark - AI 快速上手指南 & 单配置独立表单页
+
+@interface WXRepAIHelpVC : UIViewController
+@end
+
+@implementation WXRepAIHelpVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"AI 配置指南";
+    self.view.backgroundColor = [WXRepTheme pageBg];
+    UITextView *tv = [UITextView new];
+    tv.translatesAutoresizingMaskIntoConstraints = NO;
+    tv.editable = NO;
+    tv.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    tv.adjustsFontForContentSizeCategory = YES;
+    tv.textColor = [WXRepTheme ink];
+    tv.backgroundColor = [WXRepTheme card];
+    tv.layer.cornerRadius = 14;
+    tv.textContainerInset = UIEdgeInsetsMake(16, 14, 16, 14);
+    tv.text =
+        @"【零成本免费起步（国内直连）】\n"
+        @"1. 硅基流动：https://api.siliconflow.cn/v1（免费模型如 Qwen/Qwen2.5-7B-Instruct）\n"
+        @"2. 智谱开放平台：https://open.bigmodel.cn/api/paas/v4（免费模型 glm-4-flash）\n"
+        @"3. 腾讯混元：https://api.hunyuan.cloud.tencent.com/v1（免费模型 hunyuan-lite）\n\n"
+        @"【效果最佳（付费·极便宜）】\n"
+        @"• DeepSeek：https://api.deepseek.com/v1（模型 deepseek-chat，充 10 元可用很久）\n"
+        @"• 阿里云百炼 / Kimi：均带新人免费额度；火山引擎豆包需填推理接入点 ID（ep-xxxx）\n\n"
+        @"【海外高免费额度（需网络可达）】\n"
+        @"• Google Gemini：https://generativelanguage.googleapis.com/v1beta/openai（gemini-2.5-flash）\n"
+        @"• OpenRouter：https://openrouter.ai/api/v1（openrouter/free 或带 :free 后缀模型）\n\n"
+        @"【防 429 限流技巧】\n"
+        @"免费模型偶发 429 并发/频率限制时，建议多保存 1～2 套免费配置并设好「备用模型」，失败会自动切换。";
+    [self.view addSubview:tv];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [tv.topAnchor constraintEqualToAnchor:safe.topAnchor constant:14],
+        [tv.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+        [tv.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [tv.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16],
+    ]];
+}
+@end
+
+@interface WXRepModelFormVC : UITableViewController
+@property (nonatomic, assign) NSInteger editIndex;
+@property (nonatomic, copy) void (^onSaved)(void);
+@property (nonatomic, copy) NSString *savedURL;
+@property (nonatomic, copy) NSString *savedKey;
+@property (nonatomic, copy) NSString *presetTip;
+@property (nonatomic, strong) UITextField *nameField;
+@property (nonatomic, strong) UITextField *urlField;
+@property (nonatomic, strong) UITextField *keyField;
+@property (nonatomic, strong) UITextField *modelField;
+@end
+
+@implementation WXRepModelFormVC
+
+- (instancetype)initWithEditIndex:(NSInteger)index onSaved:(void (^)(void))onSaved {
+    if (self = [super initWithStyle:UITableViewStyleInsetGrouped]) {
+        _editIndex = index;
+        _onSaved = [onSaved copy];
+        self.title = index < 0 ? @"新增 AI 配置" : @"编辑 AI 配置";
+    }
+    return self;
+}
+
+- (UITextField *)makeField:(NSString *)text placeholder:(NSString *)ph secure:(BOOL)secure url:(BOOL)url {
+    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectZero];
+    tf.translatesAutoresizingMaskIntoConstraints = NO;
+    tf.text = text ?: @"";
+    tf.placeholder = ph;
+    tf.secureTextEntry = secure;
+    tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    tf.autocorrectionType = UITextAutocorrectionTypeNo;
+    tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    if (url) tf.keyboardType = UIKeyboardTypeURL;
+    tf.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    return tf;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.backgroundColor = [WXRepTheme pageBg];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 54;
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+
+    NSDictionary *cur = self.editIndex >= 0 ? [WXRepAIService modelAt:self.editIndex] : @{};
+    self.savedURL = WXRepVCStr(cur[@"baseURL"]);
+    self.savedKey = WXRepVCStr(cur[@"key"]);
+    NSString *keyHint = self.savedKey.length
+        ? [NSString stringWithFormat:@"当前 %@（同地址留空沿用）", [WXRepAIService maskedKey:self.savedKey]]
+        : @"填入平台 API Key";
+    self.nameField = [self makeField:WXRepVCStr(cur[@"name"]) placeholder:@"配置名称（如：硅基流动-免费）" secure:NO url:NO];
+    self.urlField = [self makeField:self.savedURL placeholder:@"Base URL（自动拼接 /chat/completions）" secure:NO url:YES];
+    self.keyField = [self makeField:@"" placeholder:keyHint secure:YES url:NO];
+    self.modelField = [self makeField:WXRepVCStr(cur[@"model"]) placeholder:@"模型名称或推理接入点 ID（如 ep-xxxx）" secure:NO url:NO];
+
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
+        style:UIBarButtonItemStyleDone target:self action:@selector(saveModel)];
+}
+
+- (NSString *)resolvedKey {
+    return [WXRepAIService keyForEndpoint:(self.urlField.text ?: @"")
+                                  entered:(self.keyField.text ?: @"")
+                                 savedKey:self.savedKey
+                            savedEndpoint:self.savedURL];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return self.savedKey.length ? 4 : 3; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
+    if (s == 0) return 1;
+    if (s == 1) return 4;
+    if (s == 2) return 2;
+    return 1;
+}
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
+    return @[@"快捷模板", @"配置字段", @"连通性与模型", @"密钥管理"][s];
+}
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    if (s == 0) return self.presetTip.length ? self.presetTip : @"点上方按钮选国内免费/付费平台或海外接口，只需再填 API Key 即可。";
+    if (s == 1) return @"URL 会自动去尾斜杠并智能拼接 /chat/completions（兼容 /v1、/api/paas/v4、/api/v3 等）。";
+    return nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section == 1) {
+        UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+        UITextField *tf = @[self.nameField, self.urlField, self.keyField, self.modelField][ip.row];
+        [c.contentView addSubview:tf];
+        [NSLayoutConstraint activateConstraints:@[
+            [tf.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:16],
+            [tf.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-16],
+            [tf.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:12],
+            [tf.bottomAnchor constraintEqualToAnchor:c.contentView.bottomAnchor constant:-12],
+        ]];
+        if (ip.row == 2) {
+            UIButton *eye = [UIButton buttonWithType:UIButtonTypeSystem];
+            eye.frame = CGRectMake(0, 0, 34, 34);
+            [eye setImage:[UIImage systemImageNamed:@"eye"] forState:UIControlStateNormal];
+            [eye addTarget:self action:@selector(toggleKeyVisibility:) forControlEvents:UIControlEventTouchUpInside];
+            c.accessoryView = eye;
+        }
+        return c;
+    }
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    if (ip.section == 0) {
+        c.textLabel.text = @"一键套用平台预设（免费 / 付费）";
+        c.textLabel.textColor = [WXRepTheme accent];
+        c.detailTextLabel.text = @"硅基流动 / 智谱 / 混元 / DeepSeek / 百炼 / 火山 / Kimi / Gemini / OpenRouter";
+        c.detailTextLabel.numberOfLines = 0;
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (ip.section == 2) {
+        c.textLabel.text = ip.row == 0 ? @"测试连通性" : @"获取模型列表";
+        c.textLabel.textColor = [UIColor systemBlueColor];
+        c.detailTextLabel.text = ip.row == 0 ? @"发送极简测试消息，直接反馈成功或 401/402/404/429 原因" : @"从服务端拉取可用模型并填入";
+        c.detailTextLabel.numberOfLines = 0;
+    } else {
+        c.textLabel.text = @"清除已保存 API Key";
+        c.textLabel.textColor = [UIColor systemRedColor];
+    }
+    return c;
+}
+
+- (void)toggleKeyVisibility:(UIButton *)btn {
+    self.keyField.secureTextEntry = !self.keyField.secureTextEntry;
+    NSString *img = self.keyField.secureTextEntry ? @"eye" : @"eye.slash";
+    [btn setImage:[UIImage systemImageNamed:img] forState:UIControlStateNormal];
+}
+
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if (ip.section == 0) {
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择平台预设"
+            message:@"选中后自动填入名称、Base URL 和推荐模型" preferredStyle:UIAlertControllerStyleActionSheet];
+        for (NSDictionary *p in [WXRepAIService presetTemplates]) {
+            NSString *title = [NSString stringWithFormat:@"[%@] %@（%@）", p[@"group"], p[@"name"], p[@"tag"]];
+            [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                self.nameField.text = p[@"name"];
+                self.urlField.text = p[@"baseURL"];
+                self.modelField.text = p[@"model"];
+                self.presetTip = p[@"tip"];
+                [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+            }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        sheet.popoverPresentationController.sourceView = self.tableView;
+        sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
+        [self presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
+    if (ip.section == 2) {
+        NSString *u = self.urlField.text ?: @"";
+        NSString *k = [self resolvedKey];
+        if (ip.row == 0) {
+            WXRepToast(@"正在测试连通性…");
+            [WXRepAIService testConnectionWithBaseURL:u key:k model:(self.modelField.text ?: @"")
+                completion:^(BOOL ok, NSString *message) {
+                UIAlertController *res = [UIAlertController alertControllerWithTitle:(ok ? @"连通性测试通过" : @"连通性测试失败")
+                    message:message preferredStyle:UIAlertControllerStyleAlert];
+                [res addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+                [self presentViewController:res animated:YES completion:nil];
+            }];
+        } else {
+            WXRepToast(@"正在拉取模型列表…");
+            [WXRepAIService fetchModelsWithBaseURL:u key:k completion:^(NSArray<NSString *> *models, NSString *err) {
+                if (err) { WXRepToast(err); return; }
+                UIAlertController *pick = [UIAlertController alertControllerWithTitle:@"选择模型"
+                    message:@"选中后填入 Model 字段" preferredStyle:UIAlertControllerStyleActionSheet];
+                for (NSString *mid in models) {
+                    [pick addAction:[UIAlertAction actionWithTitle:mid style:UIAlertActionStyleDefault
+                        handler:^(UIAlertAction *pa) { self.modelField.text = mid; }]];
+                }
+                [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+                pick.popoverPresentationController.sourceView = self.tableView;
+                pick.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
+                [self presentViewController:pick animated:YES completion:nil];
+            }];
+        }
+        return;
+    }
+    if (ip.section == 3) {
+        NSMutableArray *models = [[WXRepAIService models] mutableCopy];
+        if (self.editIndex >= 0 && self.editIndex < (NSInteger)models.count) {
+            NSMutableDictionary *entry = [WXRepVCDict(models[self.editIndex]) mutableCopy];
+            entry[@"key"] = @"";
+            models[self.editIndex] = entry;
+            [WXRepAIService setModels:models];
+        }
+        self.savedKey = @"";
+        self.keyField.text = @"";
+        self.keyField.placeholder = @"填入平台 API Key";
+        [self.tableView reloadData];
+        WXRepToast(@"已清除密钥");
+    }
+}
+
+- (void)saveModel {
+    NSMutableArray *ms = [[WXRepAIService models] mutableCopy];
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    NSString *nm = [self.nameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    d[@"name"] = nm.length ? nm : @"未命名配置";
+    d[@"baseURL"] = [self.urlField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    d[@"key"] = [self resolvedKey];
+    d[@"model"] = [self.modelField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    if (self.editIndex < 0) {
+        [ms addObject:d];
+        if (ms.count == 1) {
+            [WXRepAIService setModels:ms];
+            [WXRepAIService setActiveModelIndex:0];
+            if ([d[@"key"] length] > 0) [WXRepAIService setAiProvider:0];
+        } else {
+            [WXRepAIService setModels:ms];
+        }
+    } else if (self.editIndex < (NSInteger)ms.count) {
+        ms[self.editIndex] = d;
+        [WXRepAIService setModels:ms];
+        if ([d[@"key"] length] > 0 && [WXRepAIService aiProvider] < 0 && self.editIndex == [WXRepAIService activeModelIndex]) {
+            [WXRepAIService setAiProvider:0];
+        }
+    }
+    if (self.onSaved) self.onSaved();
+    WXRepToast(@"AI 配置已保存");
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
+@end
+
 #pragma mark - v1.4.0 AI 模型管理（可管理条目 + 主备槽位 + 测试 + 获取模型 + 剪贴板导入导出）
 
 @interface WXRepModelVC () <UITableViewDataSource, UITableViewDelegate>
@@ -1487,12 +1755,12 @@ static NSString *WXRepQueueAction(WXRepState state) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"AI 模型管理";
+    self.title = @"AI 配置管理";
     self.view.backgroundColor = [WXRepTheme pageBg];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(onAdd)];
 
-    UILabel *tip = [WXRepTheme label:@"每条模型可测试连接、拉模型列表。设主用与备用：主失败自动切换备用。底部可复制/粘贴配置。"
+    UILabel *tip = [WXRepTheme label:@"支持新增多套免费/付费模型配置并一键切换。主配置失败或遇 429 限流时自动切备用。"
                                 font:[WXRepTheme f12] color:[WXRepTheme ink3]];
     tip.numberOfLines = 0;
     tip.frame = CGRectMake([WXRepTheme pad], 8, self.view.bounds.size.width - 2 * [WXRepTheme pad], 44);
@@ -1501,26 +1769,28 @@ static NSString *WXRepQueueAction(WXRepState state) {
 
     UITableView *t = [[UITableView alloc]
         initWithFrame:CGRectMake(0, 56, self.view.bounds.size.width, self.view.bounds.size.height - 56)
-                style:UITableViewStyleGrouped];
+                style:UITableViewStyleInsetGrouped];
     t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     t.dataSource = self; t.delegate = self;
-    t.rowHeight = 72;
+    t.rowHeight = UITableViewAutomaticDimension;
+    t.estimatedRowHeight = 64;
     t.backgroundColor = [WXRepTheme pageBg];
     [self.view addSubview:t];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }   // 0 模型 1 主备槽位 2 导入导出
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }   // 0 模型 1 主备槽位 2 导入导出 3 帮助
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     if (s == 0) return MAX(1, (NSInteger)[WXRepAIService models].count);
     if (s == 1) return 2;
-    return 2;
+    if (s == 2) return 2;
+    return 1;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return s == 0 ? @"模型条目（左滑删除）" : (s == 1 ? @"主备槽位" : @"配置分享（剪贴板）");
+    return @[@"已保存的 AI 配置（左滑删除）", @"一键切换主备配置", @"配置分享（剪贴板）", @"快速上手"][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"点一条编辑地址/Key/模型名；长按可拉模型列表或测试连接。";
-    if (s == 2) return @"导出包含模型设置。API Key、令牌和地址查询参数留在本机，换设备后需重新填写。";
+    if (s == 0) return @"点击一条可编辑配置、套用免费/付费预设或测试连通性。";
+    if (s == 2) return @"导出包含模型设置；API Key 脱敏保护，不会随配置文本导出。";
     return nil;
 }
 
@@ -1531,25 +1801,29 @@ static NSString *WXRepQueueAction(WXRepState state) {
         UITableViewCell *c = [t dequeueReusableCellWithIdentifier:rid];
         if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
         if (!ms.count) {
-            c.textLabel.text = @"还没有模型，点右上 ＋ 新增";
-            c.detailTextLabel.text = @"";
-            c.accessoryType = UITableViewCellAccessoryNone;
+            c.textLabel.text = @"还没有配置，点右上 ＋ 新增（支持免费模型预设）";
+            c.textLabel.numberOfLines = 0;
+            c.detailTextLabel.text = @"推荐：硅基流动 / 智谱 glm-4-flash / 腾讯混元";
+            c.detailTextLabel.numberOfLines = 0;
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return c;
         }
         NSDictionary *d = WXRepVCDict(ms[ip.row]);
         NSString *name = WXRepVCStr(d[@"name"]);
         NSString *tags = @"";
-        if (ip.row == [WXRepAIService activeModelIndex]) tags = [tags stringByAppendingString:@"[主] "];
-        if (ip.row == [WXRepAIService backupModelIndex]) tags = [tags stringByAppendingString:@"[备] "];
+        if (ip.row == [WXRepAIService activeModelIndex]) tags = [tags stringByAppendingString:@"[当前主用] "];
+        if (ip.row == [WXRepAIService backupModelIndex]) tags = [tags stringByAppendingString:@"[备用] "];
         c.textLabel.text = [NSString stringWithFormat:@"%@%@", tags, name.length ? name : @"未命名"];
         c.textLabel.font = [WXRepTheme f15b];
         c.textLabel.textColor = [WXRepTheme ink];
+        c.textLabel.numberOfLines = 0;
+        NSString *host = [NSURL URLWithString:WXRepVCStr(d[@"baseURL"])].host ?: @"未填地址";
+        NSString *masked = [WXRepAIService maskedKey:WXRepVCStr(d[@"key"])];
         c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · Key %@",
-            WXRepVCStr(d[@"model"]).length ? WXRepVCStr(d[@"model"]) : @"未填模型",
-            WXRepVCStr(d[@"baseURL"]).length ? @"已填地址" : @"未填地址",
-            WXRepVCStr(d[@"key"]).length ? @"已填" : @"未填"];
+            WXRepVCStr(d[@"model"]).length ? WXRepVCStr(d[@"model"]) : @"未填模型", host, masked];
         c.detailTextLabel.font = [WXRepTheme f11];
         c.detailTextLabel.textColor = [WXRepTheme ink2];
+        c.detailTextLabel.numberOfLines = 0;
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return c;
     }
@@ -1563,19 +1837,22 @@ static NSString *WXRepQueueAction(WXRepState state) {
     if (ip.section == 1) {
         NSArray *ms = [WXRepAIService models];
         if (ip.row == 0) {
-            c.textLabel.text = @"主用模型";
+            c.textLabel.text = @"当前启用（主用）";
             NSInteger ai = [WXRepAIService activeModelIndex];
             c.detailTextLabel.text = ai < (NSInteger)ms.count
                 ? WXRepVCStr(WXRepVCDict(ms[ai])[@"name"]) : @"未设置";
         } else {
-            c.textLabel.text = @"备用模型";
+            c.textLabel.text = @"备用配置（限流兜底）";
             NSInteger bi = [WXRepAIService backupModelIndex];
             c.detailTextLabel.text = bi >= 0 && bi < (NSInteger)ms.count
                 ? WXRepVCStr(WXRepVCDict(ms[bi])[@"name"]) : @"未启用";
         }
-    } else {
+    } else if (ip.section == 2) {
         c.textLabel.text = ip.row == 0 ? @"导出配置（复制文本）" : @"导入配置（从剪贴板）";
         c.detailTextLabel.text = @"";
+    } else {
+        c.textLabel.text = @"免费 / 付费平台配置指南";
+        c.detailTextLabel.text = @"含获取 Key 指引";
     }
     return c;
 }
@@ -1590,15 +1867,19 @@ static NSString *WXRepQueueAction(WXRepState state) {
     }
     if (ip.section == 1) {
         NSArray *ms = [WXRepAIService models];
-        if (!ms.count) { WXRepToast(@"先新增一条模型"); return; }
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:(ip.row == 0 ? @"选择主用模型" : @"选择备用模型")
+        if (!ms.count) { WXRepToast(@"请先新增一条配置"); return; }
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:(ip.row == 0 ? @"切换当前启用配置" : @"选择备用配置")
             message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         for (NSInteger i = 0; i < (NSInteger)ms.count; i++) {
             NSString *nm = WXRepVCStr(WXRepVCDict(ms[i])[@"name"]);
             [ac addAction:[UIAlertAction actionWithTitle:(nm.length ? nm : @"未命名")
                 style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                if (ip.row == 0) [WXRepAIService setActiveModelIndex:i];
-                else [WXRepAIService setBackupModelIndex:i];
+                if (ip.row == 0) {
+                    [WXRepAIService setActiveModelIndex:i];
+                    [WXRepAIService setAiProvider:0];
+                } else {
+                    [WXRepAIService setBackupModelIndex:i];
+                }
                 [t reloadData];
             }]];
         }
@@ -1607,7 +1888,13 @@ static NSString *WXRepQueueAction(WXRepState state) {
                 handler:^(UIAlertAction *a) { [WXRepAIService setBackupModelIndex:-1]; [t reloadData]; }]];
         }
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        ac.popoverPresentationController.sourceView = t;
+        ac.popoverPresentationController.sourceRect = [t rectForRowAtIndexPath:ip];
         [self presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+    if (ip.section == 3) {
+        [self.navigationController pushViewController:[WXRepAIHelpVC new] animated:YES];
         return;
     }
     // section 2 导入导出
@@ -1634,6 +1921,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
     [WXRepAIService setModels:ms];
     if ([WXRepAIService activeModelIndex] >= (NSInteger)ms.count)
         [WXRepAIService setActiveModelIndex:0];
+    if (!ms.count) [WXRepAIService setAiProvider:-1];
     [WXRepAIService setBackupModelIndex:-1];
     [t reloadData];
 }
@@ -1642,92 +1930,13 @@ static NSString *WXRepQueueAction(WXRepState state) {
     [self editModelAt:-1];
 }
 
-/// 编辑（index=-1 新增）：名称/地址/Key/模型名 四输入框 + 测试连接 + 获取模型
+/// 编辑（index=-1 新增）：跳转独立分组表单页（支持 9 大平台预设 + 脱敏 Key + 连通性测试）
 - (void)editModelAt:(NSInteger)index {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:(index < 0 ? @"新增模型" : @"编辑模型")
-        message:@"支持 HTTPS 基础地址或 /chat/completions。更换服务商时请重新填写 API Key。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    NSDictionary *cur = index >= 0 ? [WXRepAIService modelAt:index] : @{};
-    NSString *savedURL = WXRepVCStr(cur[@"baseURL"]);
-    NSString *savedKey = WXRepVCStr(cur[@"key"]);
-    NSString *(^keyForURL)(NSString *, NSString *) = ^NSString *(NSString *url, NSString *entered) {
-        return [WXRepAIService keyForEndpoint:url entered:entered savedKey:savedKey savedEndpoint:savedURL];
-    };
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = WXRepVCStr(cur[@"name"]); tf.placeholder = @"名称（如 DeepSeek）";
+    __weak typeof(self) weakSelf = self;
+    WXRepModelFormVC *form = [[WXRepModelFormVC alloc] initWithEditIndex:index onSaved:^{
+        [[weakSelf tableView] reloadData];
     }];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = savedURL; tf.placeholder = @"https://api.deepseek.com/chat/completions";
-    }];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = savedKey.length ? @"同服务地址留空可沿用原 Key" : @"API Key";
-        tf.secureTextEntry = YES;
-    }];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = WXRepVCStr(cur[@"model"]); tf.placeholder = @"deepseek-flash";
-    }];
-    __weak WXRepModelVC *weakSelf = self;
-    [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *a) {
-        NSMutableArray *ms = [[WXRepAIService models] mutableCopy];
-        NSMutableDictionary *d = [NSMutableDictionary dictionary];
-        d[@"name"] = ac.textFields[0].text ?: @"未命名";
-        d[@"baseURL"] = ac.textFields[1].text ?: @"";
-        d[@"key"] = keyForURL(d[@"baseURL"], ac.textFields[2].text);
-        d[@"model"] = ac.textFields[3].text ?: @"";
-        if (index < 0) {
-            [ms addObject:d];
-            if (ms.count == 1) [WXRepAIService setActiveModelIndex:0];
-        } else if (index < (NSInteger)ms.count) {
-            ms[index] = d;
-        }
-        [WXRepAIService setModels:ms];
-        WXRepModelVC *strong = weakSelf;
-        if (strong) [[strong tableView] reloadData];
-    }]];
-    // 测试连接：用输入框当前值（无需先保存）
-    [ac addAction:[UIAlertAction actionWithTitle:@"测试连接" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *a) {
-        NSString *u = ac.textFields[1].text ?: @"";
-        NSString *k = keyForURL(u, ac.textFields[2].text);
-        NSString *m = ac.textFields[3].text ?: @"";
-        [WXRepAIService testConnectionWithBaseURL:u key:k model:m
-            completion:^(BOOL ok, NSString *message) { WXRepToast(message); }];
-    }]];
-    // 获取模型：从 /models 拉列表，用户选一个填进模型名输入框
-    [ac addAction:[UIAlertAction actionWithTitle:@"获取模型列表" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *a) {
-        NSString *u = ac.textFields[1].text ?: @"";
-        NSString *k = keyForURL(u, ac.textFields[2].text);
-        [WXRepAIService fetchModelsWithBaseURL:u key:k
-            completion:^(NSArray<NSString *> *models, NSString *err) {
-            if (err) { WXRepToast(err); return; }
-            WXRepModelVC *strong = weakSelf;
-            if (!strong) return;
-            UIAlertController *pick = [UIAlertController alertControllerWithTitle:@"选择模型"
-                message:@"选中后填入模型名，再点保存" preferredStyle:UIAlertControllerStyleActionSheet];
-            for (NSString *mid in models) {
-                [pick addAction:[UIAlertAction actionWithTitle:mid style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *pa) { ac.textFields[3].text = mid; }]];
-            }
-            [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-            [strong presentViewController:pick animated:YES completion:nil];
-        }];
-    }]];
-    if (savedKey.length) {
-        [ac addAction:[UIAlertAction actionWithTitle:@"清除已保存 Key" style:UIAlertActionStyleDestructive
-            handler:^(UIAlertAction *a) {
-            NSMutableArray *models = [[WXRepAIService models] mutableCopy];
-            if (index < 0 || index >= (NSInteger)models.count) return;
-            NSMutableDictionary *entry = [WXRepVCDict(models[index]) mutableCopy];
-            entry[@"key"] = @"";
-            models[index] = entry;
-            [WXRepAIService setModels:models];
-            [[weakSelf tableView] reloadData];
-        }]];
-    }
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:ac animated:YES completion:nil];
+    [self.navigationController pushViewController:form animated:YES];
 }
 
 - (UITableView *)tableView {
@@ -1886,7 +2095,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
         [WXSettingsHubItem item:@"话术库" detail:@"按 8 种客户情形管理和选用话术" icon:@"text.book.closed" open:^{
             return [WXRepLibraryVC new];
         }],
-        [WXSettingsHubItem item:@"AI 草稿" detail:@"本地模板、DeepSeek、WorkBuddy 和口吻" icon:@"sparkles" open:^{
+        [WXSettingsHubItem item:@"AI 草稿" detail:@"本地模板、免费/付费模型配置与口吻" icon:@"sparkles" open:^{
             return [self editorWithTitle:@"AI 草稿" sections:@[@2] AIConnections:YES];
         }]
     ];
@@ -1973,9 +2182,9 @@ static NSString *WXRepQueueAction(WXRepState state) {
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     s = [self settingsSectionForDisplay:s];
     if (self.AIConnections && s == 2) return 3;
-    if (s == 4 && self.visibleSections.count) return [self showsConnectionMaintenance] ? 3 : 5;
+    if (s == 4 && self.visibleSections.count) return [self showsConnectionMaintenance] ? 2 : 5;
     // v1.4.0：话术库统一为 8 情形单入口（旧的按五状态编辑已并入话术库页）
-    return s == 0 ? 6 : (s == 1 ? 1 : (s == 2 ? 4 : (s == 3 ? 2 : 8)));
+    return s == 0 ? 6 : (s == 1 ? 1 : (s == 2 ? 4 : (s == 3 ? 2 : 7)));
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     s = [self settingsSectionForDisplay:s];
@@ -1985,7 +2194,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     s = [self settingsSectionForDisplay:s];
     if (s == 0) return @"刚采购的客户会进入免打扰期。样本不足时继续观察。你手动安排的跟进日期以预约为准。";
-    if (s == 2) return @"复购分析在本地完成。开启 AI 后，仅用情形、状态、距上次进货天数、可信周期和口吻生成草稿。称呼在本机填入，聊天记录留在设备上。草稿由你编辑、确认后发送。";
+    if (s == 2) return @"复购分析在本地完成。开启 AI 后，仅用脱敏会员摘要（价值分层、当前积分、情形、状态、距上次进货天数、可信周期与上次跟进）生成草稿。称呼在本机填入，客户姓名、手机号与聊天记录留在设备上。";
     if (s == 3) return @"默认关闭。开启后在微信里显示待跟进人数。";
     return nil;
 }
@@ -2061,10 +2270,9 @@ static NSString *WXRepQueueAction(WXRepState state) {
         c.accessoryView = s;
         return c;
     }
-    // 诊断与维护（原 section 3，现 section 4）：追加 AI 备用通道/令牌/缓存
+    // 诊断与维护（原 section 3，现 section 4）：追加 AI 备用通道/缓存
     if (ip.row == 5) { c.textLabel.text = @"备用转链接（地址 + Key）"; c.detailTextLabel.text = [WXRepAIService aiBackupKey].length ? @"已填写" : @"未填写"; return c; }
-    if (ip.row == 6) { c.textLabel.text = @"WorkBuddy 令牌"; c.detailTextLabel.text = [WXRepAIService wbToken].length ? @"已填写" : @"未填写"; return c; }
-    if (ip.row == 7) { c.textLabel.text = @"清空 AI 缓存"; c.detailTextLabel.text = [WXRepAIService cacheInfo]; return c; }
+    if (ip.row == 6) { c.textLabel.text = @"清空 AI 缓存"; c.detailTextLabel.text = [WXRepAIService cacheInfo]; return c; }
     switch (ip.row) {
         case 0: c.textLabel.text = @"算法自检（看每个客户为什么被提醒）"; break;
         case 1: c.textLabel.text = @"查看悬浮球状态"; break;
@@ -2170,77 +2378,69 @@ static NSString *WXRepQueueAction(WXRepState state) {
 }
 
 - (void)chooseSimpleAIService:(UITableView *)table {
+    NSArray *models = [WXRepAIService models];
     UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"AI 服务"
-        message:@"使用本地话术或选择一个已开通的服务。" preferredStyle:UIAlertControllerStyleAlert];
-    [choice addAction:[UIAlertAction actionWithTitle:@"本地话术" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        message:@"支持标准 OpenAI 兼容协议（免费与付费大模型通用），可保存多套配置一键切换。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    [choice addAction:[UIAlertAction actionWithTitle:@"仅本地话术（不联网）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [WXRepAIService setAiProvider:-1];
         [table reloadData];
     }]];
-    [choice addAction:[UIAlertAction actionWithTitle:@"DeepSeek" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            UIAlertController *key = [UIAlertController alertControllerWithTitle:@"连接 DeepSeek"
-                message:@"填写 API Key，连接成功后启用。" preferredStyle:UIAlertControllerStyleAlert];
-            [key addTextFieldWithConfigurationHandler:^(UITextField *field) {
-                field.placeholder = @"API Key"; field.secureTextEntry = YES;
-            }];
-            [key addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-            [key addAction:[UIAlertAction actionWithTitle:@"测试并启用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *save) {
-                NSString *secret = [key.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                if (!secret.length) { WXRepToast(@"请填写 API Key"); return; }
-                [WXRepAIService activateDeepSeekWithKey:secret completion:^(BOOL ok, NSString *message) {
-                    [table reloadData];
-                    WXRepToast(ok ? @"DeepSeek 已启用" : message);
-                }];
-            }]];
-            [self presentViewController:key animated:YES completion:nil];
-        });
+    for (NSInteger i = 0; i < (NSInteger)models.count; i++) {
+        NSDictionary *m = WXRepVCDict(models[i]);
+        NSString *name = WXRepVCStr(m[@"name"]);
+        BOOL active = ([WXRepAIService aiProvider] == 0 && [WXRepAIService activeModelIndex] == i);
+        NSString *label = [NSString stringWithFormat:@"%@%@（%@）",
+            active ? @"✓ " : @"", name.length ? name : @"未命名配置",
+            WXRepVCStr(m[@"model"]).length ? WXRepVCStr(m[@"model"]) : @"未填模型"];
+        [choice addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [WXRepAIService setActiveModelIndex:i];
+            [WXRepAIService setAiProvider:0];
+            [table reloadData];
+        }]];
+    }
+    [choice addAction:[UIAlertAction actionWithTitle:@"配置 / 管理 AI 模型…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self.navigationController pushViewController:[WXRepModelVC new] animated:YES];
     }]];
-    [choice addAction:[UIAlertAction actionWithTitle:@"WorkBuddy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self handleAISetting:6 inSection:4 table:table]; });
+    [choice addAction:[UIAlertAction actionWithTitle:@"查看免费/付费配置指南" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self.navigationController pushViewController:[WXRepAIHelpVC new] animated:YES];
     }]];
     [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    choice.popoverPresentationController.sourceView = table;
+    choice.popoverPresentationController.sourceRect = table.bounds;
     [self presentViewController:choice animated:YES completion:nil];
 }
 
-/// v1.2.0 AI 配置：section2 行 0-5 / section4 行 5-7
+/// v1.2.0 AI 配置：section2 行 0-5 / section4 行 5-6
 - (void)handleAISetting:(NSInteger)row inSection:(NSInteger)section table:(UITableView *)t {
-    // section4：5=备用转链接 6=WorkBuddy 令牌 7=清缓存
+    // section4：5=备用转链接 6=清缓存
     if (section == 4) {
-        if (row == 7) {
+        if (row == 6) {
             [WXRepAIService clearCache];
             [t reloadData];
             WXRepToast(@"AI 缓存已清空");
             return;
         }
-        NSString *title = (row == 5) ? @"备用转链接（地址 + Key）" : @"WorkBuddy 令牌";
-        NSString *hint = (row == 5) ? @"主通道失败时使用。更换服务商时请重新填写 API Key。" : @"填写 WorkBuddy 开放平台的 OAuth 访问令牌，需有本地助理的消息收发权限。";
-        NSString *savedURL = row == 5 ? [WXRepAIService aiBackupBaseURL] : @"";
-        NSString *savedKey = row == 5 ? [WXRepAIService aiBackupKey] : @"";
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
-            message:hint preferredStyle:UIAlertControllerStyleAlert];
+        NSString *savedURL = [WXRepAIService aiBackupBaseURL];
+        NSString *savedKey = [WXRepAIService aiBackupKey];
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"备用转链接（地址 + Key）"
+            message:@"主配置失败或 429 限流时使用。更换服务商时请重新填写 API Key。"
+            preferredStyle:UIAlertControllerStyleAlert];
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-            tf.text = (row == 5) ? savedURL : [WXRepAIService wbToken];
-            tf.placeholder = (row == 5) ? @"https://.../chat/completions" : @"Bearer token";
-            tf.secureTextEntry = (row == 6);
+            tf.text = savedURL;
+            tf.placeholder = @"https://.../v1";
         }];
-        if (row == 5) {
-            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-                tf.placeholder = savedKey.length ? @"同服务地址留空可沿用原 Key" : @"备用通道 Key";
-                tf.secureTextEntry = YES;
-            }];
-        }
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = savedKey.length ? @"同服务地址留空可沿用原 Key" : @"备用通道 Key";
+            tf.secureTextEntry = YES;
+        }];
         [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *a) {
             NSString *v = ac.textFields.firstObject.text ?: @"";
-            if (row == 5) {
-                NSString *key = [WXRepAIService keyForEndpoint:v entered:ac.textFields[1].text
-                    savedKey:savedKey savedEndpoint:savedURL];
-                [WXRepAIService setAiBackupBaseURL:v];
-                [WXRepAIService setAiBackupKey:key];
-            } else {
-                [WXRepAIService setWbToken:v];
-                if (self.AIConnections) [WXRepAIService setAiProvider:v.length ? 1 : -1];
-            }
+            NSString *key = [WXRepAIService keyForEndpoint:v entered:ac.textFields[1].text
+                savedKey:savedKey savedEndpoint:savedURL];
+            [WXRepAIService setAiBackupBaseURL:v];
+            [WXRepAIService setAiBackupKey:key];
             [t reloadData];
             WXRepToast(@"已保存");
         }]];
@@ -2261,8 +2461,8 @@ static NSString *WXRepQueueAction(WXRepState state) {
         UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"AI 通道"
             message:@"没配模型时选哪个都只会用本地话术，不影响记账"
             preferredStyle:UIAlertControllerStyleActionSheet];
-        NSArray *names = @[@"仅本地模板（不联网）", @"直填 Key（OpenAI 兼容）", @"WorkBuddy 通道"];
-        for (NSInteger i = 0; i < 3; i++) {
+        NSArray *names = @[@"仅本地模板（不联网）", @"OpenAI 兼容 API（免费 / 付费通用）"];
+        for (NSInteger i = 0; i < (NSInteger)names.count; i++) {
             [ac addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault
                 handler:^(UIAlertAction *a) {
                 [WXRepAIService setAiProvider:i - 1];
@@ -2270,6 +2470,8 @@ static NSString *WXRepQueueAction(WXRepState state) {
             }]];
         }
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        ac.popoverPresentationController.sourceView = t;
+        ac.popoverPresentationController.sourceRect = t.bounds;
         [self presentViewController:ac animated:YES completion:nil];
         return;
     }

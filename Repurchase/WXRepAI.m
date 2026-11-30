@@ -7,9 +7,8 @@
 #import "WXRepAI.h"
 #import "WXRepurchaseEngine.h"   // 仅用 sceneForCustomer: 纯派生（读客户字段，不读主数据）
 
-static NSString *const WXRepDeepSeekURL = @"https://api.deepseek.com/chat/completions";
-static NSString *const WXRepDeepSeekModel = @"deepseek-flash";
-static NSString *const WXRepWorkBuddyURL = @"https://www.workbuddy.cn/openapi/v2/localassistant/message";
+static NSString *const WXRepDeepSeekURL = @"https://api.deepseek.com/v1";
+static NSString *const WXRepDeepSeekModel = @"deepseek-chat";
 static NSString *const WXRepDraftCacheKey = @"aiDraftCache";
 
 #pragma mark - 小工具
@@ -44,8 +43,7 @@ static BOOL WXRepAIIsDeepSeek(NSURLComponents *endpoint) {
 
 static NSString *WXRepAIModel(NSString *model, NSURLComponents *endpoint) {
     NSString *selected = WXRepAITrim(model);
-    if (WXRepAIIsDeepSeek(endpoint) && (!selected.length ||
-        [selected isEqualToString:@"deepseek-chat"] || [selected isEqualToString:@"deepseek-reasoner"])) {
+    if (!selected.length && WXRepAIIsDeepSeek(endpoint)) {
         return WXRepDeepSeekModel;
     }
     return selected;
@@ -62,15 +60,16 @@ static BOOL WXRepAISameOrigin(NSURL *a, NSURL *b) {
 static NSURLComponents *WXRepAICompatibleEndpoint(NSString *address, BOOL listModels) {
     NSURLComponents *endpoint = WXRepAIEndpoint(address);
     if (!endpoint) return nil;
-    NSString *path = endpoint.percentEncodedPath;
+    NSString *path = endpoint.percentEncodedPath ?: @"";
     while ([path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
     NSString *suffix = @"/chat/completions";
-    if (listModels && ![path hasSuffix:@"/models"]) {
+    if (listModels) {
         if ([path hasSuffix:suffix]) path = [path substringToIndex:path.length - suffix.length];
-        endpoint.percentEncodedPath = [path stringByAppendingString:@"/models"];
-    } else if (!listModels && (!path.length || [path hasSuffix:@"/v1"] || [path hasSuffix:@"/v4"])) {
-        endpoint.percentEncodedPath = [(path ?: @"") stringByAppendingString:suffix];
-    } else if ([path hasSuffix:suffix] || [path hasSuffix:@"/models"]) {
+        if (![path hasSuffix:@"/models"]) path = [path stringByAppendingString:@"/models"];
+        endpoint.percentEncodedPath = path;
+    } else {
+        if ([path hasSuffix:@"/models"]) path = [path substringToIndex:path.length - @"/models".length];
+        if (![path hasSuffix:suffix]) path = [path stringByAppendingString:suffix];
         endpoint.percentEncodedPath = path;
     }
     return endpoint;
@@ -130,16 +129,9 @@ static NSString *WXRepAIShareableURL(NSDictionary *entry) {
 + (void)openAIRequest:(NSString *)baseURL
                   key:(NSString *)key
                 model:(NSString *)model
+         systemPrompt:(NSString *)systemPrompt
                prompt:(NSString *)prompt
            completion:(void (^)(NSString *text, NSString *err))completion;
-+ (void)workbuddyRequest:(NSString *)token
-                  prompt:(NSString *)prompt
-              completion:(void (^)(NSString *text, NSString *err))completion;
-+ (void)pollWorkbuddy:(NSString *)mid
-               token:(NSString *)token
-              marker:(NSString *)marker
-            deadline:(NSTimeInterval)deadline
-          completion:(void (^)(NSString *text, NSString *err))completion;
 @end
 
 @implementation WXRepAIService
@@ -322,24 +314,65 @@ static NSString *WXRepAIShareableURL(NSDictionary *entry) {
 static NSInteger WXRepAIProvider(NSDictionary *settings) {
     id v = settings[@"provider"];
     NSInteger p = [v isKindOfClass:[NSNumber class]] ? [v integerValue] : -1;
-    return p >= -1 && p <= 1 ? p : -1;
+    // 已移除 WorkBuddy(1) 通道，旧配置安全回落到本地模板或 OpenAI 兼容模式
+    if (p == 1) return [WXRepAIService modelsFromSettings:settings].count > 0 ? 0 : -1;
+    return p == 0 ? 0 : -1;
 }
 
 + (NSInteger)aiProvider {
     return WXRepAIProvider([self aiSettings]);
 }
-+ (void)setAiProvider:(NSInteger)p { [self setAIValue:@(p) forKey:@"provider"]; }
++ (void)setAiProvider:(NSInteger)p { [self setAIValue:@(p == 0 ? 0 : -1) forKey:@"provider"]; }
 + (NSString *)aiProviderTitle {
-    switch ([self aiProvider]) {
-        case -1: return @"仅本地模板";
-        case 0:  return @"直填 Key（OpenAI 兼容）";
-        case 1:  return @"WorkBuddy 通道";
-    }
-    return @"";
+    return [self aiProvider] == 0 ? @"OpenAI 兼容 API（免费 / 付费）" : @"仅本地模板";
+}
+
++ (NSString *)maskedKey:(NSString *)key {
+    NSString *k = WXRepAITrim(key);
+    if (!k.length) return @"未填写";
+    if (k.length <= 8) return @"****";
+    return [NSString stringWithFormat:@"%@****%@",
+            [k substringToIndex:4], [k substringFromIndex:k.length - 4]];
+}
+
++ (NSArray<NSDictionary *> *)presetTemplates {
+    return @[
+        @{@"group": @"国内直连", @"name": @"硅基流动-免费", @"tag": @"有永久免费模型",
+          @"baseURL": @"https://api.siliconflow.cn/v1", @"model": @"Qwen/Qwen2.5-7B-Instruct",
+          @"tip": @"注册 siliconflow.cn 实名后创建 Key；模型名以官网带“免费”标签的完整名称为准。"},
+        @{@"group": @"国内直连", @"name": @"智谱-免费Flash", @"tag": @"免费 Flash 模型",
+          @"baseURL": @"https://open.bigmodel.cn/api/paas/v4", @"model": @"glm-4-flash",
+          @"tip": @"注册 open.bigmodel.cn 创建 Key（地址末尾为 /api/paas/v4）。"},
+        @{@"group": @"国内直连", @"name": @"腾讯混元-免费Lite", @"tag": @"免费 Lite 模型",
+          @"baseURL": @"https://api.hunyuan.cloud.tencent.com/v1", @"model": @"hunyuan-lite",
+          @"tip": @"腾讯云开通混元大模型后在「API Key 管理」创建密钥。"},
+        @{@"group": @"国内直连", @"name": @"DeepSeek-主力", @"tag": @"付费·效果最佳",
+          @"baseURL": @"https://api.deepseek.com/v1", @"model": @"deepseek-chat",
+          @"tip": @"在 platform.deepseek.com 充值少量余额并创建 Key，话术情商高。"},
+        @{@"group": @"国内直连", @"name": @"阿里云百炼", @"tag": @"新人额度+付费",
+          @"baseURL": @"https://dashscope.aliyuncs.com/compatible-mode/v1", @"model": @"qwen-plus",
+          @"tip": @"阿里云百炼创建 API-KEY，注意 Key 地域需与 URL 一致（可选 qwen-flash / qwen-max）。"},
+        @{@"group": @"国内直连", @"name": @"火山引擎-豆包", @"tag": @"需填 ep- 接入点",
+          @"baseURL": @"https://ark.cn-beijing.volces.com/api/v3", @"model": @"ep-请替换为你的接入点ID",
+          @"tip": @"⚠️ 必须填「在线推理」创建的推理接入点 ID（ep-xxxx），不能填模型名。"},
+        @{@"group": @"国内直连", @"name": @"Kimi-Moonshot", @"tag": @"新人测试券+付费",
+          @"baseURL": @"https://api.moonshot.cn/v1", @"model": @"moonshot-v1-8k",
+          @"tip": @"注册 platform.moonshot.cn 实名后创建 API Key。"},
+        @{@"group": @"海外接口", @"name": @"Google Gemini-免费", @"tag": @"日常免费层级",
+          @"baseURL": @"https://generativelanguage.googleapis.com/v1beta/openai", @"model": @"gemini-2.5-flash",
+          @"tip": @"登录 ai.google.dev 点 Get API key 创建（需设备可访问海外接口）。"},
+        @{@"group": @"海外接口", @"name": @"OpenRouter-免费聚合", @"tag": @":free 免费模型",
+          @"baseURL": @"https://openrouter.ai/api/v1", @"model": @"openrouter/free",
+          @"tip": @"登录 openrouter.ai 创建 sk-or-v1-... 密钥（支持 openrouter/free 或带 :free 后缀模型）。"}
+    ];
 }
 
 + (NSArray<NSString *> *)presets {
-    return @[@"DeepSeek（默认）", @"智谱 GLM", @"Kimi", @"OpenRouter", @"自定义转链接"];
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSDictionary *p in [self presetTemplates]) {
+        [names addObject:[NSString stringWithFormat:@"%@（%@）", p[@"name"], p[@"tag"]]];
+    }
+    return names;
 }
 
 + (void)activateDeepSeekWithKey:(NSString *)key completion:(void (^)(BOOL, NSString *))completion {
@@ -355,7 +388,7 @@ static NSInteger WXRepAIProvider(NSDictionary *settings) {
                 return [WXRepAIStr(entry[@"baseURL"]) isEqualToString:WXRepDeepSeekURL] &&
                     [WXRepAIStr(entry[@"model"]) isEqualToString:WXRepDeepSeekModel];
             }];
-            NSDictionary *entry = @{@"name":@"DeepSeek", @"baseURL":WXRepDeepSeekURL, @"model":WXRepDeepSeekModel, @"key":key};
+            NSDictionary *entry = @{@"name":@"DeepSeek-主力", @"baseURL":WXRepDeepSeekURL, @"model":WXRepDeepSeekModel, @"key":key};
             if (index == NSNotFound) {
                 index = models.count;
                 [models addObject:entry];
@@ -373,18 +406,11 @@ static NSInteger WXRepAIProvider(NSDictionary *settings) {
 }
 
 + (void)applyPreset:(NSInteger)index {
-    NSArray *urls = @[
-        WXRepDeepSeekURL,
-        @"https://open.bigmodel.cn/api/paas/v4/chat/completions",
-        @"https://api.moonshot.cn/v1/chat/completions",
-        @"https://openrouter.ai/api/v1/chat/completions",
-        @""
-    ];
-    NSArray *models = @[WXRepDeepSeekModel, @"glm-4-flash", @"moonshot-v1-8k", @"deepseek/deepseek-chat", @""];
-    if (index < 0 || index >= (NSInteger)urls.count) return;
-    // v1.4.0：走 setter，保证有模型条目时写入主槽位而非失效的旧键
-    [self setAiBaseURL:urls[index]];
-    [self setAiModel:models[index]];
+    NSArray<NSDictionary *> *all = [self presetTemplates];
+    if (index < 0 || index >= (NSInteger)all.count) return;
+    NSDictionary *p = all[index];
+    [self setAiBaseURL:p[@"baseURL"]];
+    [self setAiModel:p[@"model"]];
 }
 
 + (NSString *)aiBaseURL {
@@ -439,9 +465,6 @@ static NSInteger WXRepAIProvider(NSDictionary *settings) {
         if (s.length) [self setAIValue:nil forKey:@"backupIndex"];
     }
 }
-+ (NSString *)wbToken { return WXRepAIStr([self aiSettings][@"wbToken"]); }
-+ (void)setWbToken:(NSString *)s { [self setAIValue:s forKey:@"wbToken"]; }
-
 + (NSInteger)aiTone {
     id v = [self aiSettings][@"tone"];
     NSInteger t = [v isKindOfClass:[NSNumber class]] ? [v integerValue] : 1;
@@ -528,41 +551,52 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
 
 #pragma mark - 远程生成只使用本地计算的业务摘要
 
-+ (NSString *)promptFor:(WXRepCustomer *)c {
-    NSString *state = [WXRepCommon stateTitle:c.state];
-    NSString *cycle = c.cycleTrusted ? [NSString stringWithFormat:@"%.0f", c.avgCycleDays] : @"样本不足";
-    NSString *tone = [self aiToneTitle];
++ (NSString *)systemPrompt {
     NSDictionary *store = [WXRepCommon readOwnStore];
     NSString *role = WXRepAITrim(store[@"draftRole"]);
     if (!role.length) role = @"布料客户跟进顾问";
     NSString *focus = WXRepAITrim(store[@"draftRoleFocus"]);
     if (!focus.length) focus = @"尊重客户节奏，优先关心实际用料情况。每条只问一个问题。";
     return [NSString stringWithFormat:
-        @"你的角色是%@。跟进重点：%@。根据以下摘要写一条微信跟进草稿，供老板检查和编辑。\n"
-        "当前情形：%@（状态 %@）\n距上次进货：%ld 天\n可信周期（天）：%@\n"
-        "如需称呼请原样使用占位符 {称呼}。别编造折扣、到货或库存情况。"
-        "口吻%@，只给一条草稿正文，不超过 60 字。",
-        role, focus, [WXRepCommon sceneTitle:[WXRepurchaseEngine sceneForCustomer:c]], state,
-        (long)c.daysSince, cycle, tone];
+        @"你的角色是%@（布料批发行业）。跟进重点：%@。\n"
+        "请严格基于提供的脱敏会员摘要写微信跟进草稿，供老板检查和编辑。\n"
+        "规范：如需称呼请原样保留占位符 {称呼}；绝不编造折扣、到货、价格或库存；口吻%@。",
+        role, focus, [self aiToneTitle]];
+}
+
++ (NSString *)customerSummaryFor:(WXRepCustomer *)c {
+    NSString *state = [WXRepCommon stateTitle:c.state];
+    NSString *scene = [WXRepCommon sceneTitle:[WXRepurchaseEngine sceneForCustomer:c]];
+    NSString *cycle = c.cycleTrusted ? [NSString stringWithFormat:@"%.0f 天", c.avgCycleDays] : @"样本不足";
+    NSString *tier = c.valueTier.length ? c.valueTier : @"普通";
+    NSDictionary *latest = c.wxid.length ? [WXRepCommon latestFollowUpForWxid:c.wxid] : nil;
+    NSString *lastFollow = WXRepAITrim(latest[@"result"]);
+    if (!lastFollow.length) lastFollow = @"暂无记录";
+    return [NSString stringWithFormat:
+        @"客户价值分层：%@ | 当前积分：%ld | 采购天数：%ld\n"
+        "当前情形：%@（状态 %@）| 距上次进货：%ld 天 | 可信周期：%@ | 上次跟进：%@",
+        tier, (long)c.points, (long)c.purchaseCount,
+        scene, state, (long)c.daysSince, cycle, lastFollow];
+}
+
++ (NSString *)promptFor:(WXRepCustomer *)c {
+    return [NSString stringWithFormat:
+        @"%@\n请输出一条微信跟进草稿正文，不超过 60 字，不要输出解释或引号。",
+        [self customerSummaryFor:c]];
 }
 
 #pragma mark - v1.4.0 递进话术链 prompt / 拆分
 
 + (NSString *)chainPromptFor:(WXRepCustomer *)c {
-    NSString *state = [WXRepCommon stateTitle:c.state];
-    NSString *scene = [WXRepCommon sceneTitle:[WXRepurchaseEngine sceneForCustomer:c]];
-    NSString *cycle = c.cycleTrusted ? [NSString stringWithFormat:@"%.0f", c.avgCycleDays] : @"样本不足";
-    NSString *tone = [self aiToneTitle];
     return [NSString stringWithFormat:
-        @"你是布料批发的销售助理。根据以下摘要写三条微信跟进草稿，供老板检查和编辑。\n"
-        "1）铺垫：打个招呼或问库存；\n"
-        "2）跟进：了解补货需要；\n"
+        @"%@\n"
+        "请根据上述摘要写三条递进式微信跟进草稿，供老板检查和编辑：\n"
+        "1）铺垫：打个招呼或问库存/用料体验；\n"
+        "2）跟进：了解近期补货或试样需要；\n"
         "3）促成：邀请客户说说需要的布料或规格，以便报价。\n"
-        "当前情形：%@（状态 %@）\n距上次进货：%ld 天\n可信周期（天）：%@\n"
         "刚进货或仍在观察时，三条都以关心使用情况为主，避免催单。"
-        "如需称呼请原样使用占位符 {称呼}。别编造折扣、到货或库存情况。"
-        "口吻%@，每条不超过 40 字。只输出三行正文，分别以「1）」「2）」「3）」开头。",
-        scene, state, (long)c.daysSince, cycle, tone];
+        "每条不超过 40 字。只输出三行正文，分别以「1）」「2）」「3）」开头。",
+        [self customerSummaryFor:c]];
 }
 
 + (NSArray<NSString *> *)splitChain:(NSString *)text {
@@ -639,19 +673,25 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
 + (void)openAIRequest:(NSString *)baseURL
                   key:(NSString *)key
                 model:(NSString *)model
+         systemPrompt:(NSString *)systemPrompt
                prompt:(NSString *)prompt
            completion:(void (^)(NSString *text, NSString *err))completion {
     NSURLComponents *endpoint = WXRepAICompatibleEndpoint(baseURL, NO);
     NSString *selected = WXRepAIModel(model, endpoint);
     if (!endpoint) { completion(nil, @"接口地址无效，远程服务请使用 HTTPS"); return; }
-    if (!selected.length) { completion(nil, @"请填写模型名称"); return; }
+    if (!selected.length) { completion(nil, @"请填写模型名称或接入点 ID"); return; }
+    NSMutableArray *messages = [NSMutableArray array];
+    if (WXRepAITrim(systemPrompt).length) {
+        [messages addObject:@{@"role": @"system", @"content": systemPrompt}];
+    }
+    [messages addObject:@{@"role": @"user", @"content": prompt ?: @""}];
     NSMutableDictionary *body = [@{
         @"model": selected,
-        @"messages": @[@{@"role": @"user", @"content": prompt}],
+        @"messages": messages,
+        @"temperature": @0.7,
         @"stream": @NO,
         @"max_tokens": @240
     } mutableCopy];
-    if (WXRepAIIsDeepSeek(endpoint)) body[@"thinking"] = @{@"type": @"disabled"};
     [self requestJSON:endpoint.URL method:@"POST" secret:key body:body timeout:18.0
            completion:^(id result, NSString *error) {
         if (error) { completion(nil, error); return; }
@@ -667,76 +707,6 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
         if (!text.length) text = WXRepAITrim(first[@"text"]);
         BOOL valid = text.length > 0 && text.length <= 400;
         completion(valid ? text : nil, valid ? nil : @"服务已响应，但没有返回有效内容");
-    }];
-}
-
-static NSDictionary *WXRepWorkBuddyData(id result) {
-    NSDictionary *json = WXRepAIDict(result);
-    id code = json[@"code"];
-    return [code isKindOfClass:[NSNumber class]] && [code integerValue] == 0
-        ? WXRepAIDict(json[@"data"]) : nil;
-}
-
-static NSString *WXRepWorkBuddyReply(id content, NSString *marker) {
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    if ([content isKindOfClass:[NSArray class]]) {
-        for (id part in content) {
-            if ([part isKindOfClass:[NSString class]]) [parts addObject:part];
-        }
-    }
-    NSString *text = WXRepAITrim([parts componentsJoinedByString:@"\n"]);
-    NSRange endOfMarker = [text rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]];
-    if (endOfMarker.location == NSNotFound ||
-        ![WXRepAITrim([text substringToIndex:endOfMarker.location]) isEqualToString:marker]) return nil;
-    NSString *reply = WXRepAITrim([text substringFromIndex:NSMaxRange(endOfMarker)]);
-    return reply.length && reply.length <= 400 ? reply : nil;
-}
-
-+ (void)workbuddyRequest:(NSString *)token
-                  prompt:(NSString *)prompt
-              completion:(void (^)(NSString *text, NSString *err))completion {
-    if (!WXRepAITrim(token).length) { completion(nil, @"未填 WorkBuddy 访问令牌"); return; }
-    NSString *marker = [@"WXREP-" stringByAppendingString:[[NSUUID UUID] UUIDString]];
-    NSString *restriction = @"只根据本条内容写草稿。不要调用工具、读取其他对话、访问文件或执行发送。";
-    NSString *instruction = [NSString stringWithFormat:
-        @"%@\n%@\n请在草稿之前另起一行只写识别标记 %@。这一行不计入草稿行数。", restriction, prompt, marker];
-    NSDictionary *body = @{@"content": instruction, @"msg_type": @"text"};
-    [self requestJSON:[NSURL URLWithString:WXRepWorkBuddyURL] method:@"POST" secret:token body:body timeout:8.0
-           completion:^(id result, NSString *error) {
-        if (error) { completion(nil, error); return; }
-        NSString *messageID = WXRepAITrim(WXRepWorkBuddyData(result)[@"message_id"]);
-        if (!messageID.length) { completion(nil, @"WorkBuddy 未接受草稿请求"); return; }
-        NSTimeInterval deadline = [NSProcessInfo processInfo].systemUptime + 18.0;
-        [self pollWorkbuddy:messageID token:token marker:marker deadline:deadline completion:completion];
-    }];
-}
-
-+ (void)pollWorkbuddy:(NSString *)mid
-               token:(NSString *)token
-              marker:(NSString *)marker
-            deadline:(NSTimeInterval)deadline
-          completion:(void (^)(NSString *text, NSString *err))completion {
-    NSTimeInterval remaining = deadline - [NSProcessInfo processInfo].systemUptime;
-    if (remaining <= 0) { completion(nil, @"WorkBuddy 回复超时"); return; }
-    NSURLComponents *endpoint = [NSURLComponents componentsWithString:WXRepWorkBuddyURL];
-    endpoint.queryItems = @[[NSURLQueryItem queryItemWithName:@"message_id" value:mid]];
-    [self requestJSON:endpoint.URL method:@"GET" secret:token body:nil timeout:MIN(remaining, 4.0)
-           completion:^(id result, NSString *error) {
-        if (error) { completion(nil, error); return; }
-        NSDictionary *data = WXRepWorkBuddyData(result);
-        if (!data) { completion(nil, @"WorkBuddy 无法查询回复"); return; }
-        NSArray *messages = [data[@"messages"] isKindOfClass:[NSArray class]] ? data[@"messages"] : nil;
-        for (id raw in messages.reverseObjectEnumerator) {
-            NSDictionary *item = WXRepAIDict(raw);
-            if (![item[@"role"] isEqual:@"assistant"] || ![item[@"msg_type"] isEqual:@"text"]) continue;
-            // 增量列表可能含有其他会话的消息。只接受带本次标记的正文。
-            NSString *text = WXRepWorkBuddyReply(item[@"content"], marker);
-            if (text.length) { completion(text, nil); return; }
-        }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.25 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [self pollWorkbuddy:mid token:token marker:marker deadline:deadline completion:completion];
-        });
     }];
 }
 
@@ -806,9 +776,10 @@ static NSString *WXRepWorkBuddyReply(id content, NSString *marker) {
     NSString *backupModel = WXRepAIModel(WXRepAIStr(backup[@"model"]), WXRepAIEndpoint(backupURL));
     if (!settings[@"backupIndex"] && backup.count && !backupModel.length)
         backupModel = primaryModel.length ? primaryModel : WXRepDeepSeekModel;
+    NSString *systemPrompt = [self systemPrompt];
     NSString *cacheKey = c.wxid.length ? [NSString stringWithFormat:@"%@/%ld/%@",
         c.wxid, (long)provider, chain ? @"chain" : @"single"] : nil;
-    NSArray *context = provider == 1 ? @[prompt] : @[prompt,
+    NSArray *context = @[systemPrompt, prompt,
         WXRepAIShareableURL(primary), primaryModel,
         WXRepAIShareableURL(backup), backupModel];
     BOOL (^isDraft)(NSString *) = ^BOOL(NSString *text) {
@@ -829,19 +800,11 @@ static NSString *WXRepWorkBuddyReply(id content, NSString *marker) {
         [self writeCache:text key:cacheKey context:context];
         reply(text, source);
     };
-    if (provider == 1) {
-        [self workbuddyRequest:WXRepAIStr(settings[@"wbToken"]) prompt:prompt
-                    completion:^(NSString *text, NSString *error) {
-            if (isDraft(text)) accept(text, @"AI · WorkBuddy");
-            else fallback();
-        }];
-        return;
-    }
-    [self openAIRequest:primaryURL key:primaryKey model:primaryModel prompt:prompt
+    [self openAIRequest:primaryURL key:primaryKey model:primaryModel systemPrompt:systemPrompt prompt:prompt
              completion:^(NSString *text, NSString *error) {
         if (isDraft(text)) { accept(text, @"AI 主通道"); return; }
         if (!backupURL.length || !backupKey.length) { fallback(); return; }
-        [self openAIRequest:backupURL key:backupKey model:backupModel prompt:prompt
+        [self openAIRequest:backupURL key:backupKey model:backupModel systemPrompt:systemPrompt prompt:prompt
                  completion:^(NSString *alternate, NSString *backupError) {
             if (isDraft(alternate)) accept(alternate, @"AI 备用通道");
             else fallback();
@@ -852,11 +815,11 @@ static NSString *WXRepWorkBuddyReply(id content, NSString *marker) {
 #pragma mark - 连接测试和模型列表
 
 static NSString *WXRepAIHttpMessage(NSInteger code) {
-    if (code == 401) return @"API Key 错误或已失效（401）";
-    if (code == 402) return @"账号余额不足（402）";
+    if (code == 401) return @"API Key 填错、已过期，或与平台/地域不匹配（401）";
+    if (code == 402) return @"所选模型为付费模型且账户余额不足（402）";
     if (code == 403) return @"没有权限访问该模型（403）";
-    if (code == 404) return @"接口地址不存在，请检查地址（404）";
-    if (code == 429) return @"请求太频繁，稍后再试（429）";
+    if (code == 404) return @"Base URL 地址拼写有误，或模型名称填写错误（404）";
+    if (code == 429) return @"触发免费模型速率限制或并发上限，请稍等重试或切换备用配置（429）";
     if (code >= 500) return [NSString stringWithFormat:@"服务商暂时不可用（%ld）", (long)code];
     return [NSString stringWithFormat:@"HTTP %ld", (long)code];
 }
@@ -869,10 +832,10 @@ static NSString *WXRepAIConnectionError(NSString *error) {
 + (void)testConnectionWithBaseURL:(NSString *)url key:(NSString *)key
                             model:(NSString *)model
                        completion:(void (^)(BOOL ok, NSString *message))completion {
-    [self openAIRequest:url key:key model:model prompt:@"请只回复 OK 两个字符"
+    [self openAIRequest:url key:key model:model systemPrompt:nil prompt:@"请只回复 OK 两个字符"
              completion:^(NSString *text, NSString *error) {
         BOOL ok = text.length > 0;
-        NSString *message = ok ? @"连接成功，Key 与模型可用" : WXRepAIConnectionError(error);
+        NSString *message = ok ? @"连接成功，API Key 与模型可用" : WXRepAIConnectionError(error);
         if ([NSThread isMainThread]) completion(ok, message);
         else dispatch_async(dispatch_get_main_queue(), ^{ completion(ok, message); });
     }];

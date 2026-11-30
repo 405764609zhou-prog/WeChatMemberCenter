@@ -2,8 +2,8 @@
 //  WXRepAI.h
 //  WeChatRepurchase
 //  复购判断在本地。远程生成使用情形、状态、采购摘要和口吻。
-//  称呼由界面在设备上填入。微信号和交易明细留在设备上，模型请求不传聊天记录。
-//  OpenAI 兼容模式支持备用模型；WorkBuddy 使用所选授权。两种模式均可回落到缓存或本地模板。
+//  称呼由界面在设备上填入。微信号、客户姓名、完整手机号和交易明细留在设备上，模型请求不传聊天记录。
+//  统一采用标准 OpenAI 兼容协议（Chat Completions API），支持多套免费/付费模型配置与主备切换，均可回落到缓存或本地模板。
 //
 
 #import <Foundation/Foundation.h>
@@ -12,13 +12,14 @@
 @interface WXRepAIService : NSObject
 
 #pragma mark - 通道配置
-// provider: -1 = 只用本地模板（默认）；0 = OpenAI 兼容；1 = WorkBuddy
+// provider: -1 = 只用本地模板（默认）；0 = OpenAI 兼容 API
 + (NSInteger)aiProvider;
 + (void)setAiProvider:(NSInteger)p;
 + (NSString *)aiProviderTitle;
 + (void)activateDeepSeekWithKey:(NSString *)key completion:(void (^)(BOOL ok, NSString *message))completion;
 
-// 服务商预设（只影响 baseURL / model 的默认值，不联网）
+// 服务商预设（国内直连免费/付费 + 海外免费聚合）
++ (NSArray<NSDictionary *> *)presetTemplates;
 + (NSArray<NSString *> *)presets;
 + (void)applyPreset:(NSInteger)index;
 
@@ -29,15 +30,14 @@
 + (NSString *)aiModel;
 + (void)setAiModel:(NSString *)s;
 
-// 备用通道（自定义转链接），主通道失败才用
+// 备用通道（自定义转链接），主通道失败或 429 限流时自动切换
 + (NSString *)aiBackupBaseURL;
 + (void)setAiBackupBaseURL:(NSString *)s;
 + (NSString *)aiBackupKey;
 + (void)setAiBackupKey:(NSString *)s;
 
-// WorkBuddy OAuth access token，需 user.localassistant.invokable 和 user.localassistant.readable 权限
-+ (NSString *)wbToken;
-+ (void)setWbToken:(NSString *)s;
+// API Key 脱敏显示（如 sk-1234****abcd）
++ (NSString *)maskedKey:(NSString *)key;
 
 // 口吻：0 热情 / 1 稳重 / 2 简短
 + (NSInteger)aiTone;
