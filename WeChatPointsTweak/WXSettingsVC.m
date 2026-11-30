@@ -861,6 +861,63 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     return [UIColor systemGray3Color];
 }
 
+#pragma mark - 客户列表自布局 Cell
+
+@interface WXCustomerRowCell : UITableViewCell
+@property (nonatomic, strong) UIView *tierBar;
+@property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong) UILabel *detailLabel;
+@property (nonatomic, strong) UIButton *manageButton;
+@end
+
+@implementation WXCustomerRowCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if (self = [super initWithStyle:style reuseIdentifier:reuseIdentifier]) {
+        _tierBar = [UIView new];
+        _tierBar.translatesAutoresizingMaskIntoConstraints = NO;
+        _tierBar.layer.cornerRadius = 2.0;
+        [self.contentView addSubview:_tierBar];
+
+        _nameLabel = [UILabel new];
+        _nameLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        _nameLabel.adjustsFontForContentSizeCategory = YES;
+        _nameLabel.textColor = [UIColor labelColor];
+        _nameLabel.numberOfLines = 0;
+
+        _detailLabel = [UILabel new];
+        _detailLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        _detailLabel.adjustsFontForContentSizeCategory = YES;
+        _detailLabel.textColor = [UIColor secondaryLabelColor];
+        _detailLabel.numberOfLines = 0;
+
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _detailLabel]];
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        stack.axis = UILayoutConstraintAxisVertical;
+        stack.spacing = 4;
+        [self.contentView addSubview:stack];
+
+        _manageButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _manageButton.frame = CGRectMake(0, 0, 48, 44);
+        [_manageButton setTitle:@"管理" forState:UIControlStateNormal];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_tierBar.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:10],
+            [_tierBar.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10],
+            [_tierBar.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-10],
+            [_tierBar.widthAnchor constraintEqualToConstant:4],
+
+            [stack.leadingAnchor constraintEqualToAnchor:_tierBar.trailingAnchor constant:10],
+            [stack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [stack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:12],
+            [stack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-12],
+        ]];
+    }
+    return self;
+}
+
+@end
+
 #pragma mark - 密码保护范围独立页面
 
 @interface WXProtectionScopeVC : UITableViewController
@@ -1531,7 +1588,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     switch (real) {
         case 0: return self.visibleSettingsSections.count ? 1 : 2;
         case 1: return self.visibleSettingsSections.count ? 3 : 4;
-        case 2: return [self.settingsTitle isEqualToString:@"记账指令"] ? 9 : 7;
+        case 2: return [self.settingsTitle isEqualToString:@"记账指令"] ? 9 : 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
             return [self.settingsTitle isEqualToString:@"客户通知"] ? 11 : 12;
@@ -1714,13 +1771,16 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         }
     }
     else if (sec == 2) {
-        NSArray *titles = @[@"指令前缀", @"下单指令", @"积分指令", @"查询指令", @"全部客户速览指令", @"设置面板指令", @"快捷备注标签", @"兑换指令", @"退货指令", @"推荐奖励"];
+        NSArray *titles = @[@"指令前缀", @"下单指令", @"积分指令", @"查询指令", @"全部客户速览指令", @"设置面板指令", @"快捷备注标签", @"兑换指令", @"退货指令", @"推荐伙伴奖励积分"];
         cell.textLabel.text = titles[row];
         switch (row) {
             case 0: [self setDetail:self.cfg.prefix forCell:cell]; break;
             case 1: [self setDetail:[NSString stringWithFormat:@"%@下单100米 · 加 100 米和 100 积分", self.cfg.prefix] forCell:cell]; break;
             case 2: [self setDetail:[NSString stringWithFormat:@"%@积分100 · 加 100 积分", self.cfg.prefix] forCell:cell]; break;
-            case 9: [self setDetail:[NSString stringWithFormat:@"%@推荐1 · 每人奖励 %ld 积分", self.cfg.prefix, (long)self.cfg.referralPointsPerPerson] forCell:cell]; break;
+            case 9:
+                [self setDetail:[NSString stringWithFormat:@"每人奖励 %ld 积分（点击修改 · 指令 %@推荐1）", (long)self.cfg.referralPointsPerPerson, self.cfg.prefix] forCell:cell];
+                cell.textLabel.textColor = [UIColor systemBlueColor];
+                break;
             case 3: [self setDetail:[self joinArray:self.cfg.queryCommands] forCell:cell]; break;
             case 4: [self setDetail:[self joinArray:self.cfg.exportCommands] forCell:cell]; break;
             case 5: [self setDetail:self.cfg.settingsCommand forCell:cell]; break;
@@ -1955,79 +2015,36 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         }
     }
     else if (sec == 8) {
-        // 客户管理
-        if ([self customerList].count == 0) {
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            UIStackView *empty = [[UIStackView alloc] init];
-            empty.tag = 8802;
-            empty.translatesAutoresizingMaskIntoConstraints = NO;
-            empty.axis = UILayoutConstraintAxisVertical;
-            empty.alignment = UIStackViewAlignmentCenter;
-            empty.spacing = 6;
-            UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:34 weight:UIImageSymbolWeightLight];
-            UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.circle.badge.plus" withConfiguration:sym]];
-            iv.tintColor = [UIColor secondaryLabelColor];
-            UILabel *t1 = [UILabel new];
-            t1.text = @"暂无客户";
-            t1.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-            t1.textColor = [UIColor labelColor];
-            UILabel *t2 = [UILabel new];
-            t2.text = @"在聊天中发送 #下单100米 即可自动建档";
-            t2.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-            t2.textColor = [UIColor secondaryLabelColor];
-            [empty addArrangedSubview:iv];
-            [empty addArrangedSubview:t1];
-            [empty addArrangedSubview:t2];
-            [cell.contentView addSubview:empty];
-            [NSLayoutConstraint activateConstraints:@[
-                [empty.centerXAnchor constraintEqualToAnchor:cell.contentView.centerXAnchor],
-                [empty.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:24],
-                [empty.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-24],
-            ]];
-        } else {
-            NSString *wxid = [self customerList][row];
-            WXPointsStore *store = [WXPointsStore sharedStore];
-            NSString *name = [store aliasForWxid:wxid];
-            NSArray *tags = [store tagsForWxid:wxid];
-            NSInteger meters = [store metersForWxid:wxid];
-            NSInteger points = [store pointsForWxid:wxid];
-            NSString *levelName = [self.cfg levelForMeters:meters][@"name"] ?: @"普通会员";
-
-            UIView *bar = [cell.contentView viewWithTag:8801];
-            if (!bar) {
-                bar = [UIView new];
-                bar.tag = 8801;
-                bar.translatesAutoresizingMaskIntoConstraints = NO;
-                bar.layer.cornerRadius = 2.0;
-                [cell.contentView addSubview:bar];
-                [NSLayoutConstraint activateConstraints:@[
-                    [bar.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:6],
-                    [bar.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:8],
-                    [bar.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-8],
-                    [bar.widthAnchor constraintEqualToConstant:4],
-                ]];
-            }
-            bar.hidden = NO;
-            bar.backgroundColor = WXTierColorForLevelName(levelName);
-            cell.indentationLevel = 1;
-            cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-            cell.textLabel.numberOfLines = 0;
-            cell.textLabel.text = name;
-            NSString *tagText = tags.count > 0 ? [tags componentsJoinedByString:@" / "] : @"无标签";
-            [self setDetail:[NSString stringWithFormat:@"%@ · %ld 米 · %ld 分 · %@",
-                             levelName, (long)meters, (long)points, tagText] forCell:cell];
-            if (self.customersOnly) {
-                UIButton *manage = [UIButton buttonWithType:UIButtonTypeSystem];
-                manage.frame = CGRectMake(0, 0, 48, 44);
-                [manage setTitle:@"管理" forState:UIControlStateNormal];
-                manage.accessibilityLabel = [NSString stringWithFormat:@"管理%@", name];
-                manage.tag = row;
-                [manage addTarget:self action:@selector(manageCustomer:) forControlEvents:UIControlEventTouchUpInside];
-                cell.accessoryType = UITableViewCellAccessoryNone;
-                cell.accessoryView = manage;
-            }
+        // 客户管理：使用纯 Auto Layout Cell，避免旧 Subtitle Cell 与竖条约束冲突导致行高坍塌
+        WXCustomerRowCell *cCell = [tableView dequeueReusableCellWithIdentifier:@"CustomerRowCell"];
+        if (!cCell) {
+            cCell = [[WXCustomerRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"CustomerRowCell"];
         }
+        NSString *wxid = [self customerList][row];
+        WXPointsStore *store = [WXPointsStore sharedStore];
+        NSString *name = [store aliasForWxid:wxid];
+        NSArray *tags = [store tagsForWxid:wxid];
+        NSInteger meters = [store metersForWxid:wxid];
+        NSInteger points = [store pointsForWxid:wxid];
+        NSString *levelName = [self.cfg levelForMeters:meters][@"name"] ?: @"普通会员";
+
+        cCell.tierBar.backgroundColor = WXTierColorForLevelName(levelName);
+        cCell.nameLabel.text = name;
+        NSString *tagText = tags.count > 0 ? [tags componentsJoinedByString:@" / "] : @"无标签";
+        cCell.detailLabel.text = [NSString stringWithFormat:@"%@ · %ld 米 · %ld 分 · %@",
+                                  levelName, (long)meters, (long)points, tagText];
+        if (self.customersOnly) {
+            cCell.manageButton.accessibilityLabel = [NSString stringWithFormat:@"管理%@", name];
+            cCell.manageButton.tag = row;
+            [cCell.manageButton removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
+            [cCell.manageButton addTarget:self action:@selector(manageCustomer:) forControlEvents:UIControlEventTouchUpInside];
+            cCell.accessoryType = UITableViewCellAccessoryNone;
+            cCell.accessoryView = cCell.manageButton;
+        } else {
+            cCell.accessoryView = nil;
+            cCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+        return cCell;
     }
     else if (sec == 9) {
         BOOL preview = [self.settingsTitle isEqualToString:@"运行诊断"];
