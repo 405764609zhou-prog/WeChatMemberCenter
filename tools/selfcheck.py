@@ -488,7 +488,8 @@ for tok, desc in [("openAIRequest", "缺主通道"),
                   ("aiBackupBaseURL", "缺备用转链接"),
                   ("readCacheFor", "缺 24h 缓存"),
                   ("localTemplateFor", "缺本地模板兜底"),
-                  ("workbuddyRequest", "缺 WorkBuddy 通道")]:
+                  ("presetTemplates", "缺免费/付费平台预设"),
+                  ("maskedKey", "缺 API Key 脱敏展示")]:
     if tok not in ai_code:
         errors.append("AI 降级链%s" % desc)
 # 提示词只发数字事实、明确不传聊天记录
@@ -588,7 +589,7 @@ for tok, desc in [("generateChainForCustomer", "缺递进链生成"),
     if tok not in ai14 + aih14:
         errors.append("v1.4.0 AI 层%s" % desc)
 # 错误码直译
-for code in ["401", "402", "404"]:
+for code in ["401", "402", "404", "429"]:
     if ('code == %s' % code) not in ai14:
         errors.append("v1.4.0 错误码 %s 未直译" % code)
 
