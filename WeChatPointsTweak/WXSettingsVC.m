@@ -3011,7 +3011,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)openLevelCustomers {
     WXLevelCustomersVC *groups = [[WXLevelCustomersVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    [self.navigationController pushViewController:groups animated:YES];
+    [self.navigationController pushViewController:groups animated:[UIView areAnimationsEnabled]];
 }
 
 - (void)editLevelAtIndex:(NSUInteger)index {
