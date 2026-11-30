@@ -1,0 +1,899 @@
+#import <UIKit/UIKit.h>
+#import "../WeChatPointsTweak/WXMemberWorkbenchVC.h"
+#import "../WeChatPointsTweak/WXMemberCustomerVC.h"
+#import "../WeChatPointsTweak/WXPointsStore.h"
+#import "../WeChatPointsTweak/WXSettings.h"
+#import "../WeChatPointsTweak/WXMemberCommand.h"
+#import "../WeChatPointsTweak/WXSettingsVC.h"
+#import "../WeChatPointsTweak/WXInputHelper.h"
+#import "../WeChatPointsTweak/WXContactHelper.h"
+#import "../WeChatPointsTweak/WXUIHelper.h"
+#import "../Repurchase/WXRepurchaseEngine.h"
+#import "../Repurchase/WXRepurchaseBall.h"
+#import "../Repurchase/WXRepurchaseVC.h"
+
+@interface NSObject (MemberCenterSmokeDraft)
+- (void)adoptDraftAtIndex:(NSUInteger)index;
+@end
+
+@interface SmokeChatContact : NSObject
+@property (nonatomic, copy) NSString *userName;
+@property (nonatomic, copy) NSString *nickName;
+@property (nonatomic, copy) NSString *aliasName;
+@property (nonatomic, copy) NSString *remark;
+@property (nonatomic, assign) NSInteger sex;
+@end
+@implementation SmokeChatContact
+@end
+
+@interface CContactMgr : NSObject
+@end
+@implementation CContactMgr
++ (instancetype)getInstance { return [self new]; }
+- (id)getContactByName:(NSString *)account {
+    SmokeChatContact *contact = [SmokeChatContact new];
+    contact.userName = @"fixture-direct-chat";
+    if ([account isEqualToString:@"fixture-known-name"]) {
+        contact.userName = account;
+        contact.nickName = @"测试会员";
+        contact.aliasName = @"fixture_visible_id";
+        contact.remark = @"测试备注";
+        contact.sex = 2;
+    } else if ([account isEqualToString:@"fixture-known-gender"]) {
+        contact.userName = account;
+        contact.nickName = @"张三";
+        contact.sex = 1;
+    } else if ([account isEqualToString:@"fixture-no-gender"]) {
+        contact.userName = account;
+        contact.nickName = @"微信昵称";
+    }
+    return contact;
+}
+@end
+
+@interface BaseMsgContentViewController : UIViewController
+@property (nonatomic, strong) SmokeChatContact *contact;
+@end
+@implementation BaseMsgContentViewController
+@end
+
+@interface MMMsgLogicManager : NSObject
+@end
+@implementation MMMsgLogicManager
++ (void)PushOtherBaseMsgControllerByContact:(SmokeChatContact *)contact
+                         navigationController:(UINavigationController *)navigation animated:(BOOL)animated {
+    BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
+    chat.contact = contact;
+    [navigation pushViewController:chat animated:animated];
+}
+@end
+
+@interface MemberCenterSmoke : UIResponder <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@property (nonatomic, strong) NSMutableArray<NSString *> *failures;
+@end
+
+static UIControl *FollowUpControlInView(UIView *view) {
+    if ([view isKindOfClass:[UIControl class]] && [view.accessibilityLabel isEqualToString:@"今日跟进"]) {
+        return (UIControl *)view;
+    }
+    for (UIView *child in view.subviews) {
+        UIControl *control = FollowUpControlInView(child);
+        if (control) return control;
+    }
+    return nil;
+}
+
+static NSUInteger CountIdentifier(UIView *view, NSString *identifier) {
+    NSUInteger count = [view.accessibilityIdentifier isEqualToString:identifier] && !view.hidden ? 1 : 0;
+    for (UIView *child in view.subviews) count += CountIdentifier(child, identifier);
+    return count;
+}
+
+static UIView *FirstViewOfClass(UIView *root, Class type) {
+    if ([root isKindOfClass:type]) return root;
+    for (UIView *child in root.subviews) {
+        UIView *found = FirstViewOfClass(child, type);
+        if (found) return found;
+    }
+    return nil;
+}
+
+@implementation MemberCenterSmoke
+
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    self.failures = [NSMutableArray array];
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[WXMemberWorkbenchVC new]];
+    [self.window makeKeyAndVisible];
+    dispatch_async(dispatch_get_main_queue(), ^{ [self exerciseMemberCenter]; });
+    return YES;
+}
+
+- (void)check:(BOOL)ok message:(NSString *)message {
+    if (!ok) [self.failures addObject:message];
+}
+
+- (void)exerciseMemberCenter {
+    UIAlertController *query = [WXUIHelper queryResultAlertWithTitle:@"客户积分" message:@"当前积分：100"
+        copyText:@"您好，您当前有 100 积分，会员等级为普通会员。"];
+    [self check:[query.actions.firstObject.title isEqualToString:@"复制查询结果"] &&
+        [query.message isEqualToString:@"当前积分：100"]
+        message:@"The query popup did not offer one-tap copying"];
+    WXSettings *settings = [WXSettings shared];
+    NSUInteger savedOptions = settings.salutationOptions;
+    NSDictionary *savedTemplates = settings.memberNoticeTemplates;
+    settings.memberNoticeTemplates = @{WXMemberPurchaseKind:@"{称呼}，{本次积分}"};
+    for (NSArray *fixture in @[
+        @[@(WXNoticeSalutationNickname), @"fixture-known-name", @"测试会员"],
+        @[@(WXNoticeSalutationRemark), @"fixture-known-name", @"测试备注"],
+        @[@(WXNoticeSalutationGender), @"fixture-known-name", @"老板娘"],
+        @[@(WXNoticeSalutationGender), @"fixture-known-gender", @"老板"],
+        @[@(WXNoticeSalutationNickname | WXNoticeSalutationGender), @"fixture-known-gender", @"张三老板"],
+        @[@(WXNoticeSalutationNickname | WXNoticeSalutationGender), @"fixture-known-name", @"测试会员老板娘"],
+        @[@(WXNoticeSalutationRemark | WXNoticeSalutationNickname | WXNoticeSalutationGender), @"fixture-known-name", @"测试备注老板娘"],
+        @[@(WXNoticeSalutationRemark | WXNoticeSalutationNickname | WXNoticeSalutationGender), @"fixture-no-gender", @"微信昵称"],
+        @[@(WXNoticeSalutationNickname), @"fixture-direct-chat", @"老板"],
+        @[@(WXNoticeSalutationRemark), @"fixture-direct-chat", @"老板"],
+        @[@(WXNoticeSalutationGender), @"fixture-unknown-name", @"老板"]
+    ]) {
+        settings.salutationOptions = [fixture[0] unsignedIntegerValue];
+        NSString *prefix = [fixture[2] stringByAppendingString:@"，"];
+        for (NSString *kind in @[WXMemberPurchaseKind, WXMemberRedemptionKind, WXMemberReturnKind]) {
+            NSString *message = [settings memberNoticeForKind:kind customer:fixture[1] delta:10 meters:10 preview:NO];
+            [self check:[message hasPrefix:prefix] message:[NSString stringWithFormat:@"Wrong salutation for %@ / %@", kind, fixture]];
+        }
+    }
+    settings.salutationOptions = WXNoticeSalutationGender;
+    settings.memberNoticeTemplates = savedTemplates;
+    for (NSString *kind in @[WXMemberRedemptionKind, WXMemberReturnKind]) {
+        NSString *message = [settings memberNoticeForKind:kind customer:nil delta:-10 meters:-10 preview:YES];
+        [self check:[message hasPrefix:@"老板，"] && [message containsString:@"当前会员等级："]
+            message:@"Redemption or return notice did not show the salutation and current level"];
+    }
+    settings.salutationOptions = savedOptions;
+    UINavigationController *chatNavigation = [[UINavigationController alloc] initWithRootViewController:[UIViewController new]];
+    [self check:![WXContactHelper openChatForWxid:@"fixture-wrong-chat" inNavigationController:chatNavigation] &&
+        chatNavigation.viewControllers.count == 1 &&
+        [WXContactHelper openChatForWxid:@"fixture-direct-chat" inNavigationController:chatNavigation] &&
+        [WXContactHelper isChatForWxid:@"fixture-direct-chat" controller:chatNavigation.topViewController] &&
+        ![WXContactHelper isChatForWxid:@"fixture-wrong-chat" controller:chatNavigation.topViewController]
+        message:@"Chat navigation failed the exact account check"];
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    NSString *customer = @"fixture-member-center";
+    NSString *name = @"陈测试";
+    [store setAlias:name forWxid:customer];
+    [store addDelta:120 meters:120 forWxid:customer note:@"测试采购" raw:@"fixture-purchase"];
+    [store flush];
+    NSDictionary *levelBefore = [[WXSettings shared] levelForMeters:[store metersForWxid:customer]];
+    [store addDelta:-20 meters:0 forWxid:customer note:@"测试扣分" raw:@"fixture-points"];
+    NSDictionary *levelAfterDeduction = [[WXSettings shared] levelForMeters:[store metersForWxid:customer]];
+    [store addDelta:-10 meters:-10 forWxid:customer note:@"测试退货" raw:@"fixture-return"];
+    [store flush];
+
+    [self check:[store pointsForWxid:customer] == 90 message:@"Unexpected remaining points"];
+    NSUInteger queryOptions = settings.salutationOptions;
+    settings.salutationOptions = WXNoticeSalutationNickname | WXNoticeSalutationGender;
+    NSString *queryReply = [store customerQueryReplyForWxid:customer contactWxid:@"fixture-known-gender"];
+    [self check:[queryReply hasPrefix:@"张三老板，"] && [queryReply containsString:@"90 积分"] &&
+        [queryReply containsString:@"普通会员"]
+        message:@"Customer query reply did not use the live contact salutation and the member ledger balance"];
+    settings.salutationOptions = queryOptions;
+    [self check:[store metersForWxid:customer] == 110 message:@"Unexpected net purchase meters"];
+    [self check:[levelBefore isEqual:levelAfterDeduction] message:@"Points adjustment changed the member level"];
+    [self verifyFailedSaveFor:customer store:store];
+    NSDictionary *redemption = WXParseAccountingCommand(@"#兑换30", settings, NULL);
+    [self check:[redemption[@"kind"] isEqualToString:WXMemberRedemptionKind] &&
+        [redemption[@"delta"] integerValue] == -30 && [redemption[@"meters"] integerValue] == 0 &&
+        !WXParseAccountingCommand(@"#兑换30米", settings, NULL) message:@"Invalid command classification"];
+    for (NSString *command in @[@"#下单10", @"#下单10米"]) {
+        NSDictionary *entry = WXParseAccountingCommand(command, settings, NULL);
+        [self check:[entry[@"kind"] isEqual:WXMemberPurchaseKind] && [entry[@"delta"] integerValue] == 10 &&
+            [entry[@"meters"] integerValue] == 10 message:[@"Incorrect purchase for " stringByAppendingString:command]];
+    }
+    NSDictionary *credit = WXParseAccountingCommand(@"#积分10米", settings, NULL);
+    [self check:[credit[@"kind"] isEqualToString:WXMemberCreditKind] && [credit[@"delta"] integerValue] == 10 &&
+        [credit[@"meters"] integerValue] == 0 && WXRecognizesAccountingCommand(@"#加10", settings) &&
+        !WXParseAccountingCommand(@"#加10", settings, NULL) && !WXParseAccountingCommand(@"#积分+10", settings, NULL)
+        message:@"Credits must not affect meters and previous commands must be retired"];
+    NSString *previousPrefix = settings.prefix;
+    settings.prefix = @"@";
+    NSDictionary *referral = WXParseAccountingCommand(@"@推荐10", settings, NULL);
+    [self check:[referral[@"kind"] isEqualToString:WXMemberReferralKind] && [referral[@"referralCount"] integerValue] == 10 &&
+        [referral[@"delta"] integerValue] == 10 * settings.referralPointsPerPerson &&
+        !WXParseAccountingCommand(@"@推荐11", settings, NULL) && !WXParseAccountingCommand(@"@推荐1 张某", settings, NULL) &&
+        !WXParseAccountingCommand(@"#下单10", settings, NULL) message:@"Referral bounds or configured prefix were not enforced"];
+    settings.prefix = previousPrefix;
+    BOOL referralSaved = [store addDelta:[referral[@"delta"] integerValue] meters:0 forWxid:customer
+        note:referral[@"note"] raw:@"fixture-referral" kind:referral[@"kind"] effectiveDate:nil
+        referralCount:10 referralRate:settings.referralPointsPerPerson error:NULL];
+    WXPointsRecord *recent = [store recordsForWxid:customer limit:1].firstObject;
+    [self check:referralSaved && [store referralCountForWxid:customer] == 10 &&
+        recent.referralRate == settings.referralPointsPerPerson && [store metersForWxid:customer] == 110 &&
+        [store reverseRecord:recent.recordID forWxid:customer error:NULL] &&
+        ![store reverseRecord:recent.recordID forWxid:customer error:NULL] &&
+        [store recordsForWxid:customer limit:1].firstObject.reversed && [store referralCountForWxid:customer] == 0 &&
+        [store pointsForWxid:customer] == 90 message:@"Referral history or reversal did not preserve the ledger"];
+    [self check:![store addDelta:-111 meters:-111 forWxid:customer note:@"" raw:@"" kind:WXMemberReturnKind error:NULL]
+        message:@"Excessive return changed the ledger"];
+    NSString *referralPreview = [settings previewMemberNoticeForKind:WXMemberReferralKind
+        templateText:@"推荐 {本次推荐人数} 人，奖励 {本次推荐积分} 积分"];
+    [self check:[referralPreview isEqualToString:[NSString stringWithFormat:@"推荐 1 人，奖励 %ld 积分",
+        (long)settings.referralPointsPerPerson]] message:@"Referral editor preview did not render the current draft"];
+    NSDictionary *returned = WXParseAccountingCommand(@"#退货100", settings, NULL);
+    [self check:[returned[@"kind"] isEqual:WXMemberReturnKind] && [returned[@"meters"] integerValue] == -100 &&
+        [returned[@"delta"] integerValue] == -100 && !WXParseAccountingCommand(@"#减10积分", settings, NULL)
+        message:@"Retired deduction or unit-free return was not recognized correctly"];
+    [self check:[store addDelta:-30 meters:0 forWxid:customer note:redemption[@"note"] raw:@"fixture-redemption"
+        kind:WXMemberRedemptionKind error:NULL] && [store redemptionCountForWxid:customer] == 1 &&
+        [store pointsForWxid:customer] == 60 && [store metersForWxid:customer] == 110 &&
+        ![store addDelta:-61 meters:0 forWxid:customer note:@"余额不足" raw:@"fixture-reject"
+            kind:WXMemberRedemptionKind error:NULL] && [store redemptionCountForWxid:customer] == 1
+        message:@"Redemption changed meters or accepted an insufficient balance"];
+    [store addDelta:30 meters:0 forWxid:customer note:@"补回测试积分" raw:@"fixture-credit"];
+    NSArray *oldLevels = [settings.levels copy];
+    [self check:[settings saveMemberLevels:@[@{@"min":@100, @"name":@"新等级"},
+        @{@"min":@0, @"name":@"基础等级"}]] &&
+        [[store customerQueryReplyForWxid:customer] containsString:@"新等级"]
+        message:@"Existing ledger query did not reflect new saved tier rules"];
+    NSString *memberCSV = [NSString stringWithContentsOfFile:[store exportCSVPath]
+        encoding:NSUTF8StringEncoding error:NULL];
+    [self check:[memberCSV containsString:@"会员等级,兑换次数"] && [memberCSV containsString:@"\"新等级\",1"]
+        message:@"Existing customer export did not reflect the current tier and exchange count"];
+    [self check:[settings saveMemberLevels:oldLevels] message:@"Could not restore fixture tier settings"];
+    [self verifyReturnWeekWithSettings:settings store:store];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [self checkFollowUpAndExportFor:customer name:name store:store];
+    });
+}
+
+- (void)verifyReturnWeekWithSettings:(WXSettings *)settings store:(WXPointsStore *)store {
+    NSDateFormatter *day = [NSDateFormatter new];
+    day.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    day.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    day.dateFormat = @"yyyy-MM-dd";
+    NSDate *lastWeek = [[NSDate date] dateByAddingTimeInterval:-7 * 86400];
+    NSString *command = [NSString stringWithFormat:@"#退货5 %@", [day stringFromDate:lastWeek]];
+    NSDictionary *returned = WXParseAccountingCommand(command, settings, NULL);
+    NSString *wxid = @"fixture-actual-return-week";
+    [store setAlias:@"秦测试" forWxid:wxid];
+    NSDictionary *purchase = WXParseAccountingCommand(@"#下单25米", settings, NULL);
+    BOOL saved = [store addDelta:[purchase[@"delta"] integerValue] meters:[purchase[@"meters"] integerValue]
+        forWxid:wxid note:purchase[@"note"] raw:@"fixture-week-purchase" kind:purchase[@"kind"] error:NULL] &&
+        [store addDelta:-5 meters:-5 forWxid:wxid note:returned[@"note"] raw:command kind:returned[@"kind"]
+            effectiveDate:returned[@"effectiveDate"] error:NULL];
+    NSArray *rows = [store weeklyRankingForDate:[NSDate date] error:NULL][@"rows"];
+    NSDictionary *row = [[rows filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"name == %@", @"秦**"]] firstObject];
+    [self check:saved && returned[@"effectiveDate"] && [row[@"meters"] integerValue] == 25 &&
+        [store metersForWxid:wxid] == 20 && !WXParseAccountingCommand(@"#退货5米 2099-02-01", settings, NULL)
+        message:@"Backdated return did not use its actual week"];
+}
+
+- (void)verifyFailedSaveFor:(NSString *)customer store:(WXPointsStore *)store {
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *path = [[store dataDirectory] stringByAppendingPathComponent:@"wxpoints_data.plist"];
+    NSString *backup = [path stringByAppendingString:@".fixture"];
+    if (![files moveItemAtPath:path toPath:backup error:nil]) {
+        [self check:NO message:@"Could not prepare failed-save fixture"];
+        return;
+    }
+    BOOL blocked = [files createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:nil];
+    if (blocked) {
+        BOOL accepted = [store addDelta:7 meters:7 forWxid:customer note:@"fixture" raw:@"fixture-failure"];
+        [self check:!accepted && [store pointsForWxid:customer] == 90 && [store metersForWxid:customer] == 110
+            message:@"Failed ledger write did not roll back"];
+        [files removeItemAtPath:path error:nil];
+    }
+    [self check:blocked && [files moveItemAtPath:backup toPath:path error:nil]
+        message:@"Could not restore failed-save fixture"];
+}
+
+- (void)checkFollowUpAndExportFor:(NSString *)customer name:(NSString *)name store:(WXPointsStore *)store {
+    NSArray<WXRepCustomer *> *customers = [WXRepurchaseEngine allCustomers];
+    WXRepCustomer *entry = nil;
+    for (WXRepCustomer *item in customers) if ([item.wxid isEqualToString:customer]) entry = item;
+    [self check:entry && entry.meters == 110 && entry.points == 90 && entry.purchaseCount == 1
+        message:@"Follow-up did not read the saved member ledger"];
+    [self check:[WXRepurchaseEngine snapshot] == [WXRepurchaseEngine snapshot]
+        message:@"Unchanged data did not reuse the follow-up snapshot"];
+
+    NSDate *tomorrow = [[NSCalendar currentCalendar] dateByAddingUnit:NSCalendarUnitDay value:1
+        toDate:[NSDate date] options:0];
+    [self check:[WXRepCommon scheduleFollowUpForWxid:customer on:tomorrow] &&
+        [WXRepCommon scheduledFollowUpDayForWxid:customer].length && [WXRepurchaseEngine todayList].count == 0
+        message:@"Scheduled follow-up did not wait until the selected day"];
+    NSMutableDictionary *fixture = [WXRepCommon readOwnStore];
+    fixture[@"nextFollowUp"] = @{customer:[WXRepCommon todayKey]};
+    [WXRepCommon writeOwnStore:fixture];
+    [self check:[[WXRepurchaseEngine todayList].firstObject.wxid isEqualToString:customer]
+        message:@"Due scheduled follow-up did not return to the queue"];
+    [self check:[WXRepCommon markFollowed:customer note:@"联测回访" name:name]
+        message:@"Follow-up write failed"];
+    [self check:[WXRepCommon isFollowedToday:customer] && [WXRepCommon followHistory].count == 1
+        message:@"Follow-up history was not saved"];
+    [self check:[WXRepCommon saveFollowUpForWxid:customer name:name result:@"等客户回复" note:@"等新规格"
+            nextDate:tomorrow] && [[[WXRepCommon latestFollowUpForWxid:customer] objectForKey:@"result"] isEqualToString:@"等客户回复"]
+        && [WXRepCommon followHistory].count == 2
+        message:@"Editing follow-up did not preserve history or save the new appointment"];
+
+    NSError *error = nil;
+    NSString *shippingAddress = @"浙江省绍兴市柯桥区测试路";
+    [self check:[[WXPointsStore shippingProvinceFromAddress:shippingAddress] isEqualToString:@"浙江"] &&
+        [[WXPointsStore shippingProvinceFromAddress:@"广西壮族自治区南宁市"] isEqualToString:@"广西"] &&
+        ![WXPointsStore shippingProvinceFromAddress:@"柯桥区测试路"].length &&
+        [store updateShipping:@{@"address":shippingAddress, @"recipient":@"测试收货人", @"phone":@"13800000000",
+            @"province":@"浙江省", @"method":@"物流"} forWxid:customer] &&
+        [store updateShipping:@{@"express":@"测试快递"} forWxid:customer] &&
+        [store updateShipping:@{@"logistics":@"测试物流"} forWxid:customer] &&
+        [[store shippingForWxid:customer][@"express"] isEqualToString:@"测试快递"] &&
+        [[store shippingForWxid:customer][@"logistics"] isEqualToString:@"测试物流"] &&
+        [[[store shippingForWxid:customer] objectForKey:@"method"] isEqualToString:@"物流"]
+        message:@"Shipping details or province recognition failed"];
+    NSString *path = [store exportWeeklyRankingCSVPathForDate:[NSDate date] error:&error];
+    NSString *csv = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&error] : nil;
+    [self check:!error && [csv containsString:@",陈**,110,浙江"] && ![csv containsString:name] &&
+        ![csv containsString:customer] && ![csv containsString:shippingAddress] &&
+        ![csv containsString:@"13800000000"] && ![csv containsString:@"测试收货人"]
+        message:@"Weekly export did not mask the customer or include net meters"];
+
+    NSString *newId = @"fixture-member-merged";
+    [store setAlias:name forWxid:newId];
+    [self check:[WXRepCommon scheduleFollowUpForWxid:customer on:tomorrow] &&
+        [store mergeWxid:customer intoWxid:newId] && [[store resolvedWxidForWxid:customer] isEqualToString:newId] &&
+        [[[store shippingForWxid:newId] objectForKey:@"province"] isEqualToString:@"浙江"]
+        message:@"Ledger merge did not retain the canonical customer"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self check:[WXRepCommon isFollowedToday:newId] &&
+            [[WXRepCommon followHistory].firstObject[@"wxid"] isEqualToString:newId] &&
+            [WXRepCommon scheduledFollowUpDayForWxid:newId].length && [store metersForWxid:newId] == 110
+            message:@"Customer merge did not carry follow-up state and history"];
+        [self verifyNavigationForCustomer:newId];
+    });
+}
+
+- (void)verifyNavigationForCustomer:(NSString *)customer {
+    UINavigationController *navigation = (UINavigationController *)self.window.rootViewController;
+    WXMemberWorkbenchVC *home = (WXMemberWorkbenchVC *)navigation.topViewController;
+    [home.view layoutIfNeeded];
+    [self check:[home.title isEqualToString:@"会员工作台"] && CGRectGetWidth(home.view.bounds) > 0
+        message:@"Member home did not lay out"];
+    UIControl *followUp = FollowUpControlInView(home.view);
+    [self check:followUp && CGRectGetHeight(followUp.bounds) >= 44
+        message:@"The follow-up row did not reach the mobile touch target"];
+    [followUp sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [self check:[navigation.topViewController isKindOfClass:[WXRepurchaseMainVC class]]
+        message:@"Follow-up did not open from the member navigation stack"];
+
+    void (^finishNavigation)(void) = ^{
+        [self savePreview:@"04-repurchase-queue"];
+        UIView *queueView = navigation.topViewController.view;
+        UISegmentedControl *tabs = (UISegmentedControl *)FirstViewOfClass(queueView, UISegmentedControl.class);
+        [UIView performWithoutAnimation:^{
+            tabs.selectedSegmentIndex = 2;
+            [tabs sendActionsForControlEvents:UIControlEventValueChanged];
+            [queueView layoutIfNeeded];
+        }];
+        [self check:CountIdentifier(queueView, @"repurchase-customer-status") >= 1
+            message:@"Repurchase list did not display the customer status"];
+        [self savePreview:@"12-repurchase-customer-list"];
+        [navigation popToRootViewControllerAnimated:NO];
+        [self check:navigation.topViewController == home
+            message:@"Back navigation did not return to the member home"];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController *customersPage = [WXSettingsVC managementPageForCustomers:YES];
+            [navigation pushViewController:customersPage animated:NO];
+            [customersPage loadViewIfNeeded];
+            UIBarButtonItem *groupButton = customersPage.navigationItem.rightBarButtonItem;
+            [self check:[groupButton.title isEqualToString:@"按等级"] message:@"Customer ledger did not expose tier groups"];
+            [UIApplication.sharedApplication sendAction:groupButton.action to:groupButton.target from:groupButton forEvent:nil];
+            UITableViewController *groups = (UITableViewController *)navigation.topViewController;
+            [groups loadViewIfNeeded];
+            BOOL grouped = [groups.title isEqualToString:@"按会员等级查看"] &&
+                groups.tableView.numberOfSections == [WXSettings shared].levels.count;
+            [self check:grouped message:@"Tier groups did not reflect current member levels"];
+            if (grouped) {
+                NSIndexPath *benefitPath = [NSIndexPath indexPathForRow:0 inSection:0];
+                UITableViewCell *benefitRow = [groups.tableView.dataSource tableView:groups.tableView cellForRowAtIndexPath:benefitPath];
+                [self check:[benefitRow.textLabel.text isEqualToString:@"本月福利通知"]
+                    message:@"Tier groups did not expose the monthly benefits notice"];
+            }
+            [navigation popToRootViewControllerAnimated:NO];
+            WXMemberCustomerVC *detail = [[WXMemberCustomerVC alloc] initWithWxid:customer];
+            [navigation pushViewController:detail animated:NO];
+            [detail loadViewIfNeeded];
+            [detail.tableView layoutIfNeeded];
+            [self check:navigation.topViewController == detail &&
+                [detail.title isEqualToString:@"陈测试"] && detail.tableView.numberOfSections == 4
+                message:[NSString stringWithFormat:@"Customer screen did not render: top=%@ title=%@ sections=%ld",
+                    NSStringFromClass([navigation.topViewController class]), detail.title, (long)detail.tableView.numberOfSections]];
+            [self savePreview:@"05-member-ledger"];
+            UIPasteboard.generalPasteboard.string = @"拿货 #加10";
+            [UIView performWithoutAnimation:^{
+                [detail tableView:detail.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:3 inSection:0]];
+                [navigation.view layoutIfNeeded];
+            }];
+            UIViewController *form = navigation.topViewController;
+            [form loadViewIfNeeded];
+            UITextView *source = (UITextView *)FirstViewOfClass(form.view, UITextView.class);
+            [self check:source && !source.text.length && !form.navigationItem.rightBarButtonItem.enabled
+                message:@"Address input did not start empty"];
+            source.text = @"拿货 #加10\n兑换 #兑换10";
+            [source.delegate textViewDidChange:source];
+            [self check:!form.navigationItem.rightBarButtonItem.enabled message:@"Command text was accepted as an address"];
+            source.text = @"收货人：测试收货人\n电话：13800000000\n收货地址：浙江省绍兴市柯桥区测试路";
+            [source.delegate textViewDidChange:source];
+            NSArray *fields = [form valueForKey:@"fields"];
+            [self check:form.navigationItem.rightBarButtonItem.enabled &&
+                [[fields[0] text] isEqualToString:@"测试收货人"] && [[fields[1] text] isEqualToString:@"13800000000"] &&
+                [[fields[3] text] isEqualToString:@"浙江"]
+                message:@"Pasted address did not populate the editable fields"];
+            [form.view layoutIfNeeded];
+            [self savePreview:@"11-shipping-import"];
+            [navigation popViewControllerAnimated:NO];
+            NSIndexPath *schedule = [NSIndexPath indexPathForRow:1 inSection:1];
+            [detail tableView:detail.tableView didSelectRowAtIndexPath:schedule];
+            UIAlertController *options = (UIAlertController *)detail.presentedViewController;
+            [self check:[options isKindOfClass:UIAlertController.class] &&
+                [options.title isEqualToString:@"安排下一次跟进"] &&
+                [options.actions.firstObject.title isEqualToString:@"明天"]
+                message:@"Customer detail did not open the schedule choices"];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIViewController *schedulePresenter = options.presentingViewController ?: detail;
+                [schedulePresenter dismissViewControllerAnimated:NO completion:^{
+                    NSIndexPath *follow = [NSIndexPath indexPathForRow:0 inSection:1];
+                    [detail tableView:detail.tableView didSelectRowAtIndexPath:follow];
+                    UIViewController *composer = navigation.presentedViewController;
+                    [self check:composer && FirstViewOfClass(composer.view, NSClassFromString(@"WXRepDetailPanel"))
+                        message:[NSString stringWithFormat:@"Customer detail did not open the follow-up composer (presented=%@)",
+                            NSStringFromClass(composer.class)]];
+                    [navigation dismissViewControllerAnimated:NO completion:^{
+                        [self exerciseRepeatedUpdatesForCustomer:customer];
+                    }];
+                }];
+            });
+        });
+    };
+    id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
+    BOOL waiting = [transition animateAlongsideTransition:nil
+        completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            dispatch_async(dispatch_get_main_queue(), finishNavigation);
+        }];
+    if (!waiting) dispatch_async(dispatch_get_main_queue(), finishNavigation);
+}
+
+- (void)exerciseRepeatedUpdatesForCustomer:(NSString *)customer {
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL accepted = YES;
+        for (NSInteger index = 0; index < 75; index++) {
+            if (![store addDelta:1 meters:0 forWxid:customer note:@"连续操作联测" raw:@"fixture-repeat"]) {
+                accepted = NO;
+                break;
+            }
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            WXRepCustomer *current = [WXRepurchaseEngine customerForWxid:customer];
+            [self check:accepted && current.points == 165 && current.meters == 110
+                message:@"Repeated changes did not reach the active customer screen"];
+            [self check:[WXRepCommon ballEnabled] message:@"Floating ball should be enabled by default"];
+            [self verifyDraftAndSettingsFor:customer];
+        });
+    });
+}
+
+- (void)verifyDraftAndSettingsFor:(NSString *)customer {
+    UINavigationController *navigation = (UINavigationController *)self.window.rootViewController;
+    UIViewController *page = navigation.topViewController;
+    UIViewController *fakeChat = [UIViewController new];
+    [page addChildViewController:fakeChat];
+    fakeChat.view.frame = page.view.bounds;
+    [page.view addSubview:fakeChat.view];
+    [fakeChat didMoveToParentViewController:page];
+    UITextView *input = [[UITextView alloc] initWithFrame:CGRectMake(12, 100, 220, 56)];
+    [fakeChat.view addSubview:input];
+    NSString *command = @"#下单100米";
+    input.text = command;
+    WXNoticeComposerContext *context = [WXNoticeComposerContext captureInController:fakeChat command:command allowEmpty:NO];
+    input.text = @"";
+    [self check:[context replaceWithText:@"本次增加 100 积分" inController:fakeChat allowEmpty:YES]
+        message:@"The notice did not fill the original composer after clearing"];
+    input.text = @"我接下来要写的话";
+    [self check:![context replaceWithText:@"通知" inController:fakeChat allowEmpty:YES] &&
+        [input.text isEqualToString:@"我接下来要写的话"] message:@"Notice replaced the operator's new draft"];
+    input.text = @"";
+    [self check:![context replaceWithText:@"通知" inController:page allowEmpty:YES] && !input.text.length
+        message:@"Notice was applied outside the captured chat controller"];
+    [input resignFirstResponder];
+    [fakeChat willMoveToParentViewController:nil];
+    [fakeChat.view removeFromSuperview];
+    [fakeChat removeFromParentViewController];
+
+    [self previewSettingsPages:@[[WXSettingsVC managementPageForCustomers:NO], [WXRepurchaseSettingsVC settingsHome]]
+        index:0 restoring:navigation customer:customer];
+}
+
+- (void)previewSettingsPages:(NSArray<UITableViewController *> *)pages index:(NSUInteger)index
+                    restoring:(UINavigationController *)navigation customer:(NSString *)customer {
+    if (index == pages.count) {
+        self.window.rootViewController = navigation;
+        [[WXPointsStore sharedStore] setAlias:@"陈测试 · 柯桥纺织面料客户" forWxid:customer];
+        [[WXPointsStore sharedStore] flush];
+        [WXRepurchaseEngine invalidate];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIViewController *page = navigation.topViewController;
+            [WXRepurchaseRouter openComposerForWxid:customer from:page];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIViewController *host = page.presentedViewController;
+                [self check:host && CountIdentifier(host.view, @"follow-up-draft") == 1 &&
+                    CountIdentifier(host.view, @"follow-up-ai-action") == 1 &&
+                    CountIdentifier(host.view, @"follow-up-open-chat") == 1 &&
+                    CountIdentifier(host.view, @"follow-up-tools") == 1 &&
+                    CountIdentifier(host.view, @"follow-up-complete") == 1
+                    message:@"Follow-up actions or local draft did not render"];
+                UIButton *aiDraft = (UIButton *)[host.view viewWithTag:8411].subviews.firstObject;
+                UIButton *aiSwap = (UIButton *)[host.view viewWithTag:8502];
+                UIButton *aiTools = (UIButton *)[host.view viewWithTag:8603];
+                [self check:aiSwap && aiTools && !aiSwap.enabled && !aiTools.enabled
+                    message:@"Disconnected AI must show disabled swap and more buttons"];
+                UIView *aiBox = [host.view viewWithTag:8411];
+                UIView *localBox = [host.view viewWithTag:8410];
+                UILabel *status = (UILabel *)[host.view viewWithTag:8203];
+                [self check:status && status.textAlignment == NSTextAlignmentCenter && status.layer.borderWidth > 0 &&
+                    fabs(status.layer.cornerRadius - CGRectGetHeight(status.bounds) / 2) < 1
+                    message:@"Follow-up status pill was not centered and fully rounded"];
+                [self check:aiBox && !aiBox.hidden && CGRectGetHeight(aiBox.frame) >= 72 &&
+                    fabs(CGRectGetWidth(aiBox.frame) - CGRectGetWidth(localBox.frame)) < 1 &&
+                    [[aiDraft titleForState:UIControlStateDisabled] isEqualToString:@"AI 未连接"]
+                    message:@"Disconnected AI did not keep a complete, labeled draft box"];
+                [self savePreview:@"03-follow-up"];
+                UIView *panel = FirstViewOfClass(host.view, NSClassFromString(@"WXRepDetailPanel"));
+                [panel setValue:@"老板，想问下上次拿的布料用得顺不顺？" forKey:@"aiText"];
+                [panel setValue:@"AI · fixture" forKey:@"aiSource"];
+                [panel performSelector:@selector(refreshTemplates)];
+                [host.view layoutIfNeeded];
+                [self check:CountIdentifier(host.view, @"follow-up-ai-draft") == 1 &&
+                    CountIdentifier(host.view, @"follow-up-draft") == 1
+                    message:@"Displaying AI text hid or replaced the local draft"];
+                [self check:aiTools.enabled && [aiTools.menu.children.firstObject.title isEqualToString:@"收藏当前草稿"]
+                    message:@"The AI menu did not expose the AI draft favorite action"];
+                [self savePreview:@"09-follow-up-two-drafts"];
+                NSString *edited = @"模拟测试 · 编辑后的 AI 收藏";
+                NSMutableDictionary *editedDrafts = [panel valueForKey:@"editedDrafts"];
+                editedDrafts[@1] = edited;
+                WXRepScene scene = [WXRepurchaseEngine sceneForCustomer:[panel valueForKey:@"customer"]];
+                NSUInteger before = [WXRepCommon templatesForScene:scene].count;
+                [panel adoptDraftAtIndex:1];
+                [panel adoptDraftAtIndex:1];
+                [self check:[[WXRepCommon templatesForScene:scene] containsObject:edited] &&
+                    [WXRepCommon templatesForScene:scene].count == before + 1
+                    message:@"AI favorites did not store the edited draft in the current scene with deduplication"];
+                [page dismissViewControllerAnimated:NO completion:^{ [self auditWeeklyUI:navigation]; }];
+            });
+        });
+        return;
+    }
+    UITableViewController *page = pages[index];
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:page];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UITableView *table = page.tableView;
+        UITableViewCell *first = [table.dataSource tableView:table
+            cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+        UIListContentConfiguration *content = (UIListContentConfiguration *)first.contentConfiguration;
+        NSString *expected = index == 0 ? @"客户通知" : @"跟进规则";
+        [self check:table.numberOfSections == 2 && [content.text isEqualToString:expected]
+            message:@"Settings home did not show the grouped mobile actions"];
+        [self savePreview:(index == 0 ? @"01-member-settings" : @"02-repurchase-settings")];
+        [self previewSettingsPages:pages index:index + 1 restoring:navigation customer:customer];
+    });
+}
+
+- (void)auditWeeklyUI:(UINavigationController *)navigation {
+    [navigation popToRootViewControllerAnimated:NO];
+    [navigation.topViewController performSelector:@selector(openShopExport)];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *page = navigation.topViewController;
+        [page.view layoutIfNeeded];
+        UISegmentedControl *segment = (UISegmentedControl *)FirstViewOfClass(page.view, UISegmentedControl.class);
+        [self check:[page.title isEqualToString:@"商城每周榜单"] && segment.numberOfSegments == 3
+            message:@"Could not exercise weekly ranking navigation"];
+        [self check:CGRectGetWidth(segment.bounds) >= CGRectGetWidth(page.view.bounds) - 50
+            message:@"The weekly picker collapsed on the phone display"];
+        [self savePreview:@"06-weekly-ranking"];
+        [navigation setOverrideTraitCollection:[UITraitCollection traitCollectionWithPreferredContentSizeCategory:
+            UIContentSizeCategoryAccessibilityExtraLarge] forChildViewController:page];
+        [page.view layoutIfNeeded];
+        [self check:CGRectGetWidth(segment.bounds) >= CGRectGetWidth(page.view.bounds) - 50
+            message:@"Accessibility text size collapsed the weekly picker"];
+        [self savePreview:@"08-weekly-large-type"];
+        [navigation setOverrideTraitCollection:nil forChildViewController:page];
+        NSMutableString *audit = [NSMutableString stringWithFormat:@"Weekly ranking screen %.1f pt; week control %.1f pt\n",
+            CGRectGetWidth(page.view.bounds), CGRectGetWidth(segment.bounds)];
+        [segment setSelectedSegmentIndex:1];
+        [segment sendActionsForControlEvents:UIControlEventValueChanged];
+        [segment setSelectedSegmentIndex:2];
+        [segment sendActionsForControlEvents:UIControlEventValueChanged];
+        UIDatePicker *picker = (UIDatePicker *)FirstViewOfClass(page.view, UIDatePicker.class);
+        [self check:picker && !picker.superview.hidden message:@"Other week did not reveal the date picker"];
+        [self auditSettingsRoutes:audit];
+        [self auditLocalPersistence:audit];
+        [self verifyMemberLevelEditor:navigation];
+        [self verifyRoleEditor:navigation];
+        [audit writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/07-audit-results.txt"]
+            atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        [self verifyBallSettingsRoute:navigation];
+    });
+}
+
+- (void)verifyMemberLevelEditor:(UINavigationController *)navigation {
+    UIViewController *editor = [NSClassFromString(@"WXMemberLevelEditor") new];
+    [editor setValue:@{@"name":@"金牌会员", @"min":@2000, @"benefit":@"全店9折 + 运费补贴",
+        @"upgradeBenefit":@"1️⃣ 全场布料9折\n2️⃣ 优先排单发货\n3️⃣ 专属客服对接"} forKey:@"level"];
+    [navigation pushViewController:editor animated:NO];
+    [editor.view layoutIfNeeded];
+    UITextView *benefit = [editor valueForKey:@"benefit"];
+    UITextView *upgrade = [editor valueForKey:@"upgrade"];
+    [self check:[benefit isKindOfClass:UITextView.class] && [upgrade.text containsString:@"3️⃣ 专属客服对接"] &&
+        CGRectGetHeight(upgrade.bounds) >= 100 message:@"The level editor clipped or omitted the existing benefits"];
+    [self savePreview:@"10-member-level-editor"];
+    [navigation popViewControllerAnimated:NO];
+}
+
+- (void)verifyBallSettingsRoute:(UINavigationController *)navigation {
+    [WXRepurchaseRouter install];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:WXRepBallSettingsNotification object:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UINavigationController *settings = (UINavigationController *)navigation.presentedViewController;
+        [self check:[settings isKindOfClass:UINavigationController.class] &&
+            [settings.topViewController.title isEqualToString:@"复购设置"] message:@"Ball settings action did not open repurchase settings"];
+        [center postNotificationName:WXRepBallSettingsNotification object:nil];
+        [self check:navigation.presentedViewController == settings && !settings.presentedViewController
+            message:@"Repeated ball settings action opened a duplicate panel"];
+        [settings dismissViewControllerAnimated:NO completion:^{
+            [center postNotificationName:WXRepBallWorkbenchNotification object:nil];
+            [self check:[navigation.topViewController isKindOfClass:WXMemberWorkbenchVC.class]
+                message:@"The ball workspace action did not return to the member workbench"];
+            [self writeReport];
+        }];
+    });
+}
+
+- (void)verifyRoleEditor:(UINavigationController *)navigation {
+    UIViewController *editor = [NSClassFromString(@"WXRepRoleEditorVC") new];
+    NSString *original = @"先核对客户上次购买的布料。\n明天跟进时确认样布需求。\n最后提醒自己检查语气。";
+    [editor setValue:@[@"验证角色", original] forKey:@"role"];
+    [navigation pushViewController:editor animated:NO];
+    [editor.view layoutIfNeeded];
+    UITextView *focus = (UITextView *)FirstViewOfClass(editor.view, UITextView.class);
+    [self check:focus && [focus.text isEqualToString:original] && CGRectGetHeight(focus.bounds) >= 200 &&
+        CGRectGetWidth(focus.bounds) >= CGRectGetWidth(editor.view.bounds) - 44
+        message:@"Role editor did not display the full original text in a wide multiline field"];
+    NSString *changed = [original stringByAppendingString:@"\n补充换行后的说明。"];
+    focus.text = changed;
+    [self savePreview:@"07-role-editor"];
+    UIBarButtonItem *save = editor.navigationItem.rightBarButtonItem;
+    [UIApplication.sharedApplication sendAction:save.action to:save.target from:save forEvent:nil];
+    [self check:[[WXRepCommon readOwnStore][@"draftRoleFocus"] isEqualToString:changed]
+        message:@"Saving the AI role lost part of the multiline text"];
+    UIViewController *reopened = [NSClassFromString(@"WXRepRoleEditorVC") new];
+    NSDictionary *saved = [WXRepCommon readOwnStore];
+    [reopened setValue:@[saved[@"draftRole"] ?: @"", saved[@"draftRoleFocus"] ?: @""] forKey:@"role"];
+    [reopened loadViewIfNeeded];
+    UITextView *fullText = (UITextView *)FirstViewOfClass(reopened.view, UITextView.class);
+    [self check:[fullText.text isEqualToString:changed] message:@"Reopening the role did not restore the saved text"];
+}
+
+- (void)auditSettingsRoutes:(NSMutableString *)audit {
+    NSArray<UITableViewController *> *hubs = @[
+        (UITableViewController *)[WXSettingsVC managementPageForCustomers:NO],
+        (UITableViewController *)[WXRepurchaseSettingsVC settingsHome]
+    ];
+    for (UITableViewController *hub in hubs) {
+        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:hub];
+        [hub loadViewIfNeeded];
+        UITableView *table = hub.tableView;
+        for (NSInteger section = 0; section < table.numberOfSections; section++) {
+            for (NSInteger row = 0; row < [table numberOfRowsInSection:section]; row++) {
+                NSIndexPath *index = [NSIndexPath indexPathForRow:row inSection:section];
+                [table.delegate tableView:table didSelectRowAtIndexPath:index];
+                UIViewController *destination = navigation.topViewController;
+                [destination loadViewIfNeeded];
+                UITableView *childTable = (UITableView *)FirstViewOfClass(destination.view, UITableView.class);
+                BOOL opened = destination != hub && destination.title.length && childTable.numberOfSections > 0;
+                [self check:opened message:[NSString stringWithFormat:@"Settings route unavailable: %@ %ld/%ld",
+                    hub.title, (long)section, (long)row]];
+                [audit appendFormat:@"Settings route %@ / %@: %@\n", hub.title,
+                    destination.title ?: @"missing", opened ? @"opened" : @"failed"];
+                if ([destination.title isEqualToString:@"客户通知"]) {
+                    [UIView performWithoutAnimation:^{
+                        NSIndexPath *queryIndex = [NSIndexPath indexPathForRow:8 inSection:0];
+                        UITableViewCell *queryCell = [childTable.dataSource tableView:childTable cellForRowAtIndexPath:queryIndex];
+                        [self check:[queryCell.textLabel.text isEqualToString:@"客户查询回复"] &&
+                            [queryCell.detailTextLabel.text containsString:@"自动发送已暂停"] &&
+                            !queryCell.accessoryView
+                            message:@"Customer notifications still exposed the paused automatic sending"];
+                        NSIndexPath *salutationIndex = [NSIndexPath indexPathForRow:2 inSection:0];
+                        [childTable.delegate tableView:childTable didSelectRowAtIndexPath:salutationIndex];
+                        UITableViewController *salutation = (UITableViewController *)navigation.topViewController;
+                        [salutation loadViewIfNeeded];
+                        WXSettings *settings = [WXSettings shared];
+                        NSUInteger previousOptions = settings.salutationOptions;
+                        settings.salutationOptions = WXNoticeSalutationGender;
+                        NSIndexPath *nickname = [NSIndexPath indexPathForRow:0 inSection:0];
+                        [salutation.tableView.delegate tableView:salutation.tableView didSelectRowAtIndexPath:nickname];
+                        [self check:[salutation.title isEqualToString:@"客户称呼方式"] &&
+                            settings.salutationOptions == (WXNoticeSalutationGender | WXNoticeSalutationNickname)
+                            message:@"WeChat name and gender settings were not independently selectable"];
+                        settings.salutationOptions = previousOptions;
+                        [settings save];
+                        [navigation popViewControllerAnimated:NO];
+
+                        NSIndexPath *copyIndex = [NSIndexPath indexPathForRow:5 inSection:0];
+                        [childTable.delegate tableView:childTable didSelectRowAtIndexPath:copyIndex];
+                        UITableViewController *copySettings = (UITableViewController *)navigation.topViewController;
+                        [copySettings loadViewIfNeeded];
+                        [self check:[copySettings.title isEqualToString:@"占位符文案"] &&
+                            copySettings.tableView.numberOfSections == 4
+                            message:@"Customer notice placeholder copy settings did not open"];
+                        NSMutableArray *copyRows = [@[@"积分排名标题", @"升级提醒文案", @"升级福利文案", @"自定义展示内容"] mutableCopy];
+                        for (NSString *token in [WXSettings noticeFieldTitleTokens])
+                            [copyRows addObject:[NSString stringWithFormat:@"%@ 标题", token]];
+                        UITableView *copyTable = copySettings.tableView;
+                        NSMutableSet *actualRows = [NSMutableSet set];
+                        for (NSInteger section = 0; section < copyTable.numberOfSections; section++) {
+                            for (NSInteger index = 0; index < [copyTable numberOfRowsInSection:section]; index++) {
+                                NSIndexPath *path = [NSIndexPath indexPathForRow:index inSection:section];
+                                UITableViewCell *cell = [copyTable.dataSource tableView:copyTable cellForRowAtIndexPath:path];
+                                if (cell.textLabel.text) [actualRows addObject:cell.textLabel.text];
+                            }
+                        }
+                        [self check:[[NSSet setWithArray:copyRows] isSubsetOfSet:actualRows]
+                            message:@"The grouped placeholder settings omitted a field"];
+                        UIViewController *root = self.window.rootViewController;
+                        self.window.rootViewController = navigation;
+                        [self.window layoutIfNeeded];
+                        [navigation.view layoutIfNeeded];
+                        [self savePreview:@"13-notice-placeholder-copy"];
+                        self.window.rootViewController = root;
+                        [navigation popViewControllerAnimated:NO];
+                        [destination performSelector:@selector(editPurchaseNoticeInNavigation:) withObject:navigation];
+                        UIViewController *editor = navigation.topViewController;
+                        [editor loadViewIfNeeded];
+                        NSArray<UIBarButtonItem *> *buttons = editor.navigationItem.rightBarButtonItems;
+                        [self check:[editor.title isEqualToString:@"拿货通知"] &&
+                            [buttons.firstObject.title isEqualToString:@"保存"] &&
+                            [buttons.lastObject.accessibilityLabel isEqualToString:@"文案操作"] &&
+                            [buttons.lastObject.menu.children.firstObject.title isEqualToString:@"预览通知"] &&
+                            [buttons.lastObject.menu.children.lastObject.title isEqualToString:@"调整显示顺序"]
+                            message:@"Purchase notice actions did not return to the top-right menu"];
+                    }];
+                }
+                if ([destination.title isEqualToString:@"运行诊断"]) {
+                    [self check:[childTable numberOfRowsInSection:0] == 2 && [childTable numberOfRowsInSection:1] <= 4
+                        message:@"Diagnostics did not keep the preview compact"];
+                    NSUInteger last = [childTable numberOfRowsInSection:1] - 1;
+                    [childTable.delegate tableView:childTable didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:last inSection:1]];
+                    UITableViewController *logs = (UITableViewController *)navigation.topViewController;
+                    [logs loadViewIfNeeded];
+                    [self check:[logs.title isEqualToString:@"操作日志"] && [logs.tableView numberOfRowsInSection:0] == 31
+                        message:@"Full log screen did not paginate retained entries"];
+                    [logs.tableView.delegate tableView:logs.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:30 inSection:0]];
+                    [self check:[logs.tableView numberOfRowsInSection:0] == 61 message:@"Load more did not show the next batch of logs"];
+                }
+                [navigation popToRootViewControllerAnimated:NO];
+            }
+        }
+    }
+}
+
+- (void)auditLocalPersistence:(NSMutableString *)audit {
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    for (NSUInteger n = 0; n < 205; n++) [store appendOpLog:@"模拟诊断" detail:@"fixture"];
+    NSUInteger count = [store operationLogs].count;
+    [audit appendFormat:@"Operation log count after adding 205 entries: %lu\n", (unsigned long)count];
+    [self check:count == 200 message:@"Diagnostic log expected a 200-record cap"];
+
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *db = [[store dataDirectory] stringByAppendingPathComponent:@"wxpoints_data.plist"];
+    NSString *temporary = [db stringByAppendingString:@".audit"];
+    NSString *name = [store backupFiles].firstObject;
+    BOOL moved = name.length && [files moveItemAtPath:db toPath:temporary error:NULL];
+    BOOL blocked = moved && [files createDirectoryAtPath:db withIntermediateDirectories:NO attributes:nil error:NULL];
+    if (blocked) {
+        BOOL reportedSuccess = [store restoreFromBackup:name];
+        BOOL cleared = [store clearAllData];
+        BOOL deleted = [store deleteWxid:@"fixture-member-merged"];
+        [audit appendFormat:@"Restore with blocked database write returned success: %@\n", reportedSuccess ? @"YES" : @"NO"];
+        [self check:!reportedSuccess && !cleared && !deleted && [store pointsForWxid:@"fixture-member-merged"] == 165
+            message:@"Failed destructive operation changed the current ledger or reported success"];
+        [files removeItemAtPath:db error:NULL];
+    }
+    if (moved) [files moveItemAtPath:temporary toPath:db error:NULL];
+    [self check:blocked message:@"Could not prepare the isolated restore-failure probe"];
+    NSString *legacy = @"fixture-legacy-backup.plist";
+    NSString *file = [[store backupDirectory] stringByAppendingPathComponent:legacy];
+    BOOL wrote = [files copyItemAtPath:db toPath:file error:NULL];
+    [self check:wrote && [store restoreFromBackup:legacy] && [store pointsForWxid:@"fixture-member-merged"] == 165
+        message:@"An older ledger-only backup could not be restored"];
+
+    WXSettings *settings = [WXSettings shared];
+    settings.showUpgradeReminder = YES;
+    settings.showRankInNotice = YES;
+    settings.upgradeBenefitTemplate = @"可享权益｜{下一等级} {下一等级福利}";
+    settings.memberNoticeTemplates = @{WXMemberPurchaseKind:@"本次登记成功\n{升级福利}"};
+    NSString *notice = [settings memberNoticeForKind:WXMemberPurchaseKind customer:@"fixture-member-merged"
+        delta:10 meters:10 preview:YES];
+    [self check:[notice containsString:@"可享权益｜银牌会员"] && ![notice containsString:@"{升级福利}"]
+        message:@"Custom purchase template lost the configured upgrade benefit"];
+    NSString *ordered = @"本次登记 {本次米数}\n会员福利 {等级福利}\n{排名行}\n推荐伙伴：{累计推荐人数} 人 🤝\n当前积分 {当前积分}";
+    [self check:[settings savePurchaseNoticeTemplate:ordered] && [[settings purchaseNoticeTemplate] isEqual:ordered]
+        message:@"Purchase template or manually arranged order did not persist"];
+    NSString *preview = [settings previewNoticeText];
+    [self check:![preview containsString:@"当前积分排名"] &&
+        [preview rangeOfString:@"会员福利"].location < [preview rangeOfString:@"积分排名"].location &&
+        [preview rangeOfString:@"积分排名"].location < [preview rangeOfString:@"当前积分 2400"].location
+        message:@"Rank did not follow the chosen notification order"];
+
+    NSString *activePreset = settings.activeTemplateName;
+    NSMutableArray *presets = [settings.noticeTemplates mutableCopy];
+    [presets addObject:@{@"name":@"测试未启用预设", @"addText":@"旧预设"}];
+    settings.noticeTemplates = presets;
+    [self check:[settings updatePurchasePresetNamed:@"测试未启用预设" text:@"只编辑未启用预设"] &&
+        [[settings purchaseNoticeTemplate] isEqualToString:ordered] &&
+        ![settings updatePurchasePresetNamed:activePreset text:@" \n "]
+        message:@"Editing an inactive or empty preset changed the active message"];
+    NSString *editedPreset = @"本次  {本次米数} 米\n\n{排名行}\n推荐伙伴：{累计推荐人数} 人 🤝\n{自定义内容}\n会员福利：{等级福利}";
+    [self check:[settings updatePurchasePresetNamed:activePreset text:editedPreset] &&
+        [[settings purchaseNoticeTemplate] isEqualToString:editedPreset]
+        message:@"The saved active preset and purchase editor did not synchronize"];
+    settings.blockSpacing = NO;
+    settings.customBlocks = @[];
+    settings.showRankInNotice = YES;
+    settings.showReferralCountInNotice = YES;
+    [self check:[[settings previewNoticeText] containsString:@"积分排名：第 8 名 🏆\n推荐伙伴：3 人 🤝"]
+        message:@"Referral and ranking rows did not render in the purchase notice"];
+    settings.showReferralCountInNotice = NO;
+    [self check:[[settings previewNoticeText] containsString:@"本次  2000 米\n\n积分排名：第 8 名 🏆\n会员福利"]
+        message:@"Rank label, manual spaces, or the blank line were lost in preview"];
+    settings.noticeRankTitle = @"会员积分榜";
+    NSString *rankedLive = [settings memberNoticeForKind:WXMemberPurchaseKind customer:@"fixture-member-merged"
+        delta:10 meters:10 preview:NO];
+    [self check:[[settings previewNoticeText] containsString:@"会员积分榜：第 8 名"] &&
+        [rankedLive containsString:@"会员积分榜：第 "] && ![rankedLive containsString:@"积分排名"]
+        message:@"Custom rank title was not shared by preview and live notices"];
+    settings.showRankInNotice = NO;
+    NSString *live = [settings memberNoticeForKind:WXMemberPurchaseKind customer:@"fixture-member-merged"
+        delta:10 meters:10 preview:NO];
+    [self check:[live containsString:@"本次  10 米\n\n会员福利"] && ![live containsString:@"会员积分榜"]
+        message:@"The live purchase message did not preserve the edited preset format"];
+    settings.noticeFieldTitles = @{@"{本次米数}":@"本次采购量", @"{等级福利}":@"专属礼遇", @"{备注}":@"下单说明"};
+    NSString *customTitles = [settings previewPurchaseNoticeTemplate:@"  采购米数：  {本次米数} 米\n会员福利：{等级福利}\n{备注}"];
+    [self check:[customTitles containsString:@"  本次采购量：  2000 米\n专属礼遇："] &&
+        [customTitles containsString:@"下单说明：预览备注"] && ![customTitles containsString:@"采购米数："]
+        message:@"Per-field titles did not preserve configured whitespace and dynamic values"];
+}
+
+- (void)savePreview:(NSString *)name {
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:self.window.bounds];
+    NSData *data = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
+        [self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];
+    }];
+    NSString *file = [NSString stringWithFormat:@"Documents/%@.png", name];
+    [data writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:file] atomically:YES];
+}
+
+- (void)writeReport {
+    NSString *report = self.failures.count ? [self.failures componentsJoinedByString:@"\n"] : @"PASS";
+    NSString *reportPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/member-center-smoke.txt"];
+    [report writeToFile:reportPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+@end
+
+int main(int argc, char *argv[]) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass([MemberCenterSmoke class]));
+    }
+}

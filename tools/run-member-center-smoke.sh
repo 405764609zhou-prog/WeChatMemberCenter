@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+bundle="$work/MemberCenterSmoke.app"
+bundle_id=local.membercentersmoke
+mkdir -p "$bundle"
+
+device="$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+devices = [d for runtime, group in json.load(sys.stdin)["devices"].items()
+           if "SimRuntime.iOS-" in runtime
+           for d in group if d["name"].startswith("iPhone")]
+devices.sort(key=lambda d: ("iPhone SE" not in d["name"], d["state"] != "Booted"))
+if not devices:
+    raise SystemExit("No available iPhone simulator")
+print(devices[0]["udid"])
+')"
+xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log" 2>&1 &
+boot_pid=$!
+
+cd "$repo_root/WeChatPointsTweak"
+sed -E '/^[[:space:]]*include[[:space:]]+/d' Makefile > "$work/smoke.mk"
+cat >> "$work/smoke.mk" <<'MAKEFILE'
+
+.PHONY: smoke-app
+smoke-app:
+	xcrun --sdk iphonesimulator clang -target "$(shell uname -m)-apple-ios14.0-simulator" \
+		-isysroot "$(SIMULATOR_SDK)" $(WeChatMemberCenter_CFLAGS) \
+		$(WeChatMemberCenter_FILES) ../tools/MemberCenterSmoke.m \
+		$(foreach framework,$(WeChatMemberCenter_FRAMEWORKS),-framework $(framework)) \
+		-o "$(SIMULATOR_EXE)"
+MAKEFILE
+make --no-print-directory -f "$work/smoke.mk" smoke-app \
+    "SIMULATOR_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+    "SIMULATOR_EXE=$bundle/MemberCenterSmoke"
+
+cat > "$bundle/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.membercentersmoke</string>
+    <key>CFBundleExecutable</key><string>MemberCenterSmoke</string>
+    <key>CFBundleName</key><string>MemberCenterSmoke</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
+    <key>UIDeviceFamily</key><array><integer>1</integer></array>
+    <key>UILaunchScreen</key><dict/>
+    <key>MinimumOSVersion</key><string>14.0</string>
+</dict>
+</plist>
+PLIST
+
+wait "$boot_pid" || { cat "$work/simulator-boot.log"; exit 1; }
+xcrun simctl uninstall "$device" "$bundle_id" 2>/dev/null || true
+xcrun simctl install "$device" "$bundle"
+xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+container="$(xcrun simctl get_app_container "$device" "$bundle_id" data)"
+report="$container/Documents/member-center-smoke.txt"
+for attempt in {1..25}; do
+    if [[ -f "$report" ]]; then
+        cat "$report"
+        grep -qx PASS "$report"
+        mkdir -p "$RUNNER_TEMP/member-center-ui-preview"
+        cp "$container/Documents/"{01-member-settings,02-repurchase-settings,03-follow-up,04-repurchase-queue,05-member-ledger}.png "$RUNNER_TEMP/member-center-ui-preview/"
+        cp "$container/Documents/"{06-weekly-ranking,07-role-editor,08-weekly-large-type}.png "$RUNNER_TEMP/member-center-ui-preview/"
+        cp "$container/Documents/"{09-follow-up-two-drafts,10-member-level-editor}.png "$RUNNER_TEMP/member-center-ui-preview/"
+        cp "$container/Documents/"{11-shipping-import,12-repurchase-customer-list}.png "$RUNNER_TEMP/member-center-ui-preview/"
+        cp "$container/Documents/13-notice-placeholder-copy.png" "$RUNNER_TEMP/member-center-ui-preview/"
+        cat "$container/Documents/07-audit-results.txt"
+        exit
+    fi
+    sleep 1
+done
+xcrun simctl spawn "$device" log show --last 35s --predicate 'process == "MemberCenterSmoke"' | tail -n 60
+printf 'The simulator app did not produce a test report.\n' >&2
+exit 1
