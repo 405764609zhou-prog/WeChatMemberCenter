@@ -1,0 +1,112 @@
+name: Build Member Center for iOS ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.repository.private
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      IOS_DEVICE_TARGET: arm64-apple-ios14.0
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run static checks and ranking tests
+        shell: bash
+        run: |
+          python3 tools/selfcheck.py
+          if command -v node >/dev/null 2>&1; then
+            node tools/test-weekly-ranking.js
+          fi
+
+      - name: Build and verify the unified library
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sdk_path="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+          output_dir="$RUNNER_TEMP/ios-arm64-unsigned"
+          mkdir -p "$output_dir"
+
+          build_plugin() (
+            cd "$1"
+            library_name="$2"
+            library_path="$output_dir/$library_name.dylib"
+            native_makefile="$RUNNER_TEMP/$library_name-native.mk"
+
+            # Reuse the project declarations with a native Xcode recipe.
+            sed -E '/^[[:space:]]*include[[:space:]]+/d' Makefile > "$native_makefile"
+            cat >> "$native_makefile" <<'MAKEFILE'
+
+          native_frameworks = $(sort $($(LIBRARY_NAME)_FRAMEWORKS))
+
+          .PHONY: native-build
+          native-build:
+          	@test -n "$($(LIBRARY_NAME)_FILES)"
+          	xcrun --sdk iphoneos clang -target "$(IOS_DEVICE_TARGET)" -isysroot "$(IOS_SDK_PATH)" \
+          		-dynamiclib $($(LIBRARY_NAME)_CFLAGS) $($(LIBRARY_NAME)_FILES) \
+          		$(foreach framework,$(native_frameworks),-framework $(framework)) \
+          		$($(LIBRARY_NAME)_LDFLAGS) -Wl,-no_adhoc_codesign \
+          		-install_name "@rpath/$(LIBRARY_NAME).dylib" -o "$(IOS_LIBRARY_OUTPUT)"
+          MAKEFILE
+
+            make --no-print-directory -f "$native_makefile" native-build \
+              "LIBRARY_NAME=$library_name" \
+              "IOS_SDK_PATH=$sdk_path" "IOS_LIBRARY_OUTPUT=$library_path"
+
+            [[ "$(xcrun lipo -archs "$library_path")" == arm64 ]]
+            build_info="$(xcrun vtool -show-build "$library_path")"
+            printf '%s\n' "$build_info"
+            grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' <<< "$build_info"
+            grep -Eq '^[[:space:]]*minos[[:space:]]+14\.0(\.0)?[[:space:]]*$' <<< "$build_info"
+
+            header="$(xcrun otool -hv "$library_path")"
+            grep -Eq '(^|[[:space:]])DYLIB([[:space:]]|$)' <<< "$header"
+            load_commands="$(xcrun otool -l "$library_path")"
+            if grep -Eq '^[[:space:]]*cmd[[:space:]]+LC_CODE_SIGNATURE[[:space:]]*$' <<< "$load_commands"; then
+              printf 'Expected an unsigned library: %s\n' "$library_name" >&2
+              exit 1
+            fi
+
+            exported_symbols="$(xcrun nm -gU "$library_path")"
+            for class_name in WXMemberWorkbenchVC WXMemberCustomerVC WXSettingsHubVC WXRepurchaseMainVC WXPointsStore; do
+              grep -Fq "_OBJC_CLASS_\$_$class_name" <<< "$exported_symbols"
+            done
+
+            (cd "$output_dir" && shasum -a 256 "$library_name.dylib")
+          )
+
+          build_plugin WeChatPointsTweak WeChatMemberCenter
+
+      - name: Store unsigned build output
+        if: github.event.repository.private
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: member-center-ios-arm64-unsigned
+          path: ${{ runner.temp }}/ios-arm64-unsigned/WeChatMemberCenter.dylib
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Validate data flow and navigation on iPhone simulator
+        shell: bash
+        run: bash tools/run-member-center-smoke.sh
+
+      - name: Store iPhone settings and follow-up previews
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: member-center-ui-preview
+          path: ${{ runner.temp }}/member-center-ui-preview/*.png
+          if-no-files-found: error
+          retention-days: 5
