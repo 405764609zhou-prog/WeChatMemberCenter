@@ -99,6 +99,10 @@ static void WXPopOrDismiss(UIViewController *vc) {
 @property (nonatomic, strong) UIMenu *editorMenu;
 @end
 
+@interface WXTextEditorVC ()
+@property (nonatomic, strong) NSLayoutConstraint *bottomConstraint;
+@end
+
 @implementation WXTextEditorVC
 
 - (void)viewDidLoad {
@@ -118,31 +122,64 @@ static void WXPopOrDismiss(UIViewController *vc) {
         self.navigationItem.rightBarButtonItems = @[self.navigationItem.rightBarButtonItem, options];
     }
 
-    CGFloat tipsHeight = self.tips.length > 0 ? 70 : 0;
-    self.textView = [[UITextView alloc] initWithFrame:CGRectMake(16, 20,
-                                                      self.view.bounds.size.width - 32,
-                                                      self.view.bounds.size.height - 40 - tipsHeight)];
-    self.textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.textView.font = [UIFont systemFontOfSize:15];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    UILabel *tipsLabel = nil;
+    if (self.tips.length > 0) {
+        tipsLabel = [UILabel new];
+        tipsLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        tipsLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        tipsLabel.adjustsFontForContentSizeCategory = YES;
+        tipsLabel.textColor = [UIColor secondaryLabelColor];
+        tipsLabel.numberOfLines = 0;
+        tipsLabel.text = self.tips;
+        [self.view addSubview:tipsLabel];
+        [NSLayoutConstraint activateConstraints:@[
+            [tipsLabel.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
+            [tipsLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+            [tipsLabel.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        ]];
+    }
+
+    self.textView = [UITextView new];
+    self.textView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.textView.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    self.textView.adjustsFontForContentSizeCategory = YES;
     self.textView.text = self.initialText ?: @"";
     self.textView.textColor = [UIColor labelColor];
     self.textView.backgroundColor = [UIColor secondarySystemBackgroundColor];
-    self.textView.layer.cornerRadius = 10;
-    self.textView.contentInset = UIEdgeInsetsMake(10, 8, 10, 8);
+    self.textView.layer.cornerRadius = 12;
+    self.textView.textContainerInset = UIEdgeInsetsMake(12, 10, 12, 10);
     [self.view addSubview:self.textView];
 
-    if (self.tips.length > 0) {
-        UILabel *tipsLabel = [[UILabel alloc] initWithFrame:CGRectMake(20,
-                                                             self.view.bounds.size.height - 58,
-                                                             self.view.bounds.size.width - 40,
-                                                             48)];
-        tipsLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-        tipsLabel.font = [UIFont systemFontOfSize:11];
-        tipsLabel.textColor = [UIColor secondaryLabelColor];
-        tipsLabel.numberOfLines = 3;
-        tipsLabel.text = self.tips;
-        [self.view addSubview:tipsLabel];
+    NSLayoutYAxisAnchor *topAnchor = tipsLabel ? tipsLabel.bottomAnchor : safe.topAnchor;
+    self.bottomConstraint = [self.textView.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.textView.topAnchor constraintEqualToAnchor:topAnchor constant:(tipsLabel ? 10 : 16)],
+        [self.textView.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+        [self.textView.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        self.bottomConstraint,
+    ]];
+    if (@available(iOS 15.0, *)) {
+        self.bottomConstraint.active = NO;
+        [self.textView.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12].active = YES;
+    } else {
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardMoved:)
+            name:UIKeyboardWillChangeFrameNotification object:nil];
     }
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)keyboardMoved:(NSNotification *)note {
+    UIWindow *win = self.view.window;
+    if (!win) return;
+    CGRect end = [self.view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue]
+                    fromCoordinateSpace:win.screen.coordinateSpace];
+    CGFloat overlap = CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(end) - self.view.safeAreaInsets.bottom;
+    self.bottomConstraint.constant = -16 - MAX(0, overlap);
+    [self.view layoutIfNeeded];
 }
 
 - (void)cancel {
@@ -183,11 +220,13 @@ static void WXPopOrDismiss(UIViewController *vc) {
     self.navigationItem.rightBarButtonItems = @[
         [[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone
                                         target:self action:@selector(save)],
-        [[UIBarButtonItem alloc] initWithTitle:@"点行编辑 · 拖动排序" style:UIBarButtonItemStylePlain
-                                        target:self action:nil],
         self.editButtonItem
     ];
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"blk"];
+}
+
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
+    return @"点行可编辑多行文案，点右上角「编辑」可拖动排序";
 }
 
 - (void)cancel {
@@ -252,20 +291,20 @@ static void WXPopOrDismiss(UIViewController *vc) {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (ip.row >= self.blocks.count) return;
     NSMutableDictionary *b = self.blocks[ip.row];
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"编辑文案块"
-        message:@"可直接改文字，支持 {占位符}。留空则该块不显示。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = b[@"text"] ?: @"";
-        tf.placeholder = @"文案（可用占位符）";
-    }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        NSString *txt = ac.textFields.firstObject.text ?: @"";
-        [b setObject:txt forKey:@"text"];
+    WXTextEditorVC *editor = [WXTextEditorVC new];
+    editor.editorTitle = @"编辑文案块";
+    editor.initialText = b[@"text"] ?: @"";
+    editor.tips = @"可直接改文字并回车换行，支持 {占位符}。留空则该块不显示。";
+    editor.onSave = ^(NSString *txt) {
+        [b setObject:(txt ?: @"") forKey:@"text"];
         [t reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationFade];
-    }]];
-    [self presentViewController:ac animated:YES completion:nil];
+    };
+    if (self.navigationController) {
+        [self.navigationController pushViewController:editor animated:YES];
+    } else {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:editor];
+        [self presentViewController:nav animated:YES completion:nil];
+    }
 }
 
 @end
@@ -1439,12 +1478,12 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         case 2: return [self.settingsTitle isEqualToString:@"记账指令"] ? 9 : 7;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
-            return [self.settingsTitle isEqualToString:@"客户通知"] ? 9 : 12;
+            return [self.settingsTitle isEqualToString:@"客户通知"] ? 11 : 12;
         case 4: return self.cfg.customBlocks.count + 1;
         case 5: return self.cfg.levels.count + 3;   // 等级列表 + 添加 + 升级提醒模板 + 升级福利模板
-        case 6: return self.visibleSettingsSections.count ? 5 : 9;
+        case 6: return self.visibleSettingsSections.count ? 6 : 9;
         case 7:
-            if (!self.visibleSettingsSections.count) return 13 + [WXPluginBridge extensionEntries].count;
+            if (!self.visibleSettingsSections.count) return 12 + [WXPluginBridge extensionEntries].count;
             if ([self.settingsTitle isEqualToString:@"运行诊断"]) return 2;
             if ([self.settingsTitle isEqualToString:@"开发者工具"]) return 3 + [WXPluginBridge extensionEntries].count;
             return 8;
@@ -1465,11 +1504,10 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if (section == 2 && [self.settingsTitle isEqualToString:@"记账指令"])
         return [@[@0, @1, @2, @9, @7, @8, @3, @4, @5][row] integerValue];
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户称呼方式"]) return 50 + row;
-    if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"]) return [@[@0,@12,@1,@3,@41,@13,@4,@10,@40][row] integerValue];
-    if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@2,@4,@5,@6][row] integerValue];
-    if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 12 : -1;
-    if (section == 7 && [self.settingsTitle isEqualToString:@"开发者工具"]) return row + (row < 3 ? 9 : 10);
-    if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"] && row >= 6) return row + 1;
+    if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"]) return [@[@0,@12,@1,@3,@41,@13,@4,@10,@40,@5,@2][row] integerValue];
+    if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@2,@4,@5,@6,@3][row] integerValue];
+    if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 11 : -1;
+    if (section == 7 && [self.settingsTitle isEqualToString:@"开发者工具"]) return row + (row < 3 ? 8 : 9);
     return row;
 }
 
@@ -1596,7 +1634,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             cell.textLabel.text = @"后台入口";
             BOOL regOK = [WXPluginRegister isRegistered];
             BOOL hasFW = [WXPluginRegister frameworkInstalled];
-            NSString *status = regOK ? @"已显示在「我」→「插件」列表（会员积分管理）"
+            NSString *status = regOK ? @"已显示在「我」→「插件」列表（会员工作台）"
                                : (hasFW ? @"插件框架已装，正在注册…请用 #设置 唤出"
                                         : @"未装插件框架，请用 #设置 唤出");
             [self setDetail:status forCell:cell];
@@ -1752,6 +1790,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             [self setDetail:b[@"content"] forCell:cell];
             cell.detailTextLabel.numberOfLines = 2;
             UISwitch *sw = [[UISwitch alloc] init]; sw.on = [b[@"enabled"] boolValue]; sw.tag = 400 + row;
+            [sw addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.accessoryView = sw;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -1833,25 +1872,24 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             return cell;
         }
         NSArray *titles = @[@"导出积分表（CSV）", @"导出完整报告（文本）", @"复制数据目录路径",
-                            @"备份管理（恢复/删除）", @"清空所有积分数据", @"恢复默认设置", @"撤销上一次记账",
+                            @"备份管理（恢复/删除）", @"清空所有积分数据", @"恢复默认设置",
                             @"恢复默认通知模板", @"清除操作日志",
                             @"导出对接快照（JSON）", @"已接入的扩展插件", @"对接说明（给开发者）",
                             @"运行诊断（hook 状态）"];
         NSArray *details = @[@"含客户名称/识别码/标签，可存网盘", @"含所有客户明细和流水", @"去文件 App 里定位",
                              @"从自动备份中恢复或删除", @"会先自动备份，再清空", @"只清设置，不动积分",
-                             [[WXPointsStore sharedStore] lastUndoDescription],
                              @"通知文案改回内置默认（含文案块）", @"清空所有操作记录",
                              @"生成共享数据文件，供复购/运营插件读取",
                              [WXPluginBridge extensionSummary],
                              @"类名 / 方法 / 通知名 / 目录路径",
                              @"看收消息/发送 hook 与拦截是否生效"];
         NSArray *entries = [WXPluginBridge extensionEntries];
-        if (row < 13) {
+        if (row < 12) {
             cell.textLabel.text = titles[row];
-            if (row == 4 || row == 8) cell.textLabel.textColor = [UIColor systemRedColor];
+            if (row == 4 || row == 7) cell.textLabel.textColor = [UIColor systemRedColor];
             [self setDetail:details[row] forCell:cell];
         } else {
-            NSUInteger idx = (NSUInteger)row - 13;
+            NSUInteger idx = (NSUInteger)row - 12;
             if (idx < entries.count) {
                 NSDictionary *e = entries[idx];
                 cell.textLabel.text = e[@"title"] ?: @"扩展插件";
@@ -2213,15 +2251,14 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             case 3: [self showBackupRestore]; break;
             case 4: [self confirmClearData]; break;
             case 5: [self confirmResetSettings]; break;
-            case 6: [self undoLast]; break;
-            case 7: [self restoreDefaultTemplates]; break;
-            case 8: [self clearLogsAction]; break;
-            case 9: [self exportSnapshot]; break;
-            case 10: [self showExtensions]; break;
-            case 11: [self showBridgeTips]; break;
-            case 12: [self showRuntimeDiag]; break;
+            case 6: [self restoreDefaultTemplates]; break;
+            case 7: [self clearLogsAction]; break;
+            case 8: [self exportSnapshot]; break;
+            case 9: [self showExtensions]; break;
+            case 10: [self showBridgeTips]; break;
+            case 11: [self showRuntimeDiag]; break;
             default: {
-                NSInteger idx = row - 13;
+                NSInteger idx = row - 12;
                 if (idx >= 0) [WXPluginBridge runEntryAtIndex:(NSUInteger)idx from:self];
                 break;
             }
@@ -2562,26 +2599,6 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         [ac addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
             [self.cfg resetDefaults];
             [self.tableView reloadData];
-        }]];
-        [self presentViewController:ac animated:YES completion:nil];
-    }];
-}
-
-- (void)undoLast {
-    [self requirePasswordForAction:@"undo" then:^{
-        WXPointsStore *store = [WXPointsStore sharedStore];
-        if (![store canUndoLastOperation]) { [self simpleAlert:@"暂无可撤销记录"]; return; }
-        NSString *desc = [store lastUndoDescription];
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"撤销上一次记账"
-                                                                    message:[NSString stringWithFormat:@"将撤销：%@\n\n确定吗？", desc]
-                                                             preferredStyle:UIAlertControllerStyleAlert];
-        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"确认撤销" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-            BOOL ok = [store undoLastOperation];
-            [self reloadLogs];
-            [self reloadCustomers];
-            [self.tableView reloadData];
-            [self simpleAlert:ok ? @"已撤销" : @"撤销失败"];
         }]];
         [self presentViewController:ac animated:YES completion:nil];
     }];

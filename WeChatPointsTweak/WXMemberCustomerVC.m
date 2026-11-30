@@ -41,6 +41,7 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 @property (nonatomic, strong) UITextView *source;
 @property (nonatomic, strong) NSArray<UITextField *> *fields;
 @property (nonatomic, strong) UILabel *hint;
+@property (nonatomic, copy) NSDictionary *initialValues;
 @property (nonatomic, copy) BOOL (^onSave)(NSDictionary *);
 @end
 
@@ -105,6 +106,15 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     }
     self.fields = [fields copy];
     self.fields[1].keyboardType = UIKeyboardTypePhonePad;
+    if (self.initialValues.count) {
+        self.title = @"编辑收货信息";
+        NSArray *keys = @[@"recipient", @"phone", @"address", @"province"];
+        for (NSUInteger i = 0; i < keys.count; i++) {
+            self.fields[i].text = self.initialValues[keys[i]] ?: @"";
+        }
+        self.navigationItem.rightBarButtonItem.enabled = [self.initialValues[@"address"] length] > 0;
+        self.hint.text = @"可直接修改下方字段，或粘贴新文本重新识别。";
+    }
 }
 - (void)textViewDidChange:(UITextView *)textView {
     NSDictionary *parsed = textView.text.length <= 3000 ? WXShippingFromText(textView.text ?: @"") : @{};
@@ -201,6 +211,87 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     self.hasAppeared = YES;
 }
 
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)updateHeaderWithLevel:(NSString *)level points:(NSInteger)points meters:(NSInteger)meters redemptions:(NSUInteger)redemptions {
+    CGFloat width = MAX(300, self.tableView.bounds.size.width);
+    UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 128)];
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1.0];
+    card.layer.cornerRadius = 18;
+    [wrapper addSubview:card];
+
+    UILabel *badge = [UILabel new];
+    badge.translatesAutoresizingMaskIntoConstraints = NO;
+    badge.text = [NSString stringWithFormat:@"  %@  ", level ?: @"普通会员"];
+    badge.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    badge.textColor = [UIColor whiteColor];
+    badge.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.18];
+    badge.layer.cornerRadius = 10;
+    badge.clipsToBounds = YES;
+
+    UILabel *sub = [UILabel new];
+    sub.translatesAutoresizingMaskIntoConstraints = NO;
+    sub.text = [NSString stringWithFormat:@"已兑换 %lu 次", (unsigned long)redemptions];
+    sub.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    sub.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
+
+    UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[badge, [UIView new], sub]];
+    topRow.axis = UILayoutConstraintAxisHorizontal;
+    topRow.alignment = UIStackViewAlignmentCenter;
+
+    UILabel *ptsVal = [UILabel new];
+    ptsVal.text = [NSString stringWithFormat:@"%ld", (long)points];
+    ptsVal.font = [UIFont monospacedDigitSystemFontOfSize:24 weight:UIFontWeightBold];
+    ptsVal.textColor = [UIColor whiteColor];
+    UILabel *ptsCap = [UILabel new];
+    ptsCap.text = @"当前积分";
+    ptsCap.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    ptsCap.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
+    UIStackView *ptsCol = [[UIStackView alloc] initWithArrangedSubviews:@[ptsVal, ptsCap]];
+    ptsCol.axis = UILayoutConstraintAxisVertical;
+    ptsCol.spacing = 2;
+
+    UILabel *mVal = [UILabel new];
+    mVal.text = [NSString stringWithFormat:@"%ld 米", (long)meters];
+    mVal.font = [UIFont monospacedDigitSystemFontOfSize:24 weight:UIFontWeightBold];
+    mVal.textColor = [UIColor whiteColor];
+    UILabel *mCap = [UILabel new];
+    mCap.text = @"累计采购";
+    mCap.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    mCap.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
+    UIStackView *mCol = [[UIStackView alloc] initWithArrangedSubviews:@[mVal, mCap]];
+    mCol.axis = UILayoutConstraintAxisVertical;
+    mCol.spacing = 2;
+
+    UIStackView *metrics = [[UIStackView alloc] initWithArrangedSubviews:@[ptsCol, mCol]];
+    metrics.axis = UILayoutConstraintAxisHorizontal;
+    metrics.distribution = UIStackViewDistributionFillEqually;
+    metrics.spacing = 12;
+
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, metrics]];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    content.axis = UILayoutConstraintAxisVertical;
+    content.spacing = 14;
+    [card addSubview:content];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:16],
+        [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-16],
+        [card.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:12],
+        [card.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-4],
+        [badge.heightAnchor constraintEqualToConstant:22],
+        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
+        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14],
+    ]];
+    self.tableView.tableHeaderView = wrapper;
+}
+
 - (void)followUpDidChange:(NSNotification *)notification {
     if (self.viewIfLoaded.window && self.navigationController.topViewController == self) [self reloadCustomer];
 }
@@ -228,9 +319,11 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 
     NSInteger meters = [store metersForWxid:self.wxid], points = [store pointsForWxid:self.wxid];
     NSString *level = [[WXSettings shared] levelForMeters:meters][@"name"] ?: @"未分级";
+    NSUInteger redemptions = [store redemptionCountForWxid:self.wxid];
+    [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions];
     NSMutableArray *ledger = [NSMutableArray arrayWithObject:@[@"customer-copy-summary", level,
         [NSString stringWithFormat:@"积分余额 %ld · 累计采购 %ld 米 · 已兑换 %lu 次",
-        (long)points, (long)meters, (unsigned long)[store redemptionCountForWxid:self.wxid]]]];
+        (long)points, (long)meters, (unsigned long)redemptions]]];
     [ledger addObject:@[@"customer-query-permission", @"客户查询权限",
         [store queryAllowedForWxid:self.wxid] ? @"已授权 · 客户可查询自己的积分和等级" : @"未授权 · 点此设置"]];
     [ledger addObject:@[@"customer-referrals", @"推荐伙伴",
@@ -293,8 +386,16 @@ static NSDictionary *WXShippingFromText(NSString *text) {
         (row[0].length && self.wxid.length);
     cell.accessibilityIdentifier = row[0].length ? row[0] : nil;
     cell.textLabel.text = row[1];
-    cell.textLabel.textColor = [row[0] isEqualToString:@"customer-shipping-express"] || [row[0] isEqualToString:@"customer-shipping-logistics"] ||
-        [row[0] isEqualToString:@"customer-shipping-import"] ? [UIColor systemGreenColor] : [UIColor labelColor];
+    UIColor *titleColor = [UIColor labelColor];
+    if ([row[0] isEqualToString:@"customer-shipping-import"]) {
+        titleColor = [UIColor systemBlueColor];
+    } else if ([row[0] hasPrefix:@"reverse:"]) {
+        if ([row[1] hasPrefix:@"采购"]) titleColor = [UIColor systemGreenColor];
+        else if ([row[1] hasPrefix:@"退货"]) titleColor = [UIColor systemRedColor];
+        else if ([row[1] hasPrefix:@"兑换"]) titleColor = [UIColor systemBlueColor];
+        else if ([row[1] hasPrefix:@"推荐"]) titleColor = [UIColor systemOrangeColor];
+    }
+    cell.textLabel.textColor = titleColor;
     cell.textLabel.font = [UIFont preferredFontForTextStyle:enabled ? UIFontTextStyleHeadline : UIFontTextStyleBody];
     cell.detailTextLabel.text = row[2];
     cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
@@ -318,8 +419,10 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     }
     if ([action hasPrefix:@"reverse:"]) {
         NSString *recordID = [action substringFromIndex:8];
+        NSString *summary = self.sections[indexPath.section][indexPath.row][1];
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"撤销这笔流水？"
-            message:self.sections[indexPath.section][indexPath.row][1] preferredStyle:UIAlertControllerStyleAlert];
+            message:[NSString stringWithFormat:@"%@\n\n确认后将自动回退对应积分、米数、兑换/推荐统计并标记为已撤销。", summary]
+            preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"撤销记账" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
             void (^reverse)(void) = ^{
@@ -442,32 +545,13 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 
 - (void)editShippingAddress {
     NSDictionary *current = [[WXPointsStore sharedStore] shippingForWxid:self.wxid];
-    NSString *message = [current[@"address"] length] ? current[@"address"] : @"省份可留空，也可以手动补填。";
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑收货信息"
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    NSArray *keys = @[@"recipient", @"phone", @"address", @"province"];
-    NSArray *labels = @[@"收货人", @"手机号", @"详细地址", @"省份（选填）"];
-    for (NSUInteger i = 0; i < keys.count; i++) {
-        [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-            field.placeholder = labels[i];
-            field.text = current[keys[i]];
-            if (i == 1) field.keyboardType = UIKeyboardTypePhonePad;
-            field.clearButtonMode = UITextFieldViewModeWhileEditing;
-        }];
-    }
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSMutableDictionary *fields = [NSMutableDictionary dictionary];
-        for (NSUInteger i = 0; i < keys.count; i++) fields[keys[i]] = alert.textFields[i].text ?: @"";
-        NSString *enteredProvince = [WXPointsStore shippingProvinceFromAddress:fields[@"province"]];
-        NSString *detectedProvince = [WXPointsStore shippingProvinceFromAddress:fields[@"address"]];
-        BOOL changedProvince = ![fields[@"province"] isEqualToString:current[@"province"] ?: @""];
-        BOOL changedAddress = ![fields[@"address"] isEqualToString:current[@"address"] ?: @""];
-        if (!changedProvince && changedAddress) enteredProvince = detectedProvince;
-        fields[@"province"] = [fields[@"address"] length] ? (enteredProvince.length ? enteredProvince : detectedProvince) : @"";
-        [self saveShippingFields:fields];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    WXShippingImportVC *form = [WXShippingImportVC new];
+    form.initialValues = current;
+    NSString *customerID = self.wxid;
+    form.onSave = ^BOOL(NSDictionary *fields) {
+        return [[WXPointsStore sharedStore] updateShipping:fields forWxid:customerID];
+    };
+    [self.navigationController pushViewController:form animated:YES];
 }
 
 - (void)showScheduleOptions {

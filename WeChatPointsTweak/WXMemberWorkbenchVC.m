@@ -164,7 +164,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 
     self.rangeLabel = WXWorkbenchLabel(@"", UIFontTextStyleHeadline, [UIColor labelColor]);
     self.exportButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.exportButton.backgroundColor = [UIColor colorWithRed:0.10 green:0.38 blue:0.32 alpha:1];
+    self.exportButton.backgroundColor = WXWorkbenchAccent();
     self.exportButton.layer.cornerRadius = 12;
     [self.exportButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [self.exportButton setTitle:@"导出 CSV" forState:UIControlStateNormal];
@@ -206,6 +206,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     self.rangeLabel.text = [NSString stringWithFormat:@"%@ – %@", from, [formatter stringFromDate:sunday]];
     self.ranking = nil;
     self.exportButton.enabled = NO;
+    self.exportButton.alpha = 0.45;
     [self.exportButton setTitle:@"正在统计…" forState:UIControlStateDisabled];
     for (UIView *view in self.previewRows.arrangedSubviews) [view removeFromSuperview];
     NSDate *date = self.picker.date;
@@ -219,16 +220,29 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
             self.ranking = ranking;
             NSArray *rows = ranking[@"rows"];
             self.exportButton.enabled = rows.count > 0 && !self.exporting;
+            self.exportButton.alpha = self.exportButton.enabled ? 1.0 : 0.45;
             [self.exportButton setTitle:@"暂无可导出的榜单" forState:UIControlStateDisabled];
+            if (rows.count == 0) {
+                UILabel *empty = WXWorkbenchLabel(@"本周还没有净采购记录，记账后会自动汇总到这里。",
+                    UIFontTextStyleSubheadline, [UIColor secondaryLabelColor]);
+                empty.textAlignment = NSTextAlignmentCenter;
+                [self.previewRows addArrangedSubview:empty];
+                return;
+            }
             NSUInteger place = 0;
             for (NSDictionary *row in rows) {
-                UILabel *rank = WXWorkbenchLabel([NSString stringWithFormat:@"%02lu", (unsigned long)++place],
-                    UIFontTextStyleSubheadline, [UIColor secondaryLabelColor]);
+                ++place;
+                NSString *rankText = place <= 3 ? @[@"🥇", @"🥈", @"🥉"][place - 1]
+                    : [NSString stringWithFormat:@"%02lu", (unsigned long)place];
+                UILabel *rank = WXWorkbenchLabel(rankText, UIFontTextStyleSubheadline,
+                    place <= 3 ? [UIColor labelColor] : [UIColor secondaryLabelColor]);
+                rank.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:place <= 3 ? UIFontWeightSemibold : UIFontWeightRegular];
                 [rank.widthAnchor constraintGreaterThanOrEqualToConstant:30].active = YES;
                 [rank setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
                 UILabel *name = WXWorkbenchLabel(row[@"name"], UIFontTextStyleBody, [UIColor labelColor]);
                 UILabel *meters = WXWorkbenchLabel([NSString stringWithFormat:@"%@ 米", row[@"meters"]],
                     UIFontTextStyleSubheadline, WXWorkbenchAccent());
+                meters.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
                 meters.textAlignment = NSTextAlignmentRight;
                 [meters setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
                 UIStackView *entry = WXWorkbenchStack(@[rank, name, meters], UILayoutConstraintAxisHorizontal, 10);
@@ -268,6 +282,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 - (void)finishExportAtPath:(NSString *)path error:(NSError *)error generation:(NSUInteger)generation {
     self.exporting = NO;
     self.exportButton.enabled = [self.ranking[@"rows"] count] > 0;
+    self.exportButton.alpha = self.exportButton.enabled ? 1.0 : 0.45;
     if (generation != self.previewGeneration) return;
     if (!self.viewIfLoaded.window || self.navigationController.topViewController != self) return;
     if (path.length == 0) {

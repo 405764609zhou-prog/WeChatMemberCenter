@@ -148,16 +148,7 @@ FOUNDATION_EXPORT NSString * const WXMemberCustomerDidMergeNotification;
 /// 清除所有操作日志
 - (void)clearOperationLogs;
 
-#pragma mark - 撤销 / 复购提醒
-
-/// 是否有可撤销的最近一次记账
-- (BOOL)canUndoLastOperation;
-
-/// 最近一次记账的简要说明
-- (NSString *)lastUndoDescription;
-
-/// 撤销最近一次记账；成功返回 YES
-- (BOOL)undoLastOperation;
+#pragma mark - 复购提醒
 
 /// 客户最近一次“正向米数”登记日期字符串；没有返回 nil
 - (NSString *)lastPurchaseDateForWxid:(NSString *)wxid;
