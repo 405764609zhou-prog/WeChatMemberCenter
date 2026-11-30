@@ -580,8 +580,15 @@ static void WXPopOrDismiss(UIViewController *vc) {
 @end
 
 @implementation WXLevelCustomersVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [self reloadGroups];
+}
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self reloadGroups];
+}
+- (void)reloadGroups {
     self.title = @"按会员等级查看";
     WXSettings *settings = [WXSettings shared];
     WXPointsStore *store = [WXPointsStore sharedStore];
@@ -1063,7 +1070,6 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 @property (nonatomic, assign) BOOL editingBlocksIsAdd;
 - (NSArray<NSString *> *)customerList;
 - (void)presentPasswordEditorForChange:(BOOL)isChange;
-- (void)presentPasswordEditorWithBackupCode:(NSString *)code isChange:(BOOL)isChange;
 - (void)requirePasswordForAction:(NSString *)actionKey then:(void (^)(void))block;
 - (void)editPasswordProtection;
 - (void)restoreDefaultTemplates;

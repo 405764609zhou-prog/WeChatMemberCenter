@@ -39,79 +39,19 @@ static UIColor *WXHubAccentForItem(WXSettingsHubItem *item) {
     return [UIColor colorWithRed:0.10 green:0.38 blue:0.32 alpha:1.0];
 }
 
-@interface WXSettingsHubCell : UITableViewCell
-@property (nonatomic, strong) UIView *iconBadge;
-@property (nonatomic, strong) UIImageView *iconView;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *detailLabel;
-- (void)configureWithItem:(WXSettingsHubItem *)item;
-@end
-
-@implementation WXSettingsHubCell
-
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
-    if (self = [super initWithStyle:style reuseIdentifier:reuseIdentifier]) {
-        self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-
-        _iconBadge = [UIView new];
-        _iconBadge.translatesAutoresizingMaskIntoConstraints = NO;
-        _iconBadge.layer.cornerRadius = 10;
-        [self.contentView addSubview:_iconBadge];
-
-        _iconView = [UIImageView new];
-        _iconView.translatesAutoresizingMaskIntoConstraints = NO;
-        _iconView.contentMode = UIViewContentModeScaleAspectFit;
-        [_iconBadge addSubview:_iconView];
-
-        _titleLabel = [UILabel new];
-        _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        _titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-        _titleLabel.textColor = [UIColor labelColor];
-        _titleLabel.numberOfLines = 0;
-
-        _detailLabel = [UILabel new];
-        _detailLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        _detailLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-        _detailLabel.textColor = [UIColor secondaryLabelColor];
-        _detailLabel.numberOfLines = 0;
-
-        UIStackView *textStack = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _detailLabel]];
-        textStack.translatesAutoresizingMaskIntoConstraints = NO;
-        textStack.axis = UILayoutConstraintAxisVertical;
-        textStack.spacing = 3;
-        [self.contentView addSubview:textStack];
-
-        [NSLayoutConstraint activateConstraints:@[
-            [_iconBadge.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
-            [_iconBadge.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_iconBadge.widthAnchor constraintEqualToConstant:38],
-            [_iconBadge.heightAnchor constraintEqualToConstant:38],
-
-            [_iconView.centerXAnchor constraintEqualToAnchor:_iconBadge.centerXAnchor],
-            [_iconView.centerYAnchor constraintEqualToAnchor:_iconBadge.centerYAnchor],
-            [_iconView.widthAnchor constraintEqualToConstant:20],
-            [_iconView.heightAnchor constraintEqualToConstant:20],
-
-            [textStack.leadingAnchor constraintEqualToAnchor:_iconBadge.trailingAnchor constant:14],
-            [textStack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-10],
-            [textStack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:13],
-            [textStack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-13],
-        ]];
-    }
-    return self;
+static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
+    CGSize size = CGSizeMake(36, 36);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:9];
+        [[accent colorWithAlphaComponent:0.15] setFill];
+        [bg fill];
+        UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
+        UIImage *img = [[UIImage systemImageNamed:symbolName withConfiguration:sym] imageWithTintColor:accent renderingMode:UIImageRenderingModeAlwaysOriginal];
+        CGSize isz = img.size;
+        [img drawInRect:CGRectMake((size.width - isz.width) / 2.0, (size.height - isz.height) / 2.0, isz.width, isz.height)];
+    }];
 }
-
-- (void)configureWithItem:(WXSettingsHubItem *)item {
-    UIColor *accent = WXHubAccentForItem(item);
-    self.iconBadge.backgroundColor = [accent colorWithAlphaComponent:0.14];
-    UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
-    self.iconView.image = [UIImage systemImageNamed:item.icon withConfiguration:sym];
-    self.iconView.tintColor = accent;
-    self.titleLabel.text = item.title;
-    self.detailLabel.text = item.detail;
-}
-
-@end
 
 @interface WXSettingsHubVC ()
 @property (nonatomic, copy) NSArray<NSArray<WXSettingsHubItem *> *> *groups;
@@ -133,7 +73,7 @@ static UIColor *WXHubAccentForItem(WXSettingsHubItem *item) {
     self.tableView.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 70;
-    self.tableView.separatorInset = UIEdgeInsetsMake(0, 68, 0, 0);
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 66, 0, 0);
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.groups.count; }
@@ -145,9 +85,24 @@ static UIColor *WXHubAccentForItem(WXSettingsHubItem *item) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    WXSettingsHubCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SettingsDestination"];
-    if (!cell) cell = [[WXSettingsHubCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"SettingsDestination"];
-    [cell configureWithItem:self.groups[indexPath.section][indexPath.row]];
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SettingsDestination"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"SettingsDestination"];
+    WXSettingsHubItem *item = self.groups[indexPath.section][indexPath.row];
+    UIColor *accent = WXHubAccentForItem(item);
+    UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
+    content.text = item.title;
+    content.secondaryText = item.detail;
+    content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    content.secondaryTextProperties.color = [UIColor secondaryLabelColor];
+    content.textProperties.numberOfLines = 0;
+    content.secondaryTextProperties.numberOfLines = 0;
+    content.image = WXHubBadgeImage(item.icon, accent);
+    content.imageProperties.reservedLayoutSize = CGSizeMake(36, 36);
+    content.imageToTextPadding = 14;
+    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(13, 16, 13, 13);
+    cell.contentConfiguration = content;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }
 
