@@ -1249,6 +1249,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     }
 
     if (self.customersOnly) {
+        self.tableView.rowHeight = UITableViewAutomaticDimension;
+        self.tableView.estimatedRowHeight = 66;
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"按等级"
             style:UIBarButtonItemStylePlain target:self action:@selector(openLevelCustomers)];
         self.displayOrder = [NSMutableArray arrayWithObject:@"客户管理"];
@@ -1577,7 +1579,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     if (self.visibleSettingsSections.count) return UITableViewAutomaticDimension;
-    return self.customersOnly ? CGFLOAT_MIN : 48;
+    return self.customersOnly ? 12 : 48;
 }
 
 - (NSString *)joinArray:(NSArray *)arr {
@@ -1970,6 +1972,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             bar.backgroundColor = WXTierColorForLevelName(levelName);
             cell.indentationLevel = 1;
             cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+            cell.textLabel.numberOfLines = 0;
             cell.textLabel.text = name;
             NSString *tagText = tags.count > 0 ? [tags componentsJoinedByString:@" / "] : @"无标签";
             [self setDetail:[NSString stringWithFormat:@"%@ · %ld 米 · %ld 分 · %@",

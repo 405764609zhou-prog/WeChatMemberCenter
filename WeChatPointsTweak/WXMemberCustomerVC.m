@@ -215,75 +215,84 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)updateHeaderWithLevel:(NSString *)level points:(NSInteger)points meters:(NSInteger)meters redemptions:(NSUInteger)redemptions {
+- (UIStackView *)headerMetricWithValue:(NSString *)value title:(NSString *)title {
+    UILabel *val = [UILabel new];
+    val.text = value;
+    val.font = [UIFont monospacedDigitSystemFontOfSize:21 weight:UIFontWeightBold];
+    val.textColor = [UIColor whiteColor];
+    UILabel *cap = [UILabel new];
+    cap.text = title;
+    cap.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    cap.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75];
+    UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[val, cap]];
+    col.axis = UILayoutConstraintAxisVertical;
+    col.spacing = 2;
+    return col;
+}
+
+- (void)updateHeaderWithLevel:(NSString *)level points:(NSInteger)points meters:(NSInteger)meters
+                  redemptions:(NSUInteger)redemptions referrals:(NSUInteger)referrals {
     CGFloat width = MAX(300, self.tableView.bounds.size.width);
-    UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 128)];
+    UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 184)];
     UIView *card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
     card.backgroundColor = [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1.0];
-    card.layer.cornerRadius = 18;
+    card.layer.cornerRadius = 16;
     [wrapper addSubview:card];
 
+    UIView *badgeBox = [UIView new];
+    badgeBox.translatesAutoresizingMaskIntoConstraints = NO;
+    badgeBox.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.18];
+    badgeBox.layer.cornerRadius = 11;
     UILabel *badge = [UILabel new];
     badge.translatesAutoresizingMaskIntoConstraints = NO;
-    badge.text = [NSString stringWithFormat:@"  %@  ", level ?: @"普通会员"];
+    badge.text = level ?: @"普通会员";
     badge.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     badge.textColor = [UIColor whiteColor];
-    badge.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.18];
-    badge.layer.cornerRadius = 10;
-    badge.clipsToBounds = YES;
+    [badgeBox addSubview:badge];
+    [NSLayoutConstraint activateConstraints:@[
+        [badge.leadingAnchor constraintEqualToAnchor:badgeBox.leadingAnchor constant:10],
+        [badge.trailingAnchor constraintEqualToAnchor:badgeBox.trailingAnchor constant:-10],
+        [badge.topAnchor constraintEqualToAnchor:badgeBox.topAnchor constant:4],
+        [badge.bottomAnchor constraintEqualToAnchor:badgeBox.bottomAnchor constant:-4],
+    ]];
 
     UILabel *sub = [UILabel new];
-    sub.translatesAutoresizingMaskIntoConstraints = NO;
-    sub.text = [NSString stringWithFormat:@"已兑换 %lu 次", (unsigned long)redemptions];
-    sub.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    sub.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
+    sub.text = @"会员概览";
+    sub.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    sub.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72];
 
-    UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[badge, [UIView new], sub]];
+    UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[badgeBox, [UIView new], sub]];
     topRow.axis = UILayoutConstraintAxisHorizontal;
     topRow.alignment = UIStackViewAlignmentCenter;
 
-    UILabel *ptsVal = [UILabel new];
-    ptsVal.text = [NSString stringWithFormat:@"%ld", (long)points];
-    ptsVal.font = [UIFont monospacedDigitSystemFontOfSize:24 weight:UIFontWeightBold];
-    ptsVal.textColor = [UIColor whiteColor];
-    UILabel *ptsCap = [UILabel new];
-    ptsCap.text = @"当前积分";
-    ptsCap.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
-    ptsCap.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
-    UIStackView *ptsCol = [[UIStackView alloc] initWithArrangedSubviews:@[ptsVal, ptsCap]];
-    ptsCol.axis = UILayoutConstraintAxisVertical;
-    ptsCol.spacing = 2;
+    UIStackView *row1 = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self headerMetricWithValue:[NSString stringWithFormat:@"%ld", (long)points] title:@"当前积分"],
+        [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)meters] title:@"累计采购"]
+    ]];
+    row1.axis = UILayoutConstraintAxisHorizontal;
+    row1.distribution = UIStackViewDistributionFillEqually;
+    row1.spacing = 12;
 
-    UILabel *mVal = [UILabel new];
-    mVal.text = [NSString stringWithFormat:@"%ld 米", (long)meters];
-    mVal.font = [UIFont monospacedDigitSystemFontOfSize:24 weight:UIFontWeightBold];
-    mVal.textColor = [UIColor whiteColor];
-    UILabel *mCap = [UILabel new];
-    mCap.text = @"累计采购";
-    mCap.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
-    mCap.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
-    UIStackView *mCol = [[UIStackView alloc] initWithArrangedSubviews:@[mVal, mCap]];
-    mCol.axis = UILayoutConstraintAxisVertical;
-    mCol.spacing = 2;
+    UIStackView *row2 = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self headerMetricWithValue:[NSString stringWithFormat:@"%lu 人", (unsigned long)referrals] title:@"推荐伙伴"],
+        [self headerMetricWithValue:[NSString stringWithFormat:@"%lu 次", (unsigned long)redemptions] title:@"已兑换"]
+    ]];
+    row2.axis = UILayoutConstraintAxisHorizontal;
+    row2.distribution = UIStackViewDistributionFillEqually;
+    row2.spacing = 12;
 
-    UIStackView *metrics = [[UIStackView alloc] initWithArrangedSubviews:@[ptsCol, mCol]];
-    metrics.axis = UILayoutConstraintAxisHorizontal;
-    metrics.distribution = UIStackViewDistributionFillEqually;
-    metrics.spacing = 12;
-
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, metrics]];
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, row1, row2]];
     content.translatesAutoresizingMaskIntoConstraints = NO;
     content.axis = UILayoutConstraintAxisVertical;
     content.spacing = 14;
     [card addSubview:content];
 
     [NSLayoutConstraint activateConstraints:@[
-        [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:16],
-        [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-16],
+        [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:20],
+        [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-20],
         [card.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:12],
         [card.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-4],
-        [badge.heightAnchor constraintEqualToConstant:22],
         [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
         [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
         [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
@@ -320,10 +329,11 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     NSInteger meters = [store metersForWxid:self.wxid], points = [store pointsForWxid:self.wxid];
     NSString *level = [[WXSettings shared] levelForMeters:meters][@"name"] ?: @"未分级";
     NSUInteger redemptions = [store redemptionCountForWxid:self.wxid];
-    [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions];
-    NSMutableArray *ledger = [NSMutableArray arrayWithObject:@[@"customer-copy-summary", level,
-        [NSString stringWithFormat:@"积分余额 %ld · 累计采购 %ld 米 · 已兑换 %lu 次",
-        (long)points, (long)meters, (unsigned long)redemptions]]];
+    NSUInteger referrals = [store referralCountForWxid:self.wxid];
+    [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions referrals:referrals];
+    NSMutableArray *ledger = [NSMutableArray arrayWithObject:@[@"customer-copy-summary", @"复制积分概览（发给客户）",
+        [NSString stringWithFormat:@"%@ · 积分 %ld · 采购 %ld 米 · 已兑换 %lu 次",
+        level, (long)points, (long)meters, (unsigned long)redemptions]]];
     [ledger addObject:@[@"customer-query-permission", @"客户查询权限",
         [store queryAllowedForWxid:self.wxid] ? @"已授权 · 客户可查询自己的积分和等级" : @"未授权 · 点此设置"]];
     [ledger addObject:@[@"customer-referrals", @"推荐伙伴",
