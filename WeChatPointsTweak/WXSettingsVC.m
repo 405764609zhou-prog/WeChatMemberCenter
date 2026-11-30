@@ -609,6 +609,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
     }
     self.groups = groups;
     [self.tableView reloadData];
+    [self.tableView layoutIfNeeded];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.levels.count; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
