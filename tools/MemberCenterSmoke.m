@@ -387,7 +387,9 @@ static UIView *FirstViewOfClass(UIView *root, Class type) {
             [customersPage loadViewIfNeeded];
             UIBarButtonItem *groupButton = customersPage.navigationItem.rightBarButtonItem;
             [self check:[groupButton.title isEqualToString:@"按等级"] message:@"Customer ledger did not expose tier groups"];
-            [UIApplication.sharedApplication sendAction:groupButton.action to:groupButton.target from:groupButton forEvent:nil];
+            [UIView performWithoutAnimation:^{
+                [UIApplication.sharedApplication sendAction:groupButton.action to:groupButton.target from:groupButton forEvent:nil];
+            }];
             UITableViewController *groups = (UITableViewController *)navigation.topViewController;
             [groups loadViewIfNeeded];
             BOOL grouped = [groups.title isEqualToString:@"按会员等级查看"] &&
