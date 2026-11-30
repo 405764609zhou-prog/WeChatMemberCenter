@@ -1,0 +1,15 @@
+#import <UIKit/UIKit.h>
+
+@interface WXSettingsHubItem : NSObject
+@property (nonatomic, copy, readonly) NSString *title;
+@property (nonatomic, copy, readonly) NSString *detail;
+@property (nonatomic, copy, readonly) NSString *icon;
+@property (nonatomic, copy, readonly) UIViewController *(^open)(void);
++ (instancetype)item:(NSString *)title detail:(NSString *)detail icon:(NSString *)icon
+                open:(UIViewController *(^)(void))open;
+@end
+
+@interface WXSettingsHubVC : UITableViewController
+- (instancetype)initWithTitle:(NSString *)title primary:(NSArray<WXSettingsHubItem *> *)primary
+                       support:(NSArray<WXSettingsHubItem *> *)support;
+@end
