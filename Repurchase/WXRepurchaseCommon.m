@@ -1,0 +1,667 @@
+//
+//  WXRepurchaseCommon.m
+//  WeChatRepurchase
+//  只用 Foundation/UIKit，纯 Objective-C，不依赖主插件、不依赖 Substrate。
+//  v1.1.0：主数据与自有数据均加进程内缓存，避免每刷新一次就重复读盘 N 次。
+//
+
+#import "WXRepurchaseCommon.h"
+#import "WXRepTheme.h"
+
+@implementation WXRepCustomer
+@end
+
+#pragma mark - 主数据路径（只读）
+
+// 主插件数据结构（已逐行核对 WXPointsStore.m）：
+// NSHomeDirectory()/Library/WeChatPoints/wxpoints_data.plist
+// 顶层 wxid -> @{ points, meters, alias, records:[{date,delta,meters,note,raw}] }，records 最新在头部
+static NSString *WXRepMainDataPath(void) {
+    return [[NSHomeDirectory() stringByAppendingPathComponent:@"Library/WeChatPoints"]
+            stringByAppendingPathComponent:@"wxpoints_data.plist"];
+}
+
+static NSDictionary *sMainDB = nil;
+static NSString     *sMainStamp = nil;
+static NSMutableDictionary *sOwnStore = nil;
+static NSUInteger sOwnVersion = 0;
+
+static NSString *WXRepMainDataStamp(void) {
+    @try {
+        NSDictionary *attr = [[NSFileManager defaultManager]
+                              attributesOfItemAtPath:WXRepMainDataPath() error:nil];
+        NSDate *d = attr[NSFileModificationDate];
+        if (d) return [NSString stringWithFormat:@"%.3f", [d timeIntervalSince1970]];
+        id sz = attr[NSFileSize];
+        return [NSString stringWithFormat:@"%lld", (long long)([sz isKindOfClass:[NSNumber class]] ? [sz longLongValue] : 0)];
+    } @catch (NSException *e) { return @"none"; }
+}
+
+@implementation WXRepCommon
+
+#pragma mark - 外观（统一由设计系统提供，保证全局一致）
+
++ (UIColor *)tintColor { return [WXRepTheme accent]; }
+
++ (NSString *)stateTitle:(WXRepState)s {
+    switch (s) {
+        case WXRepStateActive:   return @"活跃";
+        case WXRepStateNear:     return @"临近";
+        case WXRepStateDue:      return @"该跟进";
+        case WXRepStateSleeping: return @"沉睡";
+        case WXRepStateNewVisit: return @"新客回访";
+    }
+    return @"";
+}
+
++ (UIColor *)stateColor:(WXRepState)s { return [WXRepTheme stateColor:s]; }
+
++ (NSString *)stateKey:(WXRepState)s {
+    return [NSString stringWithFormat:@"s%ld", (long)s];
+}
+
+#pragma mark - 日期
+
++ (NSDateFormatter *)dateFormatter {
+    static NSDateFormatter *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+        f.timeZone = [NSTimeZone localTimeZone];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    });
+    return f;
+}
+
++ (NSDate *)parseDate:(NSString *)s {
+    if (![s isKindOfClass:[NSString class]] || s.length == 0) return nil;
+    return [[self dateFormatter] dateFromString:s];
+}
+
++ (NSString *)dayKey:(NSDate *)d {
+    if (!d) return @"";
+    static NSDateFormatter *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.dateFormat = @"yyyyMMdd";
+        f.timeZone = [NSTimeZone localTimeZone];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    });
+    return [f stringFromDate:d];
+}
+
+/// yyyyMMdd -> 当天 00:00（本地时区）。采购日统一用它表示，避免时分秒抖动。
++ (NSDate *)dateFromDayKey:(NSString *)k {
+    if (![k isKindOfClass:[NSString class]] || k.length != 8) return nil;
+    static NSDateFormatter *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.dateFormat = @"yyyyMMdd";
+        f.timeZone = [NSTimeZone localTimeZone];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    });
+    return [f dateFromString:k];
+}
+
++ (NSString *)todayKey { return [self dayKey:[NSDate date]]; }
+
++ (NSString *)formatDate:(NSDate *)d {
+    if (!d) return @"—";
+    static NSDateFormatter *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.dateFormat = @"yyyy-MM-dd";
+        f.timeZone = [NSTimeZone localTimeZone];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    });
+    return [f stringFromDate:d];
+}
+
++ (NSString *)shortDate:(NSDate *)d {
+    if (!d) return @"—";
+    static NSDateFormatter *f;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [NSDateFormatter new];
+        f.dateFormat = @"MM-dd";
+        f.timeZone = [NSTimeZone localTimeZone];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    });
+    return [f stringFromDate:d];
+}
+
+/// 自然日差：昨天 23:50 到今天 00:10 也算 1 天，绝不受时分秒影响
++ (NSInteger)calendarDaysFrom:(NSDate *)from to:(NSDate *)to {
+    if (!from || !to) return 0;
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *a = [cal startOfDayForDate:from];
+    NSDate *b = [cal startOfDayForDate:to];
+    NSDateComponents *c = [cal components:NSCalendarUnitDay fromDate:a toDate:b options:0];
+    return c.day < 0 ? 0 : c.day;
+}
+
+#pragma mark - 只读主数据（唯一入口，带缓存）
+
++ (NSUInteger)mainDataVersion { return [WXRepMainDataStamp() hash]; }
++ (NSUInteger)ownDataVersion {
+    @synchronized ([WXRepCommon class]) { return sOwnVersion; }
+}
+
++ (void)invalidateCaches {
+    @synchronized ([WXRepCommon class]) {
+        sMainDB = nil;
+        sMainStamp = nil;
+        sOwnStore = nil;
+        sOwnVersion++;
+    }
+}
+
++ (void)invalidateMainDataCache {
+    @synchronized ([WXRepCommon class]) {
+        sMainDB = nil;
+        sMainStamp = nil;
+    }
+}
+
++ (NSDictionary *)readMainDatabase {
+    NSString *stamp = WXRepMainDataStamp();
+    @synchronized ([WXRepCommon class]) {
+        if (sMainDB && sMainStamp && [sMainStamp isEqualToString:stamp]) return sMainDB;
+    }
+    NSDictionary *result = @{};
+    @try {
+        NSData *data = [NSData dataWithContentsOfFile:WXRepMainDataPath()];
+        if (data) {
+            id plist = [NSPropertyListSerialization propertyListWithData:data
+                                                                 options:NSPropertyListImmutable
+                                                                  format:NULL
+                                                                   error:nil];
+            if ([plist isKindOfClass:[NSDictionary class]]) result = plist;
+        }
+    } @catch (NSException *e) {
+        NSLog(@"[Repurchase] read main db exception: %@", e.reason);
+    }
+    @synchronized ([WXRepCommon class]) {
+        sMainDB = result;
+        sMainStamp = stamp;
+    }
+    return result;
+}
+
+#pragma mark - 自有数据（独立目录，绝不写主数据目录）
+
++ (NSString *)ownDirectory {
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/WeChatRepurchase"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    return dir;
+}
+
++ (NSString *)followupPath {
+    // 独立文件名，绝不与主数据 wxpoints_data.plist 混淆
+    return [[self ownDirectory] stringByAppendingPathComponent:@"repurchase_followup.plist"];
+}
+
++ (NSMutableDictionary *)readOwnStore {
+    @synchronized ([WXRepCommon class]) {
+        if (sOwnStore) return [sOwnStore mutableCopy];
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:[self followupPath]];
+        sOwnStore = [d isKindOfClass:[NSDictionary class]]
+                  ? [d mutableCopy] : [NSMutableDictionary dictionary];
+        return [sOwnStore mutableCopy];
+    }
+}
+
++ (BOOL)writeOwnStore:(NSDictionary *)d {
+    @synchronized ([WXRepCommon class]) {
+        @try {
+            if (![d writeToFile:[self followupPath] atomically:YES]) return NO;
+            sOwnStore = [d mutableCopy];
+            sOwnVersion++;
+            return YES;
+        } @catch (NSException *e) {
+            NSLog(@"[Repurchase] write own store exception: %@", e.reason);
+            return NO;
+        }
+    }
+}
+
+#pragma mark - 配置（用户 2026-11-25 拍板）
+
+static double WXRepNumSetting(NSString *key, double def) {
+    NSDictionary *s = [WXRepCommon readOwnStore][@"settings"];
+    id v = [s isKindOfClass:[NSDictionary class]] ? s[key] : nil;
+    if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
+    return def;
+}
+
++ (NSInteger)advanceDays     { NSInteger v = (NSInteger)WXRepNumSetting(@"advanceDays", 7);   return v < 1 ? 1 : (v > 60 ? 60 : v); }
++ (NSInteger)newVisitDays    { NSInteger v = (NSInteger)WXRepNumSetting(@"newVisitDays", 3);  return v < 1 ? 1 : (v > 30 ? 30 : v); }
++ (double)sleepMultiplier    { double v = WXRepNumSetting(@"sleepMultiplier", 1.5);          return v < 1.1 ? 1.1 : (v > 5 ? 5 : v); }
++ (NSInteger)graceDays       { NSInteger v = (NSInteger)WXRepNumSetting(@"graceDays", 3);     return v < 1 ? 1 : (v > 30 ? 30 : v); }
++ (NSInteger)minCycleDays    { NSInteger v = (NSInteger)WXRepNumSetting(@"minCycleDays", 7);  return v < 3 ? 3 : (v > 60 ? 60 : v); }
+
++ (void)setNumberSetting:(double)v forKey:(NSString *)key {
+    NSMutableDictionary *d = [self readOwnStore];
+    NSMutableDictionary *s = [d[@"settings"] isKindOfClass:[NSDictionary class]]
+                           ? [d[@"settings"] mutableCopy] : [NSMutableDictionary dictionary];
+    s[key] = @(v);
+    d[@"settings"] = s;
+    [self writeOwnStore:d];
+}
+
++ (BOOL)ballEnabled {
+    NSDictionary *s = [self readOwnStore][@"settings"];
+    id v = [s isKindOfClass:[NSDictionary class]] ? s[@"floatingShortcutEnabledV2"] : nil;
+    return [v isKindOfClass:[NSNumber class]] ? [v boolValue] : YES;
+}
+
++ (void)setBallEnabled:(BOOL)b {
+    [self setNumberSetting:(b ? 1 : 0) forKey:@"floatingShortcutEnabledV2"];
+}
+
++ (BOOL)autoCollapseEnabled {
+    NSDictionary *s = [self readOwnStore][@"settings"];
+    id v = [s isKindOfClass:[NSDictionary class]] ? s[@"autoCollapseEnabled"] : nil;
+    return [v isKindOfClass:[NSNumber class]] ? [v boolValue] : YES;   // 默认开
+}
+
++ (void)setAutoCollapseEnabled:(BOOL)b {
+    [self setNumberSetting:(b ? 1 : 0) forKey:@"autoCollapseEnabled"];
+}
+
++ (NSString *)customNameForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return @"";
+    NSDictionary *names = [self readOwnStore][@"names"];
+    NSString *n = [names isKindOfClass:[NSDictionary class]] ? names[wxid] : nil;
+    return [n isKindOfClass:[NSString class]] ? n : @"";
+}
+
++ (void)setCustomName:(NSString *)n forWxid:(NSString *)wxid {
+    if (wxid.length == 0) return;
+    NSMutableDictionary *d = [self readOwnStore];
+    NSMutableDictionary *names = [d[@"names"] isKindOfClass:[NSDictionary class]]
+                               ? [d[@"names"] mutableCopy] : [NSMutableDictionary dictionary];
+    if (n.length) names[wxid] = n; else [names removeObjectForKey:wxid];
+    d[@"names"] = names;
+    [self writeOwnStore:d];
+}
+
+#pragma mark - 客户级覆盖（只影响本插件的提醒，不改主数据）
+
++ (NSMutableDictionary *)overrides {
+    NSDictionary *o = [self readOwnStore][@"overrides"];
+    return [o isKindOfClass:[NSDictionary class]] ? [o mutableCopy] : [NSMutableDictionary dictionary];
+}
+
++ (double)manualCycleForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return 0;
+    id overrides = [self readOwnStore][@"overrides"];
+    id one = [overrides isKindOfClass:[NSDictionary class]] ? overrides[wxid] : nil;
+    id v = [one isKindOfClass:[NSDictionary class]] ? one[@"cycle"] : nil;
+    return [v isKindOfClass:[NSNumber class]] ? [v doubleValue] : 0;
+}
+
++ (void)setManualCycle:(double)d forWxid:(NSString *)wxid {
+    if (wxid.length == 0) return;
+    NSMutableDictionary *d0 = [self readOwnStore];
+    NSMutableDictionary *o = [self overrides];
+    NSMutableDictionary *one = [o[wxid] isKindOfClass:[NSDictionary class]]
+                             ? [o[wxid] mutableCopy] : [NSMutableDictionary dictionary];
+    if (d > 0) one[@"cycle"] = @(d); else [one removeObjectForKey:@"cycle"];
+    o[wxid] = one;
+    d0[@"overrides"] = o;
+    [self writeOwnStore:d0];
+}
+
++ (NSInteger)muteDaysLeftForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return 0;
+    id overrides = [self readOwnStore][@"overrides"];
+    id one = [overrides isKindOfClass:[NSDictionary class]] ? overrides[wxid] : nil;
+    NSString *until = [one isKindOfClass:[NSDictionary class]] ? one[@"muteUntil"] : nil;
+    if (![until isKindOfClass:[NSString class]] || until.length == 0) return 0;
+    if ([until isEqualToString:@"forever"]) return -1;
+    NSString *today = [self todayKey];
+    if ([until compare:today] == NSOrderedAscending) return 0;   // 已过期
+    NSDate *u = [self dateFromDayKey:until];
+    NSDate *n = [self dateFromDayKey:today];
+    if (!u || !n) return 0;
+    return [self calendarDaysFrom:n to:u] + 1;
+}
+
++ (BOOL)isMutedForWxid:(NSString *)wxid {
+    return [self muteDaysLeftForWxid:wxid] != 0;
+}
+
++ (void)setMuteDays:(NSInteger)days forWxid:(NSString *)wxid {
+    if (wxid.length == 0) return;
+    NSMutableDictionary *d0 = [self readOwnStore];
+    NSMutableDictionary *o = [self overrides];
+    NSMutableDictionary *one = [o[wxid] isKindOfClass:[NSDictionary class]]
+                             ? [o[wxid] mutableCopy] : [NSMutableDictionary dictionary];
+    if (days >= 999) {
+        one[@"muteUntil"] = @"forever";
+    } else if (days <= 0) {
+        [one removeObjectForKey:@"muteUntil"];
+    } else {
+        NSDate *u = [[NSDate date] dateByAddingTimeInterval:days * 86400.0];
+        one[@"muteUntil"] = [self dayKey:u];
+    }
+    o[wxid] = one;
+    d0[@"overrides"] = o;
+    [self writeOwnStore:d0];
+}
+
++ (void)clearOverrideForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return;
+    NSMutableDictionary *d0 = [self readOwnStore];
+    NSMutableDictionary *o = [self overrides];
+    [o removeObjectForKey:wxid];
+    d0[@"overrides"] = o;
+    [self writeOwnStore:d0];
+}
+
+#pragma mark - 跟进标记
+
++ (BOOL)isFollowedToday:(NSString *)wxid {
+    NSDictionary *f = [self readOwnStore][@"followed"];
+    NSString *day = [f isKindOfClass:[NSDictionary class]] ? f[wxid] : nil;
+    return [day isKindOfClass:[NSString class]] && [day isEqualToString:[self todayKey]];
+}
+
++ (BOOL)markFollowed:(NSString *)wxid note:(NSString *)note name:(NSString *)name {
+    return [self saveFollowUpForWxid:wxid name:name result:@"已跟进" note:note nextDate:nil];
+}
+
++ (NSDictionary *)latestFollowUpForWxid:(NSString *)wxid {
+    for (NSDictionary *entry in [self followHistory]) {
+        if ([entry[@"wxid"] isEqualToString:wxid]) return entry;
+    }
+    return nil;
+}
+
++ (BOOL)saveFollowUpForWxid:(NSString *)wxid name:(NSString *)name result:(NSString *)result
+                      note:(NSString *)note nextDate:(NSDate *)nextDate {
+    if (!wxid.length || !result.length) return NO;
+    NSString *nextDay = nextDate ? [self dayKey:nextDate] : nil;
+    if (nextDate && (!nextDay.length || [nextDay compare:[self todayKey]] == NSOrderedAscending)) return NO;
+    @synchronized ([WXRepCommon class]) {
+    NSMutableDictionary *d = [self readOwnStore];
+    NSMutableDictionary *f = [d[@"followed"] isKindOfClass:[NSDictionary class]]
+                           ? [d[@"followed"] mutableCopy] : [NSMutableDictionary dictionary];
+    f[wxid] = [self todayKey];
+    d[@"followed"] = f;
+    NSMutableDictionary *dates = [d[@"nextFollowUp"] isKindOfClass:[NSDictionary class]]
+        ? [d[@"nextFollowUp"] mutableCopy] : [NSMutableDictionary dictionary];
+    if (nextDay.length) dates[wxid] = nextDay;
+    else [dates removeObjectForKey:wxid];
+    d[@"nextFollowUp"] = dates;
+
+    NSMutableArray *h = [d[@"history"] isKindOfClass:[NSArray class]]
+                      ? [d[@"history"] mutableCopy] : [NSMutableArray array];
+    // v1.1.5：旧版把 formatDate 与 todayKey 拼起来，显示成 "2026-11-25 20261125"；
+    // 这里只写一次完整时间戳（yyyy-MM-dd HH:mm:ss），日期不再重复。
+    [h insertObject:@{ @"wxid": wxid ?: @"",
+                       @"name": name ?: @"",
+                       @"stamp": [[self dateFormatter] stringFromDate:[NSDate date]],
+                       @"day":  [self todayKey],
+                       @"result":result,
+                       @"nextDay":nextDay ?: @"",
+                       @"note": note ?: @"" } atIndex:0];
+    if (h.count > 300) [h removeObjectsInRange:NSMakeRange(300, h.count - 300)];
+    d[@"history"] = h;
+    return [self writeOwnStore:d];
+    }
+}
+
++ (BOOL)scheduleFollowUpForWxid:(NSString *)wxid on:(NSDate *)date {
+    NSString *day = [self dayKey:date];
+    if (!wxid.length || !day.length || [day compare:[self todayKey]] != NSOrderedDescending) return NO;
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *store = [self readOwnStore];
+        NSDictionary *previous = store[@"nextFollowUp"];
+        NSMutableDictionary *dates = [previous isKindOfClass:[NSDictionary class]]
+            ? [previous mutableCopy] : [NSMutableDictionary dictionary];
+        dates[wxid] = day;
+        store[@"nextFollowUp"] = dates;
+        return [self writeOwnStore:store];
+    }
+}
+
++ (NSString *)scheduledFollowUpDayForWxid:(NSString *)wxid {
+    NSDictionary *dates = [self readOwnStore][@"nextFollowUp"];
+    id day = [dates isKindOfClass:[NSDictionary class]] && wxid.length ? dates[wxid] : nil;
+    return [day isKindOfClass:[NSString class]] ? day : nil;
+}
+
++ (NSArray *)followHistory {
+    NSArray *h = [self readOwnStore][@"history"];
+    return [h isKindOfClass:[NSArray class]] ? h : @[];
+}
+
++ (BOOL)reconcileCustomerAliases:(NSDictionary<NSString *, NSString *> *)aliases {
+    if (!aliases.count) return NO;
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *store = [self readOwnStore];
+        BOOL changed = NO;
+        for (NSString *key in @[@"followed", @"nextFollowUp", @"overrides"]) {
+            if (![store[key] isKindOfClass:[NSDictionary class]]) continue;
+            NSMutableDictionary *rows = [store[key] mutableCopy];
+            for (NSString *oldId in aliases) {
+                NSString *newId = aliases[oldId];
+                id oldValue = rows[oldId], newValue = rows[newId];
+                if (!oldValue || !newId.length || [oldId isEqualToString:newId]) continue;
+                if (!newValue) {
+                    rows[newId] = oldValue;
+                } else if ([key isEqualToString:@"followed"] &&
+                           [oldValue isKindOfClass:[NSString class]] && [newValue isKindOfClass:[NSString class]]) {
+                    if ([oldValue compare:newValue] == NSOrderedDescending) rows[newId] = oldValue;
+                } else if ([key isEqualToString:@"overrides"] &&
+                           [oldValue isKindOfClass:[NSDictionary class]] && [newValue isKindOfClass:[NSDictionary class]]) {
+                    NSMutableDictionary *combined = [oldValue mutableCopy];
+                    [combined addEntriesFromDictionary:newValue];
+                    rows[newId] = combined;
+                }
+                [rows removeObjectForKey:oldId];
+                changed = YES;
+            }
+            store[key] = rows;
+        }
+        if ([store[@"history"] isKindOfClass:[NSArray class]]) {
+            NSMutableArray *history = [store[@"history"] mutableCopy];
+            for (NSUInteger i = 0; i < history.count; i++) {
+                if (![history[i] isKindOfClass:[NSDictionary class]]) continue;
+                NSString *oldId = history[i][@"wxid"];
+                NSString *newId = oldId.length ? aliases[oldId] : nil;
+                if (!newId.length || [oldId isEqualToString:newId]) continue;
+                NSMutableDictionary *entry = [history[i] mutableCopy];
+                entry[@"wxid"] = newId;
+                history[i] = entry;
+                changed = YES;
+            }
+            store[@"history"] = history;
+        }
+        return changed && [self writeOwnStore:store];
+    }
+}
+
++ (NSString *)nameForHistoryWxid:(NSString *)wxid {
+    NSString *n = [self customNameForWxid:wxid];
+    if (n.length) return n;
+    NSDictionary *b = [self readMainDatabase][wxid];
+    NSString *a = [b isKindOfClass:[NSDictionary class]] ? b[@"alias"] : nil;
+    if ([a isKindOfClass:[NSString class]] && a.length) return a;
+    if (wxid.length <= 8) return wxid ?: @"—";
+    return [wxid substringFromIndex:wxid.length - 8];
+}
+
+#pragma mark - 话术模板库
+
++ (NSDictionary *)defaultTemplates {
+    return @{
+        [self stateKey:WXRepStateNear]: @[
+            @"哥，上次那批料子快用完了吧？这批和上次同款新到的，先给你留几米？",
+            @"姐，估摸着您这边快该补货了，新到的花色我先给您拍两张，看中不中？",
+            @"老板，打个招呼，最近这批料子成色不错，您要的规格我给您留意着。"],
+        [self stateKey:WXRepStateDue]: @[
+            @"姐，好几天没见你了，最近是不是库存还没消完？要补货随时说，老客户价格好商量。",
+            @"哥，最近忙吧？上次那款还有货，给您留着呢，需要就言语一声。",
+            @"老板，这周新到了一批，按您上次的量先备了点，要不要发您看看？"],
+        [self stateKey:WXRepStateSleeping]: @[
+            @"总，好久没联系了。你是老客户，这批新货给你留了个老客户价，有空帮我看看？",
+            @"姐，好久不见，最近还好吧？店里到了些新花样，想着您可能喜欢，给您报一声。",
+            @"哥，一段时间没您消息了，老客户这边一直给您留着价，啥时候需要都行。"],
+        [self stateKey:WXRepStateNewVisit]: @[
+            @"哥，上次拿的料子用着怎么样？有问题随时找我，下次来给你挑批好的。",
+            @"姐，前两天那批货上手还顺吧？有哪儿不合适您直说，我给您处理。",
+            @"老板，上次拿的料子裁起来还顺手不？用着好下次我照这个给您配。"],
+        [self stateKey:WXRepStateActive]: @[
+            @"哥，货卖得顺吧？不用急着补，需要的时候言语一声。",
+            @"姐，最近生意忙吧？有需要随时喊我。",
+            @"老板，好货到了我先给您想着，不打扰啦。"]
+    };
+}
+
++ (NSArray *)templatesForState:(WXRepState)s {
+    NSString *key = [self stateKey:s];
+    NSDictionary *t = [self readOwnStore][@"templates"];
+    NSArray *custom = [t isKindOfClass:[NSDictionary class]] ? t[key] : nil;
+    if ([custom isKindOfClass:[NSArray class]] && custom.count) return custom;
+    return [self defaultTemplates][key] ?: @[];
+}
+
++ (void)setTemplates:(NSArray *)t forState:(WXRepState)s {
+    if (![t isKindOfClass:[NSArray class]]) return;
+    NSMutableDictionary *d = [self readOwnStore];
+    NSMutableDictionary *all = [d[@"templates"] isKindOfClass:[NSDictionary class]]
+                             ? [d[@"templates"] mutableCopy] : [[self defaultTemplates] mutableCopy];
+    all[[self stateKey:s]] = t;
+    d[@"templates"] = all;
+    [self writeOwnStore:d];
+}
+
+#pragma mark - v1.4.0 话术情形（8 类，独立存储）
+
++ (NSString *)sceneTitle:(WXRepScene)scene {
+    switch (scene) {
+        case WXRepSceneJustBought:      return @"刚进货期";
+        case WXRepSceneObserving:       return @"观察中";
+        case WXRepSceneNewVisitPending: return @"新客待回访";
+        case WXRepSceneActive:          return @"活跃";
+        case WXRepSceneNear:            return @"临近";
+        case WXRepSceneDue:             return @"该跟进";
+        case WXRepSceneSleeping:        return @"沉睡";
+        case WXRepSceneNewVisit:        return @"新客回访";
+    }
+    return @"";
+}
++ (NSString *)sceneKeyStr:(WXRepScene)scene { return [NSString stringWithFormat:@"sc%ld", (long)scene]; }
++ (NSArray<NSNumber *> *)allScenes {
+    return @[@(WXRepSceneDue), @(WXRepSceneNear), @(WXRepSceneSleeping), @(WXRepSceneNewVisit),
+             @(WXRepSceneJustBought), @(WXRepSceneNewVisitPending), @(WXRepSceneObserving), @(WXRepSceneActive)];
+}
+
+/// 8 类默认话术。刚进货期=售后关怀（解决截图「刚下单显示不用急着补」）；
+/// 其余沿用原五状态默认话术的口吻，用户编辑过的旧话术按映射自动带过来。
++ (NSArray *)defaultTemplatesForScene:(WXRepScene)scene {
+    NSString *key = [self sceneKeyStr:scene];
+    NSDictionary *d = @{
+        [self sceneKeyStr:WXRepSceneJustBought]: @[
+            @"哥，料子刚到手这两天用着顺吧？有问题随时找我，不着急谈补货。",
+            @"姐，前两天那批货上手还顺不？有哪儿不合适您直说，我给您处理。",
+            @"老板，刚发的货收到了吧？先安心用，用完这阵我再给您报新花色。"],
+        [self sceneKeyStr:WXRepSceneObserving]: @[
+            @"哥，最近店里上新了几款，先给您报个价，您有印象就行。",
+            @"姐，好货到了先想着您，最近忙不忙？有需要言语一声。",
+            @"老板，给您留了两个新花色，方便的时候我发图给您看看。"],
+        [self sceneKeyStr:WXRepSceneNewVisitPending]: @[
+            @"哥，上次那批料子用着怎么样？有问题随时找我。",
+            @"姐，前两天那批货上手还顺吧？用着好下次照这个给您配。",
+            @"老板，刚拿的货裁起来顺手不？有需要我这边随时在。"],
+    };
+    if (d[key]) return d[key];
+    // 其余 5 类复用原状态默认话术，保持口吻一致、旧数据兼容
+    WXRepState st = WXRepStateActive;
+    if (scene == WXRepSceneNear) st = WXRepStateNear;
+    else if (scene == WXRepSceneDue) st = WXRepStateDue;
+    else if (scene == WXRepSceneSleeping) st = WXRepStateSleeping;
+    else if (scene == WXRepSceneNewVisit) st = WXRepStateNewVisit;
+    return [self defaultTemplates][[self stateKey:st]] ?: @[];
+}
+
++ (NSArray *)templatesForScene:(WXRepScene)scene {
+    NSString *key = [self sceneKeyStr:scene];
+    NSDictionary *all = [self readOwnStore][@"sceneTemplates"];
+    NSArray *custom = [all isKindOfClass:[NSDictionary class]] ? all[key] : nil;
+    if ([custom isKindOfClass:[NSArray class]] && custom.count) return custom;
+    return [self defaultTemplatesForScene:scene];
+}
+
++ (void)setTemplates:(NSArray *)t forScene:(WXRepScene)scene {
+    if (![t isKindOfClass:[NSArray class]]) return;
+    NSMutableDictionary *d = [self readOwnStore];
+    NSMutableDictionary *all = [d[@"sceneTemplates"] isKindOfClass:[NSDictionary class]]
+                             ? [d[@"sceneTemplates"] mutableCopy] : [NSMutableDictionary dictionary];
+    all[[self sceneKeyStr:scene]] = t;
+    d[@"sceneTemplates"] = all;
+    [self writeOwnStore:d];
+}
+
+/// 变量化：只替换账户级稳定变量，值全部来自传入的客户对象（只读主数据）
++ (NSString *)renderTemplate:(NSString *)tpl forCustomer:(WXRepCustomer *)c {
+    if (![tpl isKindOfClass:[NSString class]]) return @"";
+    NSString *name = c.name.length ? c.name : @"哥";
+    NSString *days = [NSString stringWithFormat:@"%ld", (long)c.daysSince];
+    NSString *meters = [NSString stringWithFormat:@"%ld", (long)c.meters];
+    NSString *cycle = c.cycleTrusted
+                    ? [NSString stringWithFormat:@"%.0f", c.avgCycleDays] : @"还不稳定";
+    NSString *s = tpl;
+    s = [s stringByReplacingOccurrencesOfString:@"{称呼}" withString:name];
+    s = [s stringByReplacingOccurrencesOfString:@"{距上次}" withString:days];
+    s = [s stringByReplacingOccurrencesOfString:@"{累计}" withString:meters];
+    s = [s stringByReplacingOccurrencesOfString:@"{周期}" withString:cycle];
+    return s;
+}
+
+#pragma mark 使用次数（只影响排行显示，不进任何判定）
+static NSString *WXRepUsageKey(WXRepScene scene, NSString *text) {
+    return [NSString stringWithFormat:@"%@|%@", [WXRepCommon sceneKeyStr:scene], text ?: @""];
+}
++ (NSUInteger)useCountForScene:(WXRepScene)scene text:(NSString *)text {
+    NSDictionary *u = [self readOwnStore][@"scriptUsage"];
+    id v = [u isKindOfClass:[NSDictionary class]] ? u[WXRepUsageKey(scene, text)] : nil;
+    return [v isKindOfClass:[NSNumber class]] ? [v unsignedIntegerValue] : 0;
+}
++ (void)bumpUseCountForScene:(WXRepScene)scene text:(NSString *)text {
+    if (!text.length) return;
+    NSMutableDictionary *d = [self readOwnStore];
+    NSMutableDictionary *u = [d[@"scriptUsage"] isKindOfClass:[NSDictionary class]]
+                           ? [d[@"scriptUsage"] mutableCopy] : [NSMutableDictionary dictionary];
+    NSString *k = WXRepUsageKey(scene, text);
+    NSUInteger n = [u[k] isKindOfClass:[NSNumber class]] ? [u[k] unsignedIntegerValue] : 0;
+    u[k] = @(n + 1);
+    d[@"scriptUsage"] = u;
+    [self writeOwnStore:d];
+}
+
+/// AI 采用进库：同情形同内容去重，返回 YES 表示新存入
++ (BOOL)adoptText:(NSString *)text forScene:(WXRepScene)scene {
+    NSString *v = [text stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!v.length) return NO;
+    NSMutableArray *m = [[self templatesForScene:scene] mutableCopy];
+    for (NSString *existing in m) {
+        if ([existing isEqualToString:v]) return NO;   // 去重
+    }
+    [m addObject:v];
+    [self setTemplates:m forScene:scene];
+    return YES;
+}
+
+@end

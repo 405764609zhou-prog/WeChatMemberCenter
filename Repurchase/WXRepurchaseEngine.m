@@ -1,0 +1,464 @@
+//
+//  WXRepurchaseEngine.m
+//  WeChatRepurchase
+//
+//  【v1.1.0 判断逻辑，全部规则写在这里，不再散落到界面层】
+//
+//  1) 采购日：同一自然日的多笔流水合并为「一次采购」。当日净增量 <= 0 视为
+//     退货/纠错/纯扣分，不算采购日。这样「昨天加了两次」「一天记两笔」不会
+//     把周期算成 1 天（v1.0.x 误判「昨天订货今天就跟进」的根因）。
+//  2) 有效间隔：相邻采购日相差 >= 3 天（补记保护）、<= 180 天（异常样本剔除）。
+//  3) 可信周期：最近 5 个有效间隔取中位数；不足 2 个或周期低于下限 → 不可信，客户归
+//     「观察中」，绝不自动提醒。支持按客户手动指定周期。
+//  4) 刚成交免打扰：距上次采购 < graceDays(默认 3) 一律不提醒，优先级最高。
+//  5) 提前提醒：临近线 = max(免打扰期, 周期 − 提前量)。提前量同时受
+//     cycle/2 约束，因此永远不会越过免打扰期。
+//  6) 新客（只有 1 个采购日）：满 newVisitDays(默认 3) 做售后回访。
+//  7) 静音 / 近 3 天已跟进：排除；新客在这次采购后只提醒回访一次。
+//
+//  每个客户都产出 basis（判定依据）文本，设置页「算法自检」可逐条核对，
+//  不需要靠真机反复试来验证逻辑。
+//
+
+#import "WXRepurchaseEngine.h"
+#import "WXRepContactName.h"
+
+// 内部方法前置声明：Clang 在 @implementation 内调用后面定义的方法会警告，
+// Theos 开 -Werror 会把警告变成编译错误。
+@interface WXRepurchaseEngine ()
++ (WXRepSnapshot *)buildSnapshot;
++ (double)urgencyForCustomer:(WXRepCustomer *)c;
++ (NSInteger)countObservingInAll:(NSArray *)all;
+@end
+
+@interface WXRepSnapshot ()
+@property (nonatomic, copy) NSDictionary<NSString *, WXRepCustomer *> *byWxid;
+@end
+
+@implementation WXRepSnapshot
+@end
+
+static WXRepSnapshot *sSnap = nil;
+static NSUInteger sSnapMainVer = 0;
+static NSUInteger sSnapOwnVer = 0;
+static NSString *sSnapDay = nil;
+
+@implementation WXRepurchaseEngine
+
+#pragma mark - 采购日（按自然日合并，这是全部判断的基础）
+
+/// 返回降序的 yyyyMMdd 数组；同一天多笔只算一次，当日净增 <= 0 剔除
++ (NSArray<NSString *> *)purchaseDayKeysFromRecords:(NSArray *)records {
+    if (![records isKindOfClass:[NSArray class]]) return @[];
+    NSMutableDictionary<NSString *, NSNumber *> *daily = [NSMutableDictionary dictionary];
+    for (id r in records) {
+        if (![r isKindOfClass:[NSDictionary class]] || [r[@"reversed"] boolValue]) continue;
+        NSDate *d = [WXRepCommon parseDate:r[@"date"]];
+        if (!d) continue;
+        NSString *k = [WXRepCommon dayKey:d];
+        // 只有确实没有 meters 字段的旧流水才回退到积分；明确为 0 的奖励积分不算采购。
+        id meterValue = r[@"meters"];
+        NSInteger purchaseMeters = [meterValue respondsToSelector:@selector(integerValue)]
+            ? [meterValue integerValue] : [r[@"delta"] integerValue];
+        daily[k] = @([daily[k] integerValue] + purchaseMeters);
+    }
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (NSString *k in daily.allKeys) {
+        // 同一天净拿货米数为正才是采购，积分奖励与兑换不改变采购周期。
+        NSInteger net = [daily[k] integerValue];
+        if (net > 0) [keys addObject:k];
+    }
+    [keys sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return [b compare:a];   // 降序：最新在前
+    }];
+    return keys;
+}
+
+/// 有效间隔（天）：3 <= gap <= 180，剔除补记与异常样本
++ (NSArray<NSNumber *> *)validGapsFromDayKeys:(NSArray<NSString *> *)keys {
+    NSMutableArray<NSNumber *> *out = [NSMutableArray array];
+    for (NSInteger i = 0; i + 1 < (NSInteger)keys.count; i++) {
+        NSDate *older = [WXRepCommon dateFromDayKey:keys[i + 1]];
+        NSDate *newer = [WXRepCommon dateFromDayKey:keys[i]];
+        NSInteger g = [WXRepCommon calendarDaysFrom:older to:newer];
+        if (g >= 3 && g <= 180) [out addObject:@(g)];
+        if (out.count == 5) break;
+    }
+    return out;
+}
+
+/// 可信周期：中位数抗异常值；无有效间隔或过短 → 0（不可信）
++ (double)trustedCycleFromGaps:(NSArray<NSNumber *> *)gaps minCycle:(NSInteger)minCycle {
+    if (gaps.count < 2) return 0;
+    NSArray *sorted = [gaps sortedArrayUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
+        return [a compare:b];
+    }];
+    double med;
+    NSUInteger n = sorted.count;
+    if (n % 2 == 1) {
+        med = [sorted[n / 2] doubleValue];
+    } else {
+        med = ([sorted[n / 2 - 1] doubleValue] + [sorted[n / 2] doubleValue]) / 2.0;
+    }
+    if (med < (double)minCycle) return 0;      // 周期过短基本是补记噪声，不做自动提醒
+    return MIN(180.0, med);
+}
+
+#pragma mark - 显示名
+
++ (NSString *)displayNameForWxid:(NSString *)wxid bucket:(NSDictionary *)b {
+    NSString *alias = b[@"alias"];
+    if ([alias isKindOfClass:[NSString class]] && alias.length) return alias;
+    NSString *custom = [WXRepCommon customNameForWxid:wxid];
+    if (custom.length) return custom;
+
+    // 主数据 alias 默认为空（记账时不写名字，主插件显示时才去通讯录取）。
+    // 这里只读微信通讯录取备注/昵称，让老板认得出是谁；取不到再回退 wxid。
+    NSString *contactName = [WXRepContactName nameForWxid:wxid];
+    if (contactName.length) return contactName;
+
+    if ([wxid hasPrefix:@"__"]) return [@"未识别客户 " stringByAppendingString:wxid];
+    if (wxid.length <= 8) return wxid;
+    return [wxid substringFromIndex:wxid.length - 8];
+}
+
+#pragma mark - 快照（一次算完，界面共用）
+
++ (void)invalidate {
+    @synchronized ([WXRepurchaseEngine class]) { sSnap = nil; }
+}
+
++ (WXRepSnapshot *)snapshot {
+    @synchronized ([WXRepurchaseEngine class]) {
+        NSUInteger mv = [WXRepCommon mainDataVersion];
+        NSUInteger ov = [WXRepCommon ownDataVersion];
+        NSString *day = [WXRepCommon todayKey];
+        BOOL fresh = sSnap && sSnapMainVer == mv && sSnapOwnVer == ov && [sSnapDay isEqualToString:day];
+        if (fresh) return sSnap;
+        WXRepSnapshot *s = [self buildSnapshot];
+        sSnap = s;
+        sSnapMainVer = mv;
+        sSnapOwnVer = ov;
+        sSnapDay = day;
+        return s;
+    }
+}
+
++ (NSInteger)countObservingInAll:(NSArray *)all {
+    NSInteger n = 0;
+    for (WXRepCustomer *c in all) if (c.state == WXRepStateActive && !c.cycleTrusted) n++;
+    return n;
+}
+
++ (double)urgencyForCustomer:(WXRepCustomer *)c {
+    double base = 0;
+    switch (c.state) {
+        case WXRepStateDue:      base = 4000; break;
+        case WXRepStateNear:     base = 3000; break;
+        case WXRepStateNewVisit: base = 2000; break;
+        case WXRepStateSleeping: base = 1000; break;
+        case WXRepStateActive:   base = 0;    break;
+    }
+    if (c.state == WXRepStateNewVisit) return base - MIN(200.0, (double)c.daysSince);
+    if (!c.cycleTrusted) return base;
+    double relativeAge = (double)c.daysSince / c.avgCycleDays;
+    if (c.state == WXRepStateSleeping) return base - MIN(200.0, relativeAge * 10.0);
+    return base + MIN(200.0, relativeAge * 10.0);
+}
+
++ (WXRepSnapshot *)buildSnapshot {
+    WXRepSnapshot *snap = [WXRepSnapshot new];
+    NSDictionary *db = [WXRepCommon readMainDatabase];
+    NSDate *now = [NSDate date];
+    NSDictionary *settings = [WXRepCommon readOwnStore];
+    id savedFollowed = settings[@"followed"];
+    NSDictionary *followed = [savedFollowed isKindOfClass:[NSDictionary class]] ? savedFollowed : @{};
+    id savedSchedule = settings[@"nextFollowUp"];
+    NSDictionary *schedules = [savedSchedule isKindOfClass:[NSDictionary class]] ? savedSchedule : @{};
+
+    NSInteger advance = [WXRepCommon advanceDays];
+    NSInteger visit   = [WXRepCommon newVisitDays];
+    double    sleepM  = [WXRepCommon sleepMultiplier];
+    NSInteger grace   = [WXRepCommon graceDays];
+    NSInteger minCyc  = [WXRepCommon minCycleDays];
+
+    NSMutableArray<WXRepCustomer *> *all = [NSMutableArray array];
+    NSMutableDictionary<NSString *, WXRepCustomer *> *byWxid = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *recentlyHandled = [NSMutableSet set];
+
+    for (NSString *wxid in db.allKeys) {
+        @autoreleasepool {
+            id raw = db[wxid];
+            if (![raw isKindOfClass:[NSDictionary class]] || wxid.length == 0) continue;
+            NSDictionary *b = raw;
+
+            WXRepCustomer *c = [WXRepCustomer new];
+            c.wxid = wxid;
+            c.name = [self displayNameForWxid:wxid bucket:b];
+            c.points = [b[@"points"] integerValue];
+            c.meters = [b[@"meters"] integerValue];
+            c.records = [b[@"records"] isKindOfClass:[NSArray class]] ? b[@"records"] : @[];
+
+            NSArray<NSString *> *keys = [self purchaseDayKeysFromRecords:c.records];
+            NSArray<NSNumber *> *gaps = [self validGapsFromDayKeys:keys];
+            c.purchaseCount = (NSInteger)keys.count;
+            c.lastPurchase = keys.firstObject ? [WXRepCommon dateFromDayKey:keys.firstObject] : nil;
+            c.daysSince = [WXRepCommon calendarDaysFrom:c.lastPurchase to:now];
+
+            // 最近 4 个采购日（MM-dd），用于界面与自检
+            NSMutableArray *shorts = [NSMutableArray array];
+            NSInteger lim = MIN(4, (NSInteger)keys.count);
+            for (NSInteger i = 0; i < lim; i++) {
+                [shorts addObject:[WXRepCommon shortDate:[WXRepCommon dateFromDayKey:keys[i]]]];
+            }
+            c.dayKeys = [shorts componentsJoinedByString:@" / "];
+            NSMutableArray *gapTexts = [NSMutableArray array];
+            for (NSNumber *g in gaps) [gapTexts addObject:[NSString stringWithFormat:@"%ld", (long)g.integerValue]];
+            c.gaps = gapTexts.count ? [gapTexts componentsJoinedByString:@" / "] : @"无";
+
+            double trusted = [self trustedCycleFromGaps:gaps minCycle:minCyc];
+            double manual  = [WXRepCommon manualCycleForWxid:wxid];
+            double cycle   = manual > 0 ? MIN(180.0, manual) : trusted;
+            c.avgCycleDays = cycle;
+            c.cycleTrusted = (cycle > 0);
+            c.predictedDate = (cycle > 0 && c.lastPurchase)
+                            ? [[NSCalendar currentCalendar] dateByAddingUnit:NSCalendarUnitDay
+                                        value:(NSInteger)(cycle + 0.5) toDate:c.lastPurchase options:0] : nil;
+
+            // ---- 状态判定：按优先级逐层排除，任何一层命中都不再提醒 ----
+            NSMutableArray *why = [NSMutableArray array];
+            [why addObject:[NSString stringWithFormat:@"采购日 %@（%ld 天）",
+                            c.dayKeys.length ? c.dayKeys : @"无", (long)c.purchaseCount]];
+            [why addObject:[NSString stringWithFormat:@"有效间隔 %@ 天", c.gaps]];
+
+            c.state = WXRepStateActive;
+            NSString *verdict = @"";
+
+            NSInteger muteLeft = [WXRepCommon muteDaysLeftForWxid:wxid];
+            if (muteLeft != 0) {
+                verdict = muteLeft < 0 ? @"手动设为永不提醒 → 不提醒"
+                                       : [NSString stringWithFormat:@"手动延后中（还剩 %ld 天）→ 不提醒", (long)muteLeft];
+            } else if (c.purchaseCount == 0) {
+                verdict = @"没有有效采购记录 → 不提醒";
+            } else if (c.daysSince < grace) {
+                verdict = [NSString stringWithFormat:@"刚进货 %ld 天 < 免打扰 %ld 天 → 不提醒",
+                           (long)c.daysSince, (long)grace];
+            } else if (c.purchaseCount == 1) {
+                [why addObject:@"新客：只有 1 个采购日，没有周期可算"];
+                if (c.daysSince >= visit) {
+                    c.state = WXRepStateNewVisit;
+                    verdict = [NSString stringWithFormat:@"距上次 %ld 天 ≥ 回访 %ld 天 → 新客回访",
+                               (long)c.daysSince, (long)visit];
+                } else {
+                    verdict = [NSString stringWithFormat:@"距上次 %ld 天 < 回访 %ld 天 → 不提醒",
+                               (long)c.daysSince, (long)visit];
+                }
+            } else if (!c.cycleTrusted) {
+                [why addObject:[NSString stringWithFormat:@"周期不可信（有效间隔不足或 < %ld 天）", (long)minCyc]];
+                verdict = @"周期不可信，归入观察中 → 不提醒";
+            } else {
+                double effAdvance = MIN((double)advance, MAX(1.0, cycle / 2.0));
+                double nearStart = MAX((double)grace, cycle - effAdvance);
+                double sleepAt   = cycle * sleepM;
+                [why addObject:[NSString stringWithFormat:@"%@周期 %.0f 天 · 提前 %.0f 天 · 临近线第 %.0f 天",
+                                manual > 0 ? @"手动" : @"可信", cycle, effAdvance, nearStart]];
+                if ((double)c.daysSince < nearStart) {
+                    verdict = [NSString stringWithFormat:@"距上次 %ld 天 < 临近线 %.0f 天 → 不打扰",
+                               (long)c.daysSince, nearStart];
+                } else if ((double)c.daysSince < cycle) {
+                    c.state = WXRepStateNear;
+                    verdict = [NSString stringWithFormat:@"距上次 %ld 天 ≥ %.0f 天 → 临近，可轻轻铺垫",
+                               (long)c.daysSince, nearStart];
+                } else if ((double)c.daysSince < sleepAt) {
+                    c.state = WXRepStateDue;
+                    verdict = [NSString stringWithFormat:@"距上次 %ld 天 ≥ 周期 %.0f 天 → 该跟进",
+                               (long)c.daysSince, cycle];
+                } else {
+                    c.state = WXRepStateSleeping;
+                    verdict = [NSString stringWithFormat:@"距上次 %ld 天 ≥ 沉睡线 %.0f 天 → 沉睡",
+                               (long)c.daysSince, sleepAt];
+                }
+            }
+
+            NSString *scheduled = schedules[wxid];
+            c.scheduledFollowUp = [WXRepCommon dateFromDayKey:scheduled];
+            BOOL dueAsScheduled = c.scheduledFollowUp && muteLeft == 0 &&
+                [c.scheduledFollowUp compare:now] != NSOrderedDescending;
+            if (dueAsScheduled) {
+                c.state = WXRepStateDue;
+                verdict = [NSString stringWithFormat:@"已到你安排的跟进日 · %@", [WXRepCommon shortDate:c.scheduledFollowUp]];
+            } else if (c.scheduledFollowUp) {
+                [recentlyHandled addObject:wxid];
+                [why addObject:[NSString stringWithFormat:@"已安排 %@ 跟进", [WXRepCommon shortDate:c.scheduledFollowUp]]];
+            }
+            [why addObject:verdict];
+            NSString *followDay = followed[wxid];
+            NSDate *lastFollowed = [WXRepCommon dateFromDayKey:followDay];
+            if (!dueAsScheduled && lastFollowed && c.state != WXRepStateActive) {
+                NSInteger sinceFollowed = [WXRepCommon calendarDaysFrom:lastFollowed to:now];
+                BOOL newCustomerAlreadyVisited = c.state == WXRepStateNewVisit && c.lastPurchase
+                    && [lastFollowed compare:c.lastPurchase] != NSOrderedAscending;
+                if (newCustomerAlreadyVisited || sinceFollowed < 3) {
+                    [recentlyHandled addObject:wxid];
+                    [why addObject:newCustomerAlreadyVisited ? @"本次拿货后已回访" : @"近 3 天内已跟进，暂缓提醒"];
+                }
+            }
+            c.basis = [why componentsJoinedByString:@"\n"];
+            c.reason = dueAsScheduled ? @"已到你约定的跟进日期，可以按上次沟通内容联系客户。"
+                                      : [self reasonForCustomer:c];
+            c.urgency = [self urgencyForCustomer:c];
+            [all addObject:c];
+            byWxid[wxid] = c;
+        }
+    }
+
+    [all sortUsingComparator:^NSComparisonResult(WXRepCustomer *a, WXRepCustomer *b) {
+        if (a.meters != b.meters) return a.meters > b.meters ? NSOrderedAscending : NSOrderedDescending;
+        return [a.wxid compare:b.wxid];
+    }];
+
+    // v1.2.0 价值分层：累计米数相对排名（前 30% 高价值 / 中 40% / 后 30% 潜力）。
+    // 只写显示字段 valueTier，绝不参与 state / cycle / today 的任何判断。
+    NSInteger total = (NSInteger)all.count;
+    for (NSInteger i = 0; i < total; i++) {
+        WXRepCustomer *c = all[(NSUInteger)i];
+        double ratio = total > 0 ? (double)i / (double)total : 1.0;
+        c.valueTier = ratio < 0.30 ? @"高价值" : (ratio < 0.70 ? @"中价值" : @"潜力");
+    }
+
+    NSMutableArray<WXRepCustomer *> *today = [NSMutableArray array];
+    NSInteger sleeping = 0;
+    for (WXRepCustomer *c in all) {
+        if (c.state == WXRepStateSleeping) sleeping++;
+        if (c.state == WXRepStateActive) continue;
+        if ([recentlyHandled containsObject:c.wxid]) continue;
+        [today addObject:c];
+    }
+    [today sortUsingComparator:^NSComparisonResult(WXRepCustomer *a, WXRepCustomer *b) {
+        if (a.scheduledFollowUp && b.scheduledFollowUp) {
+            NSComparisonResult appointment = [a.scheduledFollowUp compare:b.scheduledFollowUp];
+            if (appointment != NSOrderedSame) return appointment;
+        } else if (a.scheduledFollowUp || b.scheduledFollowUp) {
+            return a.scheduledFollowUp ? NSOrderedAscending : NSOrderedDescending;
+        }
+        if (a.urgency != b.urgency) return a.urgency > b.urgency ? NSOrderedAscending : NSOrderedDescending;
+        if (a.meters != b.meters) return a.meters > b.meters ? NSOrderedAscending : NSOrderedDescending;
+        return [a.wxid compare:b.wxid];
+    }];
+
+    NSInteger monthFollowed = 0;
+    NSString *monthPrefix = [[WXRepCommon todayKey] substringToIndex:6];
+    for (NSDictionary *h in [WXRepCommon followHistory]) {
+        NSString *day = h[@"day"];
+        if ([day isKindOfClass:[NSString class]] && [day hasPrefix:monthPrefix]) monthFollowed++;
+    }
+
+    snap.all = all;
+    snap.byWxid = byWxid;
+    snap.today = today;
+    snap.board = @{ @"total": @(all.count),
+                    @"today": @(today.count),
+                    @"monthFollowed": @(monthFollowed),
+                    @"sleeping": @(sleeping),
+                    @"observing": @([self countObservingInAll:all]) };
+    return snap;
+}
+
+#pragma mark - 兼容接口
+
++ (NSArray<WXRepCustomer *> *)allCustomers   { return [self snapshot].all; }
++ (WXRepCustomer *)customerForWxid:(NSString *)wxid {
+    return wxid.length ? [self snapshot].byWxid[wxid] : nil;
+}
++ (NSArray<WXRepCustomer *> *)todayList      { return [self snapshot].today; }
++ (NSDictionary *)dashboardNumbers           { return [self snapshot].board; }
+
+#pragma mark - 打法建议
+
++ (NSString *)reasonForCustomer:(WXRepCustomer *)c {
+    switch (c.state) {
+        case WXRepStateActive:
+            if (!c.cycleTrusted) {
+                return @"先核对拿货记录。有效间隔达到两次后，会用最近的进货节奏安排跟进。也可按实际情况手动填写周期。";
+            }
+            return @"当前没有到期的复购动作。可在客户卡里查看免打扰、延后或跟进记录。";
+
+        case WXRepStateNear: {
+            NSInteger left = (NSInteger)(c.avgCycleDays - c.daysSince);
+            if (left < 0) left = 0;
+            return [NSString stringWithFormat:
+                    @"%@大约每 %.0f 天进一次货，这次已经 %ld 天，预计还有 %ld 天到点。现在是提前铺垫期：轻描淡写提一句新货、问一句库存，别急着报价催单。",
+                    c.name, c.avgCycleDays, (long)c.daysSince, (long)left];
+        }
+        case WXRepStateDue:
+            return [NSString stringWithFormat:
+                    @"%@的参考采购周期为 %.0f 天，本次已过 %ld 天。建议先问库存或用料进度，有需求时再提供规格、样品或报价。",
+                    c.name, c.avgCycleDays, (long)c.daysSince];
+
+        case WXRepStateSleeping:
+            return [NSString stringWithFormat:
+                    @"%@的参考采购周期为 %.0f 天，最近一次拿货已过 %ld 天。先问候并了解近况，再根据对方反馈决定是否继续。",
+                    c.name, c.avgCycleDays, (long)c.daysSince];
+
+        case WXRepStateNewVisit:
+            return [NSString stringWithFormat:
+                    @"%@只进过 1 次货（%ld 天前），还没有周期可算。这是一次售后回访：问问上次那批料子用着怎么样、裁起来顺不顺、有没有要处理的。建立信任，不催复购。",
+                    c.name, (long)c.daysSince];
+    }
+    return @"";
+}
+
+#pragma mark - v1.4.0 话术情形派生（只派生，不改任何判定）
+
+/// 用现成字段派生 8 类情形。优先级顺序保证「刚进货的客户」落到刚进货期，
+/// 而不是被旧的「活跃」大杂烩吞掉——这正是用户截图反馈的问题根因。
++ (WXRepScene)sceneForCustomer:(WXRepCustomer *)c {
+    if (!c) return WXRepSceneActive;
+    NSInteger grace = [WXRepCommon graceDays];
+    NSInteger visit = [WXRepCommon newVisitDays];
+
+    // 1) 刚进货期：距上次采购仍在免打扰期内（最高优先，含新客刚下单）
+    if (c.daysSince < grace) return WXRepSceneJustBought;
+
+    // 2) 沉睡 / 该跟进 / 临近：沿用引擎已算好的 state，只做映射
+    if (c.state == WXRepStateSleeping) return WXRepSceneSleeping;
+    if (c.state == WXRepStateDue)      return WXRepSceneDue;
+    if (c.state == WXRepStateNear)     return WXRepSceneNear;
+
+    // 3) 新客：只有 1 个采购日。state==NewVisit 表示已到回访点，否则待回访
+    if (c.purchaseCount <= 1) {
+        if (c.state == WXRepStateNewVisit || c.daysSince >= visit) return WXRepSceneNewVisit;
+        return WXRepSceneNewVisitPending;
+    }
+
+    // 4) 观察中：多次采购但周期不可信
+    if (!c.cycleTrusted) return WXRepSceneObserving;
+
+    // 5) 其余为活跃
+    return WXRepSceneActive;
+}
+
+#pragma mark - 算法自检（可自证，不用靠真机试）
+
++ (NSString *)auditReport {
+    NSMutableArray *lines = [NSMutableArray array];
+    [lines addObject:[NSString stringWithFormat:@"规则：免打扰 %ld 天 · 提前 %ld 天 · 新客回访 %ld 天 · 沉睡 %.1f 倍 · 周期下限 %ld 天",
+                      (long)[WXRepCommon graceDays], (long)[WXRepCommon advanceDays],
+                      (long)[WXRepCommon newVisitDays], [WXRepCommon sleepMultiplier],
+                      (long)[WXRepCommon minCycleDays]]];
+    [lines addObject:@"采购日 = 同一天多笔合并为一次；当日净增 <= 0 不算进货"];
+    [lines addObject:@"────────────────────"];
+    NSArray *all = [self snapshot].all;
+    if (all.count == 0) [lines addObject:@"（主数据里还没有客户）"];
+    for (WXRepCustomer *c in all) {
+        [lines addObject:[NSString stringWithFormat:@"%@  [%@]  距上次 %ld 天",
+                          c.name, [WXRepCommon stateTitle:c.state], (long)c.daysSince]];
+        for (NSString *line in [c.basis componentsSeparatedByString:@"\n"]) {
+            [lines addObject:[NSString stringWithFormat:@"    %@", line]];
+        }
+        [lines addObject:@""];
+    }
+    return [lines componentsJoinedByString:@"\n"];
+}
+
+@end
