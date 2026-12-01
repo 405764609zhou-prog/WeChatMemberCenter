@@ -165,7 +165,7 @@ async function verifyTier1To4AndH2() {
       { time: '2026-11-28 13:00:00', name: '张敏', wxid: 'm_t1_01', delta: -120, meters: -120, note: '退货扣减' }
     ]
   ));
-  assert.deepEqual(context.data.ranking.map(r => [r.masked, r.meters, r.points]), [['张*', 480, 500]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.data.ranking.map(r => [r.masked, r.meters, r.points]))), [['张*', 480, 500]]);
 
   // JS-T1-02: Weekly grouping & multi-week isolation
   const multiWeekCSV = buildFullCSV(
