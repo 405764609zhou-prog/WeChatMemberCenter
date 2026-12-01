@@ -419,6 +419,8 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
     return YES;
 }
 
+static NSString *WXMyWxidForDirection(void);
+
 /// 处理一条 wrap，返回是否是指令
 static BOOL WXProcessWrap(id wrap) {
     NSString *content = WXStringValue(wrap, kWXFieldContent);
