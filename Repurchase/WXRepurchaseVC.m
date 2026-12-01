@@ -1536,9 +1536,9 @@ static NSString *WXRepQueueAction(WXRepState state) {
     intro.numberOfLines = 0;
 
     UITableView *t = [[UITableView alloc]
-        initWithFrame:self.view.bounds
+        initWithFrame:CGRectZero
                 style:UITableViewStyleGrouped];
-    t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    t.translatesAutoresizingMaskIntoConstraints = NO;
     t.dataSource = self;
     t.delegate = self;
     t.rowHeight = UITableViewAutomaticDimension;
@@ -1550,6 +1550,13 @@ static NSString *WXRepQueueAction(WXRepState state) {
     t.tableHeaderView = header;
 
     [self.view addSubview:t];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [t.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [t.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [t.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [t.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+    ]];
     self.libraryTable = t;
 }
 
@@ -2155,9 +2162,9 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     tip.numberOfLines = 0;
 
     UITableView *t = [[UITableView alloc]
-        initWithFrame:self.view.bounds
+        initWithFrame:CGRectZero
                 style:UITableViewStyleInsetGrouped];
-    t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    t.translatesAutoresizingMaskIntoConstraints = NO;
     t.dataSource = self; t.delegate = self;
     t.rowHeight = UITableViewAutomaticDimension;
     t.estimatedRowHeight = 64;
@@ -2168,6 +2175,13 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     t.tableHeaderView = header;
 
     [self.view addSubview:t];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [t.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [t.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [t.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [t.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+    ]];
     self.modelTable = t;
 }
 
@@ -3122,6 +3136,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onDataChanged)
                                                  name:WXRepFollowChangedNotification object:nil];
+    [self reload];
 }
 
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }

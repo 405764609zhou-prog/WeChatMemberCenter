@@ -674,7 +674,8 @@ static NSString *WXRepFriendlySalutation(NSString *rawName) {
         if (t.length) [clean addObject:t];
     }
     if (!clean.count) return @"老板";
-    NSArray<NSString *> *bizWords = @[@"纺织", @"布业", @"布行", @"面料", @"服饰", @"服装",
+    NSArray<NSString *> *bizWords = @[@"纺织", @"布业", @"布行", @"面料", @"辅料", @"面辅料", @"辅料行",
+                                      @"布料", @"丝绸", @"针织", @"毛纺", @"家纺", @"服饰", @"服装",
                                       @"公司", @"商行", @"贸易", @"档口", @"客户", @"工厂", @"制衣", @"印花", @"柯桥"];
     NSMutableArray<NSString *> *personCandidates = [NSMutableArray array];
     for (NSString *part in clean) {

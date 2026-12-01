@@ -716,7 +716,22 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             [center postNotificationName:WXRepBallWorkbenchNotification object:nil];
             [self check:[navigation.topViewController isKindOfClass:WXMemberWorkbenchVC.class]
                 message:@"The ball workspace action did not return to the member workbench"];
-            [self verifyR1AndR2Regressions:navigation];
+            dispatch_block_t startRegressions = ^{
+                if (navigation.viewControllers.count > 1) {
+                    [navigation popToRootViewControllerAnimated:NO];
+                }
+                [self verifyR1AndR2Regressions:navigation];
+            };
+            id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
+            BOOL waiting = [transition animateAlongsideTransition:nil
+                completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.50 * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), startRegressions);
+                }];
+            if (!waiting) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.50 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), startRegressions);
+            }
         }];
     });
 }
@@ -1034,6 +1049,9 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:[WXRepurchaseEngine todayList].count == 0
         message:@"R1-1: Precondition failed — expected empty todayList before adding 2-order fixture"];
 
+    if (navigation.viewControllers.count > 1) {
+        [navigation popToRootViewControllerAnimated:NO];
+    }
     WXRepurchaseMainVC *mainVC = [WXRepurchaseMainVC new];
     [navigation pushViewController:mainVC animated:NO];
     [navigation.view setNeedsLayout];
@@ -1051,10 +1069,21 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     for (UILabel *l in labels) {
         if (l.text.length) [allText appendFormat:@"%@\n", l.text];
     }
-    BOOL hasReasonCounts = ([allText containsString:@"免打扰"] || [allText containsString:@"观察"] ||
-        [allText containsString:@"已跟进"]) &&
-        [allText rangeOfString:@"[0-9]+" options:NSRegularExpressionSearch].location != NSNotFound;
-    [self check:hasReasonCounts && ![allText containsString:@"暂时无法读取客户数据"]
+    NSIndexPath *emptyPath = [NSIndexPath indexPathForRow:0 inSection:0];
+    UITableViewCell *emptyCell = [table cellForRowAtIndexPath:emptyPath]
+        ?: [table.dataSource tableView:table cellForRowAtIndexPath:emptyPath];
+    NSMutableArray<UILabel *> *emptyLabels = [NSMutableArray array];
+    CollectLabelsInView(emptyCell.contentView, emptyLabels);
+    NSMutableString *emptyText = [NSMutableString string];
+    for (UILabel *l in emptyLabels) {
+        if (l.text.length) [emptyText appendFormat:@"%@\n", l.text];
+    }
+    BOOL hasReasonCounts = ([emptyText containsString:@"免打扰"] || [emptyText containsString:@"观察"] ||
+        [emptyText containsString:@"已跟进"]) &&
+        [emptyText rangeOfString:@"[0-9]+" options:NSRegularExpressionSearch].location != NSNotFound;
+    [self check:[emptyText containsString:@"今天没有待跟进客户"] &&
+        hasReasonCounts && ![emptyText containsString:@"暂时无法读取客户数据"] &&
+        ![allText containsString:@"暂时无法读取客户数据"]
         message:@"R1-1: WXRepurchaseMainVC empty state did not surface WXRepTodayEmptyReason counts"];
 
     UIView *panel = [[NSClassFromString(@"WXRepTodayPanel") alloc] initWithFrame:CGRectMake(0, 0, 375, 667)];
@@ -1069,9 +1098,24 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     for (UILabel *l in panelLabels) {
         if (l.text.length) [panelText appendFormat:@"%@\n", l.text];
     }
-    [self check:([panelText containsString:@"免打扰"] || [panelText containsString:@"观察"] ||
-                 [panelText containsString:@"已跟进"])
-        message:@"R1-1: WXRepTodayPanel did not surface WXRepTodayEmptyReason"];
+    UITableViewCell *panelEmptyCell = [panelTable cellForRowAtIndexPath:emptyPath]
+        ?: [panelTable.dataSource tableView:panelTable cellForRowAtIndexPath:emptyPath];
+    NSMutableArray<UILabel *> *panelEmptyLabels = [NSMutableArray array];
+    CollectLabelsInView(panelEmptyCell.contentView, panelEmptyLabels);
+    NSMutableString *panelEmptyText = [NSMutableString string];
+    for (UILabel *l in panelEmptyLabels) {
+        if (l.text.length) [panelEmptyText appendFormat:@"%@\n", l.text];
+    }
+    BOOL panelHasReasonCounts = ([panelText containsString:@"免打扰"] || [panelText containsString:@"观察"] ||
+        [panelText containsString:@"已跟进"]) &&
+        [panelText rangeOfString:@"[0-9]+" options:NSRegularExpressionSearch].location != NSNotFound &&
+        ![panelText containsString:@"暂时无法读取客户数据"] &&
+        ([panelEmptyText containsString:@"免打扰"] || [panelEmptyText containsString:@"观察"] ||
+         [panelEmptyText containsString:@"已跟进"]) &&
+        [panelEmptyText rangeOfString:@"[0-9]+" options:NSRegularExpressionSearch].location != NSNotFound &&
+        ![panelEmptyText containsString:@"暂时无法读取客户数据"];
+    [self check:panelHasReasonCounts
+        message:@"R1-1: WXRepTodayPanel did not surface WXRepTodayEmptyReason counts"];
 
     UIButton *jumpBtn = FindButtonContaining(mainVC.view, @"全部") ?: FindButtonContaining(mainVC.view, @"查看");
     BOOL exposesOrderedRows = (table.numberOfSections > 1) || ([table numberOfRowsInSection:0] > 1) ||
