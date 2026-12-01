@@ -1025,7 +1025,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.pwdField = [self makeFieldWithPlaceholder:@"新密码（至少 4 位）" secure:YES];
     self.confirmField = [self makeFieldWithPlaceholder:@"再次输入确认新密码" secure:YES];
-    self.hintField = [self makeFieldWithPlaceholder:@"密码提示（可选）" secure:NO];
+    self.hintField = [self makeFieldWithPlaceholder:(self.isChange ? @"密码提示（留空则保留原提示）" : @"密码提示（可选）") secure:NO];
     self.questionField = [self makeFieldWithPlaceholder:@"密保问题（可选，如：第一笔客户是谁）" secure:NO];
     self.answerField = [self makeFieldWithPlaceholder:@"密保答案（填写问题后必填）" secure:NO];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
@@ -1112,18 +1112,21 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     NSString *p2 = self.confirmField.text ?: @"";
     if (p1.length < 4) { [self showError:@"密码至少 4 位"]; return; }
     if (![p1 isEqualToString:p2]) { [self showError:@"两次输入的密码不一致"]; return; }
-    NSString *q = self.questionField.text ?: @"";
-    NSString *ans = self.answerField.text ?: @"";
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *q = [self.questionField.text stringByTrimmingCharactersInSet:ws] ?: @"";
+    NSString *ans = [self.answerField.text stringByTrimmingCharactersInSet:ws] ?: @"";
     if (q.length > 0 && ans.length == 0) { [self showError:@"填写密保问题后必须填写密保答案"]; return; }
+    if (q.length == 0 && ans.length > 0) { [self showError:@"填写密保答案时必须填写密保问题"]; return; }
 
     WXAppLock *lock = [WXAppLock shared];
-    NSString *hint = self.hintField.text ?: @"";
+    NSString *hint = [self.hintField.text stringByTrimmingCharactersInSet:ws] ?: @"";
     NSString *backup = self.backupEnabled ? self.generatedBackupCode : nil;
-    if (self.isChange && q.length == 0 && ans.length == 0 && !self.backupEnabled) {
-        [lock resetPassword:p1 hint:hint];
-    } else {
-        [lock setPassword:p1 hint:hint securityQuestion:q securityAnswer:ans backupCode:backup];
-    }
+    [lock updatePassword:p1
+                    hint:hint
+        securityQuestion:q
+          securityAnswer:ans
+              backupCode:backup
+      preserveUnmodified:self.isChange];
     [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
     if (self.onSaved) self.onSaved();
 
@@ -1150,6 +1153,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)restoreDefaultTemplates;
 - (void)clearLogsAction;
 - (void)editCustomerAtIndex:(NSUInteger)index;
+- (void)editCustomerForWxid:(NSString *)wxid;
 - (NSInteger)realSectionForDisplay:(NSInteger)display;
 - (void)openBlocksEditor;
 - (void)openSectionOrderEditor;
@@ -1169,9 +1173,9 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 + (void)presentFrom:(UIViewController *)vc {
     if (!vc) return;
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[WXMemberWorkbenchVC new]];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen;
     dispatch_async(dispatch_get_main_queue(), ^{
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[WXMemberWorkbenchVC new]];
+        nav.modalPresentationStyle = UIModalPresentationFullScreen;
         [vc presentViewController:nav animated:YES completion:nil];
     });
 }
@@ -1255,26 +1259,42 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 + (void)presentFollowUpVerifiedFrom:(UIViewController *)vc {
     if (!vc) return;
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentFollowUpVerifiedFrom:vc];
+        });
+        return;
+    }
     [[WXAppLock shared] verifyWithCompletion:^(BOOL ok) {
         if (!ok) return;
-        WXMemberWorkbenchVC *home = [WXMemberWorkbenchVC new];
-        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:home];
-        navigation.modalPresentationStyle = UIModalPresentationFullScreen;
-        [vc presentViewController:navigation animated:YES completion:^{
-            [WXRepurchaseRouter openFollowUpFrom:home];
-        }];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WXMemberWorkbenchVC *home = [WXMemberWorkbenchVC new];
+            UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:home];
+            navigation.modalPresentationStyle = UIModalPresentationFullScreen;
+            [vc presentViewController:navigation animated:YES completion:^{
+                [WXRepurchaseRouter openFollowUpFrom:home];
+            }];
+        });
     }];
 }
 
 + (void)presentVerifiedFrom:(UIViewController *)vc completion:(void (^)(BOOL shown))completion {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentVerifiedFrom:vc completion:completion];
+        });
+        return;
+    }
     if (!vc) { if (completion) completion(NO); return; }
     [[WXAppLock shared] verifyWithCompletion:^(BOOL ok) {
-        if (ok) {
-            [self presentFrom:vc];
-            if (completion) completion(YES);
-        } else {
-            if (completion) completion(NO);
-        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ok) {
+                [self presentFrom:vc];
+                if (completion) completion(YES);
+            } else {
+                if (completion) completion(NO);
+            }
+        });
     }];
 }
 
@@ -2360,8 +2380,14 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)manageCustomer:(UIButton *)sender {
     NSUInteger index = (NSUInteger)sender.tag;
+    NSArray<NSString *> *list = [self customerList];
+    if (index >= list.count) return;
+    NSString *wxid = list[index];
     [self.navigationItem.searchController.searchBar resignFirstResponder];
-    [self editCustomerAtIndex:index];
+    if (self.navigationItem.searchController.active) {
+        self.navigationItem.searchController.active = NO;
+    }
+    [self editCustomerForWxid:wxid];
 }
 
 - (void)showLedgerAtIndex:(NSUInteger)index {
@@ -2437,8 +2463,13 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)editCustomerAtIndex:(NSUInteger)index {
-    if (index >= [self customerList].count) return;
-    NSString *wxid = [self customerList][index];
+    NSArray<NSString *> *list = [self customerList];
+    if (index >= list.count) return;
+    [self editCustomerForWxid:list[index]];
+}
+
+- (void)editCustomerForWxid:(NSString *)wxid {
+    if (!wxid.length) return;
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *curName = [store aliasForWxid:wxid];
     NSString *curTags = [[store tagsForWxid:wxid] componentsJoinedByString:@"，"];
@@ -2449,7 +2480,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     NSArray *quickNotes = self.cfg.quickNotes ?: @[];
     NSArray *tagPresets = self.cfg.customerTags ?: @[];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = curName; tf.placeholder = @"客户名称/备注名（下方可一键选快捷备注）";
+        tf.text = curName; tf.placeholder = @"客户名称/备注名（留空则恢复微信名）";
         if (quickNotes.count > 0) tf.inputAccessoryView = [[WXQuickNoteBar alloc] initWithNotes:quickNotes target:tf];
     }];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -2458,11 +2489,12 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     }];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        NSString *name = [ac.textFields[0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] ?: @"";
+        NSString *name = [ac.textFields[0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
         NSString *tagsText = ac.textFields[1].text ?: @"";
         NSArray *tags = [self splitWords:tagsText];
-        if (name.length > 0) [store setAlias:name forWxid:wxid];
+        [store setAlias:name forWxid:wxid];
         [store setTags:tags forWxid:wxid];
+        [self reloadCustomers];
         [self.tableView reloadData];
     }]];
     // v0.9：客户主动查询的权限开关（默认关，老板逐个授权）

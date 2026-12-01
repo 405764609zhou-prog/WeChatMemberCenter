@@ -170,7 +170,11 @@ static BOOL gWxPluginRegistered = NO;
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (self.presentedViewController || self.userClosed) return;
-        [WXSettingsVC presentVerifiedFrom:self];
+        [WXSettingsVC presentVerifiedFrom:self completion:^(BOOL shown) {
+            if (!shown && !self.userClosed) {
+                self.tipLabel.text = @"已取消密码验证，点击此处重试";
+            }
+        }];
     });
 }
 

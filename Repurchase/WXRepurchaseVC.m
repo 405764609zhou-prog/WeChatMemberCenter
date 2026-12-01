@@ -12,6 +12,7 @@
 #import "WXRepurchaseCommon.h"
 #import "WXRepTheme.h"
 #import "WXRepAI.h"
+#include <math.h>
 #import "../WeChatPointsTweak/WXMemberCustomerVC.h"
 #import "../WeChatPointsTweak/WXSettingsHubVC.h"
 #import "../WeChatPointsTweak/WXContactHelper.h"
@@ -35,24 +36,53 @@ static NSDictionary *WXRepVCDict(id v) {
     return [v isKindOfClass:[NSDictionary class]] ? (NSDictionary *)v : @{};
 }
 
+typedef NS_ENUM(NSInteger, WXRepQueuePage) {
+    WXRepQueuePageToday,
+    WXRepQueuePageAppointments,
+    WXRepQueuePageAll,
+    WXRepQueuePageHistory,
+};
+
 #pragma mark - 窗口与提示小工具
+
+static BOOL WXRepIsPassWindow(UIWindow *w) {
+    Class cls = NSClassFromString(@"WXRepPassWindow");
+    return cls && [w isKindOfClass:cls];
+}
 
 // 取当前前台窗口：iOS 13+ 已废弃 keyWindow（-Werror 会直接编译失败）
 static UIWindow *WXRepForegroundWindow(void) {
     if (@available(iOS 13.0, *)) {
+        UIWindow *fallback = nil;
         for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]] &&
                 scene.activationState == UISceneActivationStateForegroundActive) {
                 for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                    if (w.hidden || WXRepIsPassWindow(w)) continue;
                     if (w.isKeyWindow) return w;
+                    if (!fallback && w.windowLevel == UIWindowLevelNormal) fallback = w;
+                    else if (!fallback) fallback = w;
                 }
+                if (fallback) return fallback;
             }
         }
     }
+    UIWindow *fallback = nil;
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden || WXRepIsPassWindow(w)) continue;
         if (w.isKeyWindow) return w;
+        if (!fallback) fallback = w;
     }
-    return [UIApplication sharedApplication].windows.firstObject;
+    return fallback;
+}
+
+static void WXRepRestoreHostKeyWindow(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *host = WXRepForegroundWindow();
+        if (host && !host.isKeyWindow) {
+            [host makeKeyWindow];
+        }
+    });
 }
 
 /// 最上层可见窗口：面板浮在 Alert 级窗口，提示必须盖在它上面
@@ -160,26 +190,62 @@ static NSString *WXRepTodayEmptyReason(void) {
         NSInteger total = [s.board[@"total"] integerValue];
         if (total <= 0) return @"主数据里还没有客户，先在积分插件里记一笔账";
 
-        NSInteger observing = [s.board[@"observing"] integerValue];
+        NSInteger observingBoard = [s.board[@"observing"] integerValue];
         NSInteger grace = [WXRepCommon graceDays];
-        NSInteger recentlyPurchased = 0;
-        NSMutableSet *followedToday = [NSMutableSet set];
         NSString *today = [WXRepCommon todayKey];
-        for (WXRepCustomer *c in s.all) {
-            if (c.lastPurchase && c.daysSince < grace) recentlyPurchased++;
+        NSMutableSet *todayWxids = [NSMutableSet set];
+        for (WXRepCustomer *c in s.today) {
+            if (c.wxid.length) [todayWxids addObject:c.wxid];
         }
+        NSMutableSet *followedToday = [NSMutableSet set];
         for (NSDictionary *h in [WXRepCommon followHistory]) {
             NSString *d = h[@"day"];
             NSString *customer = WXRepVCStr(h[@"wxid"]);
-            if ([d isKindOfClass:[NSString class]] && [d isEqualToString:today] && customer.length) [followedToday addObject:customer];
+            if ([d isKindOfClass:[NSString class]] && [d isEqualToString:today] && customer.length) {
+                [followedToday addObject:customer];
+            }
         }
+
+        NSInteger recentlyFollowed = 0, futureScheduled = 0, inActiveCycle = 0;
+        NSInteger waitingFirstVisit = 0, muted = 0, noPurchaseOrders = 0;
+        NSInteger observing = 0, recentlyPurchased = 0;
+        for (WXRepCustomer *c in s.all) {
+            if (c.wxid.length && [todayWxids containsObject:c.wxid]) continue;
+            if (c.state != WXRepStateActive) {
+                if (c.scheduledFollowUp) futureScheduled++;
+                else recentlyFollowed++;
+                continue;
+            }
+            if ([WXRepCommon muteDaysLeftForWxid:c.wxid] != 0) {
+                muted++;
+            } else if (c.purchaseCount == 0) {
+                noPurchaseOrders++;
+            } else if (c.lastPurchase && c.daysSince < grace) {
+                recentlyPurchased++;
+            } else if (c.purchaseCount == 1) {
+                waitingFirstVisit++;
+            } else if (!c.cycleTrusted) {
+                observing++;
+            } else {
+                inActiveCycle++;
+            }
+        }
+        NSInteger followedCount = MAX((NSInteger)followedToday.count, recentlyFollowed);
+        if (observing == 0 && observingBoard > 0 && recentlyPurchased == 0 &&
+            waitingFirstVisit == 0 && muted == 0 && noPurchaseOrders == 0 &&
+            inActiveCycle == 0 && futureScheduled == 0 && followedCount == 0) {
+            observing = observingBoard;
+        }
+
         NSMutableArray *parts = [NSMutableArray array];
-        if (observing > 0) [parts addObject:
-                            [NSString stringWithFormat:@"%ld 位观察中", (long)observing]];
-        if (recentlyPurchased > 0) [parts addObject:
-                              [NSString stringWithFormat:@"%ld 位在采购免打扰期", (long)recentlyPurchased]];
-        if (followedToday.count > 0) [parts addObject:
-                                     [NSString stringWithFormat:@"%lu 位今天已跟进", (unsigned long)followedToday.count]];
+        if (recentlyPurchased > 0) [parts addObject:[NSString stringWithFormat:@"%ld 位在采购免打扰期", (long)recentlyPurchased]];
+        if (observing > 0)         [parts addObject:[NSString stringWithFormat:@"%ld 位观察中", (long)observing]];
+        if (waitingFirstVisit > 0) [parts addObject:[NSString stringWithFormat:@"%ld 位待新客回访", (long)waitingFirstVisit]];
+        if (inActiveCycle > 0)     [parts addObject:[NSString stringWithFormat:@"%ld 位周期未到", (long)inActiveCycle]];
+        if (futureScheduled > 0)   [parts addObject:[NSString stringWithFormat:@"%ld 位已预约后续", (long)futureScheduled]];
+        if (followedCount > 0)     [parts addObject:[NSString stringWithFormat:@"%ld 位近期已跟进", (long)followedCount]];
+        if (muted > 0)             [parts addObject:[NSString stringWithFormat:@"%ld 位已延后/免打扰", (long)muted]];
+        if (noPurchaseOrders > 0)  [parts addObject:[NSString stringWithFormat:@"%ld 位暂无下单记录", (long)noPurchaseOrders]];
         return parts.count ? [parts componentsJoinedByString:@" · "] : @"可在全部客户中查看各自的采购节奏和判断依据";
     } @catch (NSException *e) {
         return @"暂时无法读取客户数据";
@@ -456,6 +522,15 @@ static NSString *WXRepQueueAction(WXRepState state) {
         [close addTarget:self action:@selector(closeAll) forControlEvents:UIControlEventTouchUpInside];
         [_card addSubview:close];
 
+        UIButton *allBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        allBtn.tag = 8103;
+        [allBtn setTitle:@"全部客户 ›" forState:UIControlStateNormal];
+        allBtn.titleLabel.font = [WXRepTheme f13];
+        allBtn.tintColor = [WXRepTheme accent];
+        allBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+        [allBtn addTarget:self action:@selector(openAllCustomers) forControlEvents:UIControlEventTouchUpInside];
+        [_card addSubview:allBtn];
+
         _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
         _table.dataSource = self;
         _table.delegate = self;
@@ -479,8 +554,10 @@ static NSString *WXRepQueueAction(WXRepState state) {
     grabber.frame = CGRectMake(cw / 2.0 - 20, 8, 40, 4);
     UIButton *close = (UIButton *)[_card viewWithTag:8102];
     close.frame = CGRectMake(cw - 66, 18, 54, 30);
+    UIButton *allBtn = (UIButton *)[_card viewWithTag:8103];
+    allBtn.frame = CGRectMake(cw - 110, 44, 98, 26);
     _titleL.frame = CGRectMake([WXRepTheme pad], 20, cw - 100, 26);
-    _subL.frame = CGRectMake([WXRepTheme pad], 48, cw - 32, 18);
+    _subL.frame = CGRectMake([WXRepTheme pad], 48, MAX(0, cw - 128), 18);
     _table.frame = CGRectMake(8, 74, cw - 16, cardH - 82);
 }
 
@@ -500,7 +577,18 @@ static NSString *WXRepQueueAction(WXRepState state) {
     CGPoint p = [g locationInView:self];
     if (!CGRectContainsPoint(_card.frame, p)) [self closeAll];
 }
-- (void)closeAll { [WXRepurchaseBall dismissPanel]; }
+- (void)closeAll {
+    [WXRepurchaseBall dismissPanel];
+    WXRepRestoreHostKeyWindow();
+}
+- (void)openAllCustomers {
+    [self closeAll];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepOpenMainNotification"
+                                                            object:nil
+                                                          userInfo:@{@"page": @(WXRepQueuePageAll)}];
+    });
+}
 
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     return self.data.count ?: 1;
@@ -601,8 +689,17 @@ static NSString *WXRepQueueAction(WXRepState state) {
     [self.view layoutIfNeeded];
 }
 
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (self.isBeingDismissed || self.navigationController.isBeingDismissed) {
+        WXRepRestoreHostKeyWindow();
+    }
+}
+
 - (void)closeEditor {
-    [self dismissViewControllerAnimated:YES completion:nil];
+    [self dismissViewControllerAnimated:YES completion:^{
+        WXRepRestoreHostKeyWindow();
+    }];
 }
 
 - (void)copyDraft {
@@ -614,7 +711,10 @@ static NSString *WXRepQueueAction(WXRepState state) {
         return;
     }
     void (^copy)(NSString *) = self.onCopy;
-    [self dismissViewControllerAnimated:YES completion:^{ if (copy) copy(text); }];
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (copy) copy(text);
+        WXRepRestoreHostKeyWindow();
+    }];
 }
 @end
 
@@ -835,22 +935,31 @@ static NSString *WXRepQueueAction(WXRepState state) {
     CGFloat top = self.hostController ? self.safeAreaInsets.top + 14 : (h - cardH) / 2.0;
     card.frame = CGRectMake((w - cardW) / 2.0, top, cardW, cardH);
     name.frame = CGRectMake(pad, 16, nameWidth, nameHeight);
+    CGFloat rowWidth = MAX(0, cardW - 2 * pad);
+    CGFloat headerGap = 8.0;
+    UILabel *pill = (UILabel *)[card viewWithTag:8203];
+    pill.adjustsFontSizeToFitWidth = YES;
+    pill.minimumScaleFactor = 0.85;
+    CGSize labelSize = [pill sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+    CGFloat maxPillWidth = MAX(56.0, rowWidth * 0.52);
+    CGFloat pillWidth = MIN(maxPillWidth, MAX(56.0, ceil(labelSize.width) + 24.0));
+    CGFloat pillHeight = MAX(28.0, ceil(labelSize.height) + 8.0);
+
     UIButton *chat = (UIButton *)[card viewWithTag:8208];
-    CGFloat chatWidth = MAX(86, [chat sizeThatFits:CGSizeMake(150, 44)].width);
+    chat.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    chat.titleLabel.adjustsFontSizeToFitWidth = YES;
+    chat.titleLabel.minimumScaleFactor = 0.85;
+    CGFloat maxChatWidth = MAX(0.0, rowWidth - pillWidth - headerGap);
+    CGFloat chatWidth = MIN(maxChatWidth, MAX(MIN(86.0, maxChatWidth), ceil([chat sizeThatFits:CGSizeMake(maxChatWidth, 44)].width)));
     CGFloat actionsTop = 20 + nameHeight;
     chat.frame = CGRectMake(pad, actionsTop, chatWidth, 44);
     [card viewWithTag:8205].frame = CGRectMake(pad, 12, nameWidth, MAX(nameHeight, 44));
-    UILabel *pill = (UILabel *)[card viewWithTag:8203];
-    CGSize labelSize = [pill sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-    CGFloat pillWidth = MAX(56, ceil(labelSize.width) + 24);
-    CGFloat pillHeight = MAX(28, ceil(labelSize.height) + 8);
-    pill.frame = CGRectMake(cardW - pad - pillWidth, CGRectGetMidY(chat.frame) - pillHeight / 2, pillWidth, pillHeight);
-    pill.layer.cornerRadius = pillHeight / 2;
+    pill.frame = CGRectMake(cardW - pad - pillWidth, CGRectGetMidY(chat.frame) - pillHeight / 2.0, pillWidth, pillHeight);
+    pill.layer.cornerRadius = pillHeight / 2.0;
     UIButton *close = (UIButton *)[card viewWithTag:8204];
     close.frame = CGRectMake(cardW - 66, 12, 54, 44);
 
     stack.frame = CGRectMake(0, contentTop, cardW, MAX(0, cardH - contentTop - 68));
-    CGFloat rowWidth = cardW - 2 * pad;
     CGFloat half = (rowWidth - 8) / 2.0;
     CGFloat aiButtonW = 92.0;
     UIView *aiHeader = [stack viewWithTag:8456];
@@ -1098,10 +1207,13 @@ static NSString *WXRepQueueAction(WXRepState state) {
             strong.aiSource = source;
             [strong.editedDrafts removeObjectForKey:@1];
         } else {
-            if (!useCache) strong.aiText = @"";
             strong.aiSource = @"failed";
             NSString *err = [WXRepAIService lastErrorMessage];
-            if (err.length) WXRepToast(err);
+            if (strong.aiText.length) {
+                WXRepToast(err.length ? [NSString stringWithFormat:@"%@（已保留原草稿）", err] : @"换一句失败，已保留原草稿");
+            } else if (err.length) {
+                WXRepToast(err);
+            }
         }
         [strong refreshTemplates];
     }];
@@ -1191,14 +1303,18 @@ static NSString *WXRepQueueAction(WXRepState state) {
         [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
         WXRepToast(@"已改名");
         [self closeSelf];
+        WXRepRestoreHostKeyWindow();
     }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+        WXRepRestoreHostKeyWindow();
+    }]];
     WXRepPresentAlert(self, ac);
 }
 
 - (void)onFollow {
     NSDictionary *latest = [WXRepCommon latestFollowUpForWxid:self.customer.wxid];
     NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.calendar = [WXRepCommon businessCalendar];
     formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
     formatter.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
     formatter.dateFormat = @"yyyy-MM-dd";
@@ -1243,8 +1359,11 @@ static NSString *WXRepQueueAction(WXRepState state) {
         [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
         WXRepToast(@"已记录本次跟进");
         [self closeSelf];
+        WXRepRestoreHostKeyWindow();
     }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+        WXRepRestoreHostKeyWindow();
+    }]];
     WXRepPresentAlert(self, ac);
 }
 
@@ -1291,8 +1410,11 @@ static NSString *WXRepQueueAction(WXRepState state) {
         double v = [ac.textFields.firstObject.text doubleValue];
         [WXRepCommon setManualCycle:v forWxid:self.customer.wxid];
         [self afterOverride:v > 0 ? @"周期已更新" : @"已恢复自动周期"];
+        WXRepRestoreHostKeyWindow();
     }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+        WXRepRestoreHostKeyWindow();
+    }]];
     WXRepPresentAlert(self, ac);
 }
 
@@ -1309,7 +1431,9 @@ static NSString *WXRepQueueAction(WXRepState state) {
 
 - (void)closeSelf {
     if (self.hostController) {
-        [self.hostController dismissViewControllerAnimated:YES completion:nil];
+        [self.hostController dismissViewControllerAnimated:YES completion:^{
+            WXRepRestoreHostKeyWindow();
+        }];
         return;
     }
     UIView *parent = self.superview;
@@ -1317,6 +1441,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
     for (UIView *v in parent.subviews) {
         if ([v isKindOfClass:[WXRepTodayPanel class]]) [(WXRepTodayPanel *)v reload];
     }
+    WXRepRestoreHostKeyWindow();
 }
 @end
 
@@ -1407,31 +1532,65 @@ static NSString *WXRepQueueAction(WXRepState state) {
 
     UILabel *intro = [WXRepTheme label:@"点开分类查看话术，也可在分类内新增。"
                                   font:[WXRepTheme f12] color:[WXRepTheme ink3]];
+    intro.tag = 9101;
     intro.numberOfLines = 0;
-    intro.frame = CGRectMake([WXRepTheme pad], 8,
-                             self.view.bounds.size.width - 2 * [WXRepTheme pad], 58);
-    intro.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [self.view addSubview:intro];
 
     UITableView *t = [[UITableView alloc]
-        initWithFrame:CGRectMake(0, 72, self.view.bounds.size.width, self.view.bounds.size.height - 72)
+        initWithFrame:self.view.bounds
                 style:UITableViewStyleGrouped];
     t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     t.dataSource = self;
     t.delegate = self;
-    t.rowHeight = 62;
+    t.rowHeight = UITableViewAutomaticDimension;
+    t.estimatedRowHeight = 68;
     t.backgroundColor = [WXRepTheme pageBg];
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    [header addSubview:intro];
+    t.tableHeaderView = header;
+
     [self.view addSubview:t];
     self.libraryTable = t;
 }
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UITableView *t = self.libraryTable;
+    UIView *header = t.tableHeaderView;
+    UILabel *intro = (UILabel *)[header viewWithTag:9101];
+    CGFloat w = t.bounds.size.width;
+    if (header && intro && w > 0) {
+        CGFloat pad = [WXRepTheme pad];
+        CGFloat textW = MAX(0, w - 2 * pad);
+        CGSize fit = [intro sizeThatFits:CGSizeMake(textW, CGFLOAT_MAX)];
+        CGFloat h = ceil(fit.height) + 16.0;
+        CGRect lf = CGRectMake(pad, 8, textW, ceil(fit.height));
+        if (!CGRectEqualToRect(intro.frame, lf)) intro.frame = lf;
+        if (fabs(header.frame.size.width - w) > 0.5 || fabs(header.frame.size.height - h) > 0.5) {
+            header.frame = CGRectMake(0, 0, w, h);
+            t.tableHeaderView = header;
+        }
+    }
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (self.isBeingDismissed || self.navigationController.isBeingDismissed) {
+        WXRepRestoreHostKeyWindow();
+    }
+}
+
 - (void)closeLib {
     if (self.navigationController.viewControllers.firstObject == self) {
-        [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+        [self.navigationController dismissViewControllerAnimated:YES completion:^{
+            WXRepRestoreHostKeyWindow();
+        }];
     } else if (self.navigationController) {
         [self.navigationController popViewControllerAnimated:YES];
     } else {
-        [self dismissViewControllerAnimated:YES completion:nil];
+        [self dismissViewControllerAnimated:YES completion:^{
+            WXRepRestoreHostKeyWindow();
+        }];
     }
 }
 
@@ -1506,11 +1665,12 @@ static NSString *WXRepQueueAction(WXRepState state) {
     c.textLabel.text = text;
     c.textLabel.font = [WXRepTheme f13];
     c.textLabel.textColor = [WXRepTheme ink];
-    c.textLabel.numberOfLines = 2;
+    c.textLabel.numberOfLines = 0;
     NSUInteger used = [WXRepCommon useCountForScene:sc text:text];
     c.detailTextLabel.text = used > 0 ? [NSString stringWithFormat:@"已用 %lu 次", (unsigned long)used] : @"";
     c.detailTextLabel.font = [WXRepTheme f11];
     c.detailTextLabel.textColor = [WXRepTheme accent];
+    c.detailTextLabel.numberOfLines = 0;
     c.accessoryType = (ip.section == self.selectedSection && ip.row == self.selectedRow)
                     ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     return c;
@@ -1533,7 +1693,6 @@ static NSString *WXRepQueueAction(WXRepState state) {
     }
     self.selectedSection = ip.section;
     self.selectedRow = ip.row;
-    [UIPasteboard generalPasteboard].string = text;
     [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepScriptPickedNotification"
                                                         object:nil userInfo:@{@"text": text}];
     [self closeLib];
@@ -1546,10 +1705,17 @@ static NSString *WXRepQueueAction(WXRepState state) {
     if (style != UITableViewCellEditingStyleDelete) return;
     WXRepScene sc = [self sceneForSection:ip.section];
     // 按显示顺序（次数排序）定位到原始存储里的那一条再删
-    NSString *target = [self sortedScriptsForScene:sc][ip.row];
+    NSArray *tpl = [self sortedScriptsForScene:sc];
+    if (ip.row < 0 || ip.row >= (NSInteger)tpl.count) return;
+    NSString *target = tpl[ip.row];
     NSMutableArray *m = [[WXRepCommon templatesForScene:sc] mutableCopy];
-    if (![m containsObject:target]) return;
-    [m removeObject:target];
+    NSUInteger idx = [m indexOfObject:target];
+    if (idx == NSNotFound) return;
+    if (m.count <= 1) {
+        WXRepToast(@"每个情形至少保留一条话术");
+        return;
+    }
+    [m removeObjectAtIndex:idx];
     [WXRepCommon setTemplates:m forScene:sc];
     self.selectedRow = -1; self.selectedSection = -1;
     [t reloadData];
@@ -1971,6 +2137,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 #pragma mark - v1.4.0 AI 模型管理（可管理条目 + 主备槽位 + 测试 + 获取模型 + 剪贴板导入导出）
 
 @interface WXRepModelVC () <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, weak) UITableView *modelTable;
 @end
 
 @implementation WXRepModelVC
@@ -1984,20 +2151,44 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
     UILabel *tip = [WXRepTheme label:@"支持新增多套免费/付费模型配置并一键切换。主配置失败或遇 429 限流时自动切备用。"
                                 font:[WXRepTheme f12] color:[WXRepTheme ink3]];
+    tip.tag = 9201;
     tip.numberOfLines = 0;
-    tip.frame = CGRectMake([WXRepTheme pad], 8, self.view.bounds.size.width - 2 * [WXRepTheme pad], 44);
-    tip.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [self.view addSubview:tip];
 
     UITableView *t = [[UITableView alloc]
-        initWithFrame:CGRectMake(0, 56, self.view.bounds.size.width, self.view.bounds.size.height - 56)
+        initWithFrame:self.view.bounds
                 style:UITableViewStyleInsetGrouped];
     t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     t.dataSource = self; t.delegate = self;
     t.rowHeight = UITableViewAutomaticDimension;
     t.estimatedRowHeight = 64;
     t.backgroundColor = [WXRepTheme pageBg];
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    [header addSubview:tip];
+    t.tableHeaderView = header;
+
     [self.view addSubview:t];
+    self.modelTable = t;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UITableView *t = self.modelTable;
+    UIView *header = t.tableHeaderView;
+    UILabel *tip = (UILabel *)[header viewWithTag:9201];
+    CGFloat w = t.bounds.size.width;
+    if (header && tip && w > 0) {
+        CGFloat pad = 20.0;
+        CGFloat textW = MAX(0, w - 2 * pad);
+        CGSize fit = [tip sizeThatFits:CGSizeMake(textW, CGFLOAT_MAX)];
+        CGFloat h = ceil(fit.height) + 16.0;
+        CGRect lf = CGRectMake(pad, 8, textW, ceil(fit.height));
+        if (!CGRectEqualToRect(tip.frame, lf)) tip.frame = lf;
+        if (fabs(header.frame.size.width - w) > 0.5 || fabs(header.frame.size.height - h) > 0.5) {
+            header.frame = CGRectMake(0, 0, w, h);
+            t.tableHeaderView = header;
+        }
+    }
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }   // 0 模型 1 主备槽位 2 导入导出 3 帮助
@@ -2455,7 +2646,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     s = [self settingsSectionForDisplay:s];
     if (s == 0) return @"刚采购的客户会进入免打扰期。样本不足时继续观察。你手动安排的跟进日期以预约为准。";
     if (s == 2) return @"复购分析在本地完成。开启 AI 后，仅用脱敏会员摘要（价值分层、当前积分、情形、状态、距上次进货天数、可信周期与上次跟进）生成草稿。称呼在本机填入，客户姓名、手机号与聊天记录留在设备上。";
-    if (s == 3) return @"默认关闭。开启后在微信里显示待跟进人数。";
+    if (s == 3) return @"默认开启。开启后在微信里显示待跟进人数。";
     return nil;
 }
 
@@ -2646,24 +2837,35 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
                        @"超过周期多少倍算沉睡", @"刚进货后多少天内一律不提醒",
                        @"算出的复购周期若短于这个天数，视为补记噪声：客户进入观察中、不自动提醒。最低 3 天，不能再低"];
     double cur = 0;
+    double minVal = 1, maxVal = 60;
+    BOOL isInt = YES;
     switch (ip.row) {
-        case 0: cur = [WXRepCommon advanceDays]; break;
-        case 1: cur = [WXRepCommon newVisitDays]; break;
-        case 2: cur = [WXRepCommon sleepMultiplier]; break;
-        case 3: cur = [WXRepCommon graceDays]; break;
-        case 4: cur = [WXRepCommon minCycleDays]; break;
+        case 0: cur = [WXRepCommon advanceDays]; minVal = 1; maxVal = 60; isInt = YES; break;
+        case 1: cur = [WXRepCommon newVisitDays]; minVal = 1; maxVal = 30; isInt = YES; break;
+        case 2: cur = [WXRepCommon sleepMultiplier]; minVal = 1.1; maxVal = 5.0; isInt = NO; break;
+        case 3: cur = [WXRepCommon graceDays]; minVal = 1; maxVal = 30; isInt = YES; break;
+        case 4: cur = [WXRepCommon minCycleDays]; minVal = 3; maxVal = 60; isInt = YES; break;
     }
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:titles[ip.row]
                                                                 message:notes[ip.row]
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.keyboardType = UIKeyboardTypeDecimalPad;
+        tf.keyboardType = isInt ? UIKeyboardTypeNumberPad : UIKeyboardTypeDecimalPad;
         tf.text = [NSString stringWithFormat:@"%g", cur];
     }];
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        double v = [ac.textFields.firstObject.text doubleValue];
-        if (v <= 0) { WXRepToast(@"请输入大于 0 的数"); return; }
-        [WXRepCommon setNumberSetting:v forKey:keys[ip.row]];
+        NSString *raw = [ac.textFields.firstObject.text
+                         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSScanner *scanner = [NSScanner scannerWithString:raw ?: @""];
+        double v = 0;
+        BOOL ok = raw.length > 0 && [scanner scanDouble:&v] && [scanner isAtEnd] && isfinite(v);
+        if (!ok || (isInt && floor(v) != v) || v < minVal || v > maxVal) {
+            WXRepToast(isInt
+                ? [NSString stringWithFormat:@"请输入 %ld 到 %ld 之间的整数", (long)minVal, (long)maxVal]
+                : [NSString stringWithFormat:@"请输入 %.1f 到 %.1f 之间的数字", minVal, maxVal]);
+            return;
+        }
+        [WXRepCommon setNumberSetting:(isInt ? round(v) : v) forKey:keys[ip.row]];
         [WXRepurchaseEngine invalidate];
         [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
         [t reloadData];
@@ -2831,28 +3033,26 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
 #pragma mark - 复购工作队列
 
-typedef NS_ENUM(NSInteger, WXRepQueuePage) {
-    WXRepQueuePageToday,
-    WXRepQueuePageAppointments,
-    WXRepQueuePageAll,
-    WXRepQueuePageHistory,
-};
-
 @protocol WXRepMemberWorkbenchRouting <NSObject>
 + (void)presentVerifiedFrom:(UIViewController *)presenter;
 @end
 
 @interface WXRepurchaseMainVC () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, assign) BOOL opensMemberCustomer;
+@property (nonatomic, assign) WXRepQueuePage initialPage;
 @property (nonatomic, strong) WXRepSnapshot *snapshot;
 @property (nonatomic, strong) NSArray *history;
 @property (nonatomic, assign) WXRepQueuePage page;
+@property (nonatomic, strong) UISegmentedControl *segment;
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) UILabel *queueTitle;
 @property (nonatomic, strong) UILabel *queueDetail;
 @property (nonatomic, strong) UIButton *sleepingFilter;
+@property (nonatomic, strong) UIButton *allCustomersButton;
 @property (nonatomic, assign) BOOL sleepingOnly;
 @property (nonatomic, strong) NSArray<WXRepCustomer *> *shown;
+@property (nonatomic, strong) NSArray<WXRepCustomer *> *todayOtherCustomers;
+- (void)onSegment:(UISegmentedControl *)sender;
 - (void)addMemberWorkbenchShortcut;
 - (void)closeSelf;
 @end
@@ -2865,11 +3065,13 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"设置"
         style:UIBarButtonItemStylePlain target:self action:@selector(openSettings)];
 
+    self.page = self.initialPage;
     UISegmentedControl *segment = [[UISegmentedControl alloc] initWithItems:@[@"今日", @"预约", @"全部", @"记录"]];
-    segment.selectedSegmentIndex = WXRepQueuePageToday;
+    segment.selectedSegmentIndex = self.initialPage;
     segment.selectedSegmentTintColor = [WXRepTheme card];
     [segment addTarget:self action:@selector(onSegment:) forControlEvents:UIControlEventValueChanged];
     [segment.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    self.segment = segment;
 
     self.queueTitle = [WXRepTheme label:@"" font:[UIFont preferredFontForTextStyle:UIFontTextStyleTitle2]
                                   color:[WXRepTheme ink]];
@@ -2883,8 +3085,13 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
     self.sleepingFilter.titleLabel.adjustsFontForContentSizeCategory = YES;
     [self.sleepingFilter.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     [self.sleepingFilter addTarget:self action:@selector(toggleSleepingFilter) forControlEvents:UIControlEventTouchUpInside];
+    self.allCustomersButton = [WXRepTheme ghostButton:@"查看全部客户 ›"];
+    self.allCustomersButton.hidden = YES;
+    self.allCustomersButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+    [self.allCustomersButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [self.allCustomersButton addTarget:self action:@selector(jumpToAllCustomers) forControlEvents:UIControlEventTouchUpInside];
     UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[segment, self.queueTitle, self.queueDetail,
-        self.sleepingFilter]];
+        self.sleepingFilter, self.allCustomersButton]];
     header.axis = UILayoutConstraintAxisVertical;
     header.spacing = 5;
     [header setCustomSpacing:15 afterView:segment];
@@ -2937,13 +3144,26 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
 
 - (void)applySegment {
     self.sleepingFilter.hidden = self.page != WXRepQueuePageAll;
+    self.allCustomersButton.hidden = (self.page != WXRepQueuePageToday || self.snapshot.all.count == 0);
     switch (self.page) {
-        case WXRepQueuePageToday:
+        case WXRepQueuePageToday: {
             self.shown = self.snapshot.today;
+            NSMutableSet *todayIds = [NSMutableSet set];
+            for (WXRepCustomer *c in self.snapshot.today) {
+                if (c.wxid.length) [todayIds addObject:c.wxid];
+            }
+            NSMutableArray<WXRepCustomer *> *others = [NSMutableArray array];
+            for (WXRepCustomer *c in self.snapshot.all) {
+                if (c.wxid.length && [todayIds containsObject:c.wxid]) continue;
+                if (c.purchaseCount > 0) [others addObject:c];
+            }
+            self.todayOtherCustomers = others;
             self.queueTitle.text = [NSString stringWithFormat:@"今日待跟进 · %lu 人", (unsigned long)self.shown.count];
             self.queueDetail.text = @"到期、临近、新客回访、沉睡唤醒";
             break;
+        }
         case WXRepQueuePageAll:
+            self.todayOtherCustomers = @[];
             self.shown = self.sleepingOnly ? [self.snapshot.all filteredArrayUsingPredicate:
                 [NSPredicate predicateWithBlock:^BOOL(WXRepCustomer *customer, NSDictionary *bindings) {
                     return customer.state == WXRepStateSleeping;
@@ -2954,6 +3174,7 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
             [self.sleepingFilter setTitle:self.sleepingOnly ? @"显示全部客户" : @"仅看沉睡客户" forState:UIControlStateNormal];
             break;
         case WXRepQueuePageAppointments: {
+            self.todayOtherCustomers = @[];
             NSMutableArray<WXRepCustomer *> *appointments = [NSMutableArray array];
             for (WXRepCustomer *customer in self.snapshot.all) {
                 if (customer.scheduledFollowUp) [appointments addObject:customer];
@@ -2968,14 +3189,20 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
             break;
         }
         case WXRepQueuePageHistory:
+            self.todayOtherCustomers = @[];
             self.shown = @[];
             self.queueTitle.text = @"跟进记录";
             self.queueDetail.text = [NSString stringWithFormat:@"本月已记录 %@ 次", self.snapshot.board[@"monthFollowed"] ?: @0];
             break;
     }
-    self.table.separatorStyle = (self.page == WXRepQueuePageHistory ? self.history.count : self.shown.count)
+    self.table.separatorStyle = (self.page == WXRepQueuePageHistory ? self.history.count : (self.shown.count + self.todayOtherCustomers.count))
         ? UITableViewCellSeparatorStyleSingleLine : UITableViewCellSeparatorStyleNone;
     [self.table reloadData];
+}
+
+- (void)jumpToAllCustomers {
+    self.segment.selectedSegmentIndex = WXRepQueuePageAll;
+    [self onSegment:self.segment];
 }
 
 - (void)toggleSleepingFilter {
@@ -3011,14 +3238,27 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
+    return (self.page == WXRepQueuePageToday && self.todayOtherCustomers.count > 0) ? 2 : 1;
+}
+
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    if (self.page == WXRepQueuePageToday && section == 1) return self.todayOtherCustomers.count;
     NSUInteger count = self.page == WXRepQueuePageHistory ? self.history.count : self.shown.count;
     return count ?: 1;
 }
 
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    if (self.page == WXRepQueuePageToday && section == 1) {
+        return [NSString stringWithFormat:@"近期下单 · 免打扰/观察中（%lu 人）", (unsigned long)self.todayOtherCustomers.count];
+    }
+    return nil;
+}
+
 - (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.page == WXRepQueuePageToday && indexPath.section == 1) return UITableViewAutomaticDimension;
     NSUInteger count = self.page == WXRepQueuePageHistory ? self.history.count : self.shown.count;
-    if (!count) return 164;
+    if (!count) return 184;
     return UITableViewAutomaticDimension;
 }
 
@@ -3045,6 +3285,16 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
         cell.backgroundColor = [UIColor clearColor];
         return cell;
     }
+    if (self.page == WXRepQueuePageToday && indexPath.section == 1) {
+        WXRepCustomerCell *cell = [table dequeueReusableCellWithIdentifier:@"repCustomer"];
+        if (!cell) {
+            cell = [[WXRepCustomerCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"repCustomer"];
+        }
+        if (indexPath.row < (NSInteger)self.todayOtherCustomers.count) {
+            [cell configure:self.todayOtherCustomers[indexPath.row]];
+        }
+        return cell;
+    }
     if (!self.shown.count) {
         BOOL today = self.page == WXRepQueuePageToday;
         return [self emptyCell:table text:today ? @"今天没有待跟进客户" : @"这里暂时没有客户"
@@ -3062,7 +3312,7 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.backgroundColor = [UIColor clearColor];
-    UIView *empty = [WXRepTheme emptyStateWithFrame:CGRectMake(0, 0, table.bounds.size.width, 164)
+    UIView *empty = [WXRepTheme emptyStateWithFrame:CGRectMake(0, 0, table.bounds.size.width, 184)
                                              title:text subtitle:sub];
     empty.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [cell.contentView addSubview:empty];
@@ -3071,6 +3321,13 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
 
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [table deselectRowAtIndexPath:indexPath animated:YES];
+    if (self.page == WXRepQueuePageToday && indexPath.section == 1) {
+        if (indexPath.row < (NSInteger)self.todayOtherCustomers.count) {
+            @try { [WXRepDetailPanel showForCustomer:self.todayOtherCustomers[indexPath.row] from:self]; }
+            @catch (NSException *e) { NSLog(@"[Repurchase] main detail exception: %@", e.reason); }
+        }
+        return;
+    }
     if (self.page == WXRepQueuePageHistory || indexPath.row >= self.shown.count) return;
     if (self.opensMemberCustomer && self.navigationController) {
         WXMemberCustomerVC *customer = [[WXMemberCustomerVC alloc] initWithWxid:self.shown[indexPath.row].wxid];
@@ -3084,6 +3341,13 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
 
 #pragma mark - 通知路由
 
+@interface WXRepurchaseRouter ()
++ (void)onOpenMain:(NSNotification *)notification;
++ (void)onRestoreHostFocus;
++ (void)presentFollowUpFrom:(UIViewController *)presenter;
++ (void)presentFollowUpFrom:(UIViewController *)presenter initialPage:(WXRepQueuePage)initialPage;
+@end
+
 @implementation WXRepurchaseRouter
 
 + (void)install {
@@ -3094,7 +3358,12 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
     [nc addObserver:self selector:@selector(onBallTap) name:WXRepBallTappedNotification object:nil];
     [nc addObserver:self selector:@selector(onBallSettings:) name:WXRepBallSettingsNotification object:nil];
     [nc addObserver:self selector:@selector(onBallWorkbench) name:WXRepBallWorkbenchNotification object:nil];
-    [nc addObserver:self selector:@selector(onOpenMain) name:@"WXRepOpenMainNotification" object:nil];
+    [nc addObserver:self selector:@selector(onOpenMain:) name:@"WXRepOpenMainNotification" object:nil];
+    [nc addObserver:self selector:@selector(onRestoreHostFocus) name:@"WXRepRestoreHostFocusNotification" object:nil];
+}
+
++ (void)onRestoreHostFocus {
+    WXRepRestoreHostKeyWindow();
 }
 
 + (void)onBallTap {
@@ -3105,12 +3374,29 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
     } @catch (NSException *e) { NSLog(@"[Repurchase] router tap exception: %@", e.reason); }
 }
 
-+ (void)onOpenMain {
++ (void)onOpenMain:(NSNotification *)notification {
     @try {
-        UIViewController *root = WXRepForegroundWindow().rootViewController;
-        if (!root) return;
-        while (root.presentedViewController) root = root.presentedViewController;
-        [self presentFollowUpFrom:root];
+        UIViewController *presenter = WXRepForegroundWindow().rootViewController;
+        while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed)
+            presenter = presenter.presentedViewController;
+        if (!presenter.viewIfLoaded.window || presenter.isBeingPresented || presenter.isBeingDismissed ||
+            [presenter isKindOfClass:[UIAlertController class]]) return;
+        NSNumber *pageObj = notification.userInfo[@"page"];
+        WXRepQueuePage page = pageObj ? (WXRepQueuePage)[pageObj integerValue] : WXRepQueuePageToday;
+        if ([presenter.view.accessibilityIdentifier isEqualToString:@"repurchase-main-modal"]) {
+            if ([presenter isKindOfClass:[UINavigationController class]]) {
+                UINavigationController *nav = (UINavigationController *)presenter;
+                [nav popToRootViewControllerAnimated:YES];
+                UIViewController *first = nav.viewControllers.firstObject;
+                if ([first isKindOfClass:[WXRepurchaseMainVC class]] && pageObj) {
+                    WXRepurchaseMainVC *mainVC = (WXRepurchaseMainVC *)first;
+                    mainVC.segment.selectedSegmentIndex = page;
+                    [mainVC onSegment:mainVC.segment];
+                }
+            }
+            return;
+        }
+        [self presentFollowUpFrom:presenter initialPage:page];
     } @catch (NSException *e) { NSLog(@"[Repurchase] router main exception: %@", e.reason); }
 }
 
@@ -3184,9 +3470,15 @@ typedef NS_ENUM(NSInteger, WXRepQueuePage) {
 }
 
 + (void)presentFollowUpFrom:(UIViewController *)presenter {
+    [self presentFollowUpFrom:presenter initialPage:WXRepQueuePageToday];
+}
+
++ (void)presentFollowUpFrom:(UIViewController *)presenter initialPage:(WXRepQueuePage)initialPage {
     WXRepurchaseMainVC *main = [WXRepurchaseMainVC new];
+    main.initialPage = initialPage;
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:main];
     nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    nav.view.accessibilityIdentifier = @"repurchase-main-modal";
     [main loadViewIfNeeded];
     main.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
         style:UIBarButtonItemStylePlain target:main action:@selector(closeSelf)];

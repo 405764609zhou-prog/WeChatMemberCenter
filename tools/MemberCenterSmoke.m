@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #import "../WeChatPointsTweak/WXMemberWorkbenchVC.h"
 #import "../WeChatPointsTweak/WXMemberCustomerVC.h"
 #import "../WeChatPointsTweak/WXPointsStore.h"
@@ -8,9 +9,31 @@
 #import "../WeChatPointsTweak/WXInputHelper.h"
 #import "../WeChatPointsTweak/WXContactHelper.h"
 #import "../WeChatPointsTweak/WXUIHelper.h"
+#import "../Repurchase/WXRepurchaseCommon.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseBall.h"
 #import "../Repurchase/WXRepurchaseVC.h"
+#import "../Repurchase/WXRepAI.h"
+
+@interface SmokeMessageWrap : NSObject
+@property (nonatomic, copy) NSString *m_nsContent;
+@property (nonatomic, copy) NSString *m_nsFromUsr;
+@property (nonatomic, copy) NSString *m_nsToUsr;
+@property (nonatomic, copy) NSString *m_nsMsgLocalID;
+@property (nonatomic, assign) NSUInteger m_uiCreateTime;
+@end
+@implementation SmokeMessageWrap
+@end
+
+@interface CMessageMgr : NSObject
+@property (nonatomic, assign) NSUInteger passthroughCount;
+- (void)AsyncOnAddMsg:(id)a MsgWrap:(id)wrap;
+@end
+@implementation CMessageMgr
+- (void)AsyncOnAddMsg:(id)a MsgWrap:(id)wrap {
+    self.passthroughCount += 1;
+}
+@end
 
 @interface NSObject (MemberCenterSmokeDraft)
 - (void)adoptDraftAtIndex:(NSUInteger)index;
@@ -21,6 +44,8 @@
 @property (nonatomic, copy) NSString *nickName;
 @property (nonatomic, copy) NSString *aliasName;
 @property (nonatomic, copy) NSString *remark;
+@property (nonatomic, copy) NSString *m_nsRemark;
+@property (nonatomic, copy) NSString *m_nsNickName;
 @property (nonatomic, assign) NSInteger sex;
 @end
 @implementation SmokeChatContact
@@ -39,6 +64,11 @@
         contact.aliasName = @"fixture_visible_id";
         contact.remark = @"测试备注";
         contact.sex = 2;
+    } else if ([account isEqualToString:@"fixture-r2-h6-hydration"]) {
+        contact.userName = account;
+        contact.m_nsRemark = @"水合备注张总";
+        contact.m_nsNickName = @"水合昵称";
+        contact.sex = 1;
     } else if ([account isEqualToString:@"fixture-known-gender"]) {
         contact.userName = account;
         contact.nickName = @"张三";
@@ -94,6 +124,26 @@ static UIView *FirstViewOfClass(UIView *root, Class type) {
     if ([root isKindOfClass:type]) return root;
     for (UIView *child in root.subviews) {
         UIView *found = FirstViewOfClass(child, type);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void CollectLabelsInView(UIView *view, NSMutableArray<UILabel *> *out) {
+    if (!view || view.hidden) return;
+    if ([view isKindOfClass:[UILabel class]]) [out addObject:(UILabel *)view];
+    for (UIView *child in view.subviews) CollectLabelsInView(child, out);
+}
+
+static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
+    if (!view || view.hidden) return nil;
+    if ([view isKindOfClass:[UIButton class]]) {
+        UIButton *btn = (UIButton *)view;
+        NSString *title = [btn titleForState:UIControlStateNormal] ?: @"";
+        if ([title containsString:needle]) return btn;
+    }
+    for (UIView *child in view.subviews) {
+        UIButton *found = FindButtonContaining(child, needle);
         if (found) return found;
     }
     return nil;
@@ -199,10 +249,16 @@ static UIView *FirstViewOfClass(UIView *root, Class type) {
     NSString *previousPrefix = settings.prefix;
     settings.prefix = @"@";
     NSDictionary *referral = WXParseAccountingCommand(@"@推荐10", settings, NULL);
+    NSDictionary *referralWithNote = WXParseAccountingCommand(@"@推荐1 张某", settings, NULL);
     [self check:[referral[@"kind"] isEqualToString:WXMemberReferralKind] && [referral[@"referralCount"] integerValue] == 10 &&
         [referral[@"delta"] integerValue] == 10 * settings.referralPointsPerPerson &&
-        !WXParseAccountingCommand(@"@推荐11", settings, NULL) && !WXParseAccountingCommand(@"@推荐1 张某", settings, NULL) &&
-        !WXParseAccountingCommand(@"#下单10", settings, NULL) message:@"Referral bounds or configured prefix were not enforced"];
+        [referralWithNote[@"kind"] isEqualToString:WXMemberReferralKind] &&
+        [referralWithNote[@"referralCount"] integerValue] == 1 &&
+        [referralWithNote[@"delta"] integerValue] == settings.referralPointsPerPerson &&
+        [referralWithNote[@"note"] isEqualToString:@"张某"] &&
+        !WXParseAccountingCommand(@"@推荐11", settings, NULL) && !WXParseAccountingCommand(@"@推荐0", settings, NULL) &&
+        !WXParseAccountingCommand(@"@推荐1米", settings, NULL) &&
+        !WXParseAccountingCommand(@"#下单10", settings, NULL) message:@"Referral bounds, note, or configured prefix were not enforced"];
     settings.prefix = previousPrefix;
     BOOL referralSaved = [store addDelta:[referral[@"delta"] integerValue] meters:0 forWxid:customer
         note:referral[@"note"] raw:@"fixture-referral" kind:referral[@"kind"] effectiveDate:nil
@@ -321,6 +377,7 @@ static UIView *FirstViewOfClass(UIView *root, Class type) {
     NSError *error = nil;
     NSString *shippingAddress = @"浙江省绍兴市柯桥区测试路";
     [self check:[[WXPointsStore shippingProvinceFromAddress:shippingAddress] isEqualToString:@"浙江"] &&
+        [[WXPointsStore shippingProvinceFromAddress:@"中国浙江省绍兴市"] isEqualToString:@"浙江"] &&
         [[WXPointsStore shippingProvinceFromAddress:@"广西壮族自治区南宁市"] isEqualToString:@"广西"] &&
         ![WXPointsStore shippingProvinceFromAddress:@"柯桥区测试路"].length &&
         [store updateShipping:@{@"address":shippingAddress, @"recipient":@"测试收货人", @"phone":@"13800000000",
@@ -659,7 +716,7 @@ static UIView *FirstViewOfClass(UIView *root, Class type) {
             [center postNotificationName:WXRepBallWorkbenchNotification object:nil];
             [self check:[navigation.topViewController isKindOfClass:WXMemberWorkbenchVC.class]
                 message:@"The ball workspace action did not return to the member workbench"];
-            [self writeReport];
+            [self verifyR1AndR2Regressions:navigation];
         }];
     });
 }
@@ -877,6 +934,469 @@ static UIView *FirstViewOfClass(UIView *root, Class type) {
     [self check:[customTitles containsString:@"  本次采购量：  2000 米\n专属礼遇："] &&
         [customTitles containsString:@"下单说明：预览备注"] && ![customTitles containsString:@"采购米数："]
         message:@"Per-field titles did not preserve configured whitespace and dynamic values"];
+}
+
+- (BOOL)backdateRecordsForWxid:(NSString *)wxid datesByRaw:(NSDictionary<NSString *, NSDate *> *)dates store:(WXPointsStore *)store {
+    if (!wxid.length || !dates.count) return NO;
+    [store flush];
+    NSString *plistPath = [[store dataDirectory] stringByAppendingPathComponent:@"wxpoints_data.plist"];
+    NSData *data = [NSData dataWithContentsOfFile:plistPath];
+    if (!data) return NO;
+    NSMutableDictionary *db = [NSPropertyListSerialization propertyListWithData:data
+        options:NSPropertyListMutableContainers format:NULL error:NULL];
+    if (![db isKindOfClass:[NSMutableDictionary class]]) return NO;
+    NSString *resolved = [store resolvedWxidForWxid:wxid] ?: wxid;
+    NSMutableDictionary *bucket = db[resolved];
+    NSArray *records = [bucket isKindOfClass:[NSDictionary class]] ? bucket[@"records"] : nil;
+    if (![records isKindOfClass:[NSArray class]]) return NO;
+
+    NSDateFormatter *fmt = [NSDateFormatter new];
+    fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    fmt.calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    fmt.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+
+    NSMutableArray *updated = [NSMutableArray arrayWithCapacity:records.count];
+    NSUInteger changed = 0;
+    for (id entry in records) {
+        if (![entry isKindOfClass:[NSDictionary class]]) continue;
+        NSMutableDictionary *m = [entry mutableCopy];
+        NSDate *target = dates[m[@"raw"] ?: @""];
+        if (target) {
+            m[@"date"] = [fmt stringFromDate:target];
+            m[@"stamp"] = @([target timeIntervalSince1970]);
+            changed++;
+        }
+        [updated addObject:m];
+    }
+    if (!changed) return NO;
+    bucket[@"records"] = updated;
+    NSString *tmpBackup = @"fixture-r1-backdate.plist";
+    NSString *backupPath = [[store backupDirectory] stringByAppendingPathComponent:tmpBackup];
+    if (![db writeToFile:backupPath atomically:YES]) return NO;
+    BOOL restored = [store restoreFromBackup:tmpBackup];
+    [store deleteBackupFile:tmpBackup];
+    [WXRepCommon invalidateCaches];
+    [WXRepurchaseEngine invalidate];
+    return restored;
+}
+
+- (void)verifyTimezoneConsistency {
+    NSTimeZone *savedTZ = [NSTimeZone defaultTimeZone];
+    NSString *tzCustomer = @"fixture-r1-timezone";
+    @try {
+        [NSTimeZone setDefaultTimeZone:[NSTimeZone timeZoneWithName:@"UTC"]];
+        NSDateFormatter *shFmt = [NSDateFormatter new];
+        shFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        shFmt.calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+        shFmt.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+        shFmt.dateFormat = @"yyyy-MM-dd";
+
+        // 2030-06-15 00:00 +0800 is 2030-06-14 16:00 UTC -> catches UTC shift
+        NSDate *fixedDate = [shFmt dateFromString:@"2030-06-15"];
+        [self check:[[WXRepCommon dayKey:fixedDate] isEqualToString:@"20300615"]
+            message:@"R1-3: WXRepCommon dayKey: shifted under UTC defaultTimeZone"];
+
+        NSDate *roundTrip = [WXRepCommon dateFromDayKey:@"20300615"];
+        [self check:roundTrip && [[shFmt stringFromDate:roundTrip] isEqualToString:@"2030-06-15"]
+            message:@"R1-3: dateFromDayKey: shifted under UTC defaultTimeZone"];
+
+        NSDate *todaySh = [shFmt dateFromString:[shFmt stringFromDate:[NSDate date]]];
+        [self check:[[WXRepCommon dayKey:todaySh] isEqualToString:[WXRepCommon todayKey]] &&
+            [WXRepCommon saveFollowUpForWxid:tzCustomer name:@"时区测试" result:@"跟进测试" note:@"" nextDate:todaySh] &&
+            [[WXRepCommon scheduledFollowUpDayForWxid:tzCustomer] isEqualToString:[WXRepCommon todayKey]]
+            message:@"R1-3: onFollow-equivalent Asia/Shanghai scheduling shifted under UTC"];
+    } @finally {
+        [NSTimeZone setDefaultTimeZone:savedTZ];
+        NSMutableDictionary *own = [WXRepCommon readOwnStore];
+        NSMutableDictionary *nextMap = [own[@"nextFollowUp"] isKindOfClass:[NSDictionary class]]
+            ? [own[@"nextFollowUp"] mutableCopy] : [NSMutableDictionary dictionary];
+        [nextMap removeObjectForKey:tzCustomer];
+        own[@"nextFollowUp"] = nextMap;
+        NSMutableDictionary *followedMap = [own[@"followed"] isKindOfClass:[NSDictionary class]]
+            ? [own[@"followed"] mutableCopy] : [NSMutableDictionary dictionary];
+        [followedMap removeObjectForKey:tzCustomer];
+        own[@"followed"] = followedMap;
+        NSArray *history = [own[@"history"] isKindOfClass:[NSArray class]] ? own[@"history"] : @[];
+        NSMutableArray *cleanHistory = [NSMutableArray array];
+        for (id item in history) {
+            if ([item isKindOfClass:[NSDictionary class]] && [item[@"wxid"] isEqualToString:tzCustomer]) continue;
+            [cleanHistory addObject:item];
+        }
+        own[@"history"] = cleanHistory;
+        [WXRepCommon writeOwnStore:own];
+        [WXRepurchaseEngine invalidate];
+    }
+}
+
+- (void)verifyR1TodayEmptyAndExposure:(UINavigationController *)navigation {
+    [WXRepurchaseEngine invalidate];
+    [self check:[WXRepurchaseEngine todayList].count == 0
+        message:@"R1-1: Precondition failed — expected empty todayList before adding 2-order fixture"];
+
+    WXRepurchaseMainVC *mainVC = [WXRepurchaseMainVC new];
+    [navigation pushViewController:mainVC animated:NO];
+    [navigation.view setNeedsLayout];
+    [navigation.view layoutIfNeeded];
+    [mainVC.view setNeedsLayout];
+    [mainVC.view layoutIfNeeded];
+
+    UITableView *table = (UITableView *)FirstViewOfClass(mainVC.view, UITableView.class);
+    [table reloadData];
+    [table layoutIfNeeded];
+
+    NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+    CollectLabelsInView(mainVC.view, labels);
+    NSMutableString *allText = [NSMutableString string];
+    for (UILabel *l in labels) {
+        if (l.text.length) [allText appendFormat:@"%@\n", l.text];
+    }
+    BOOL hasReasonCounts = ([allText containsString:@"免打扰"] || [allText containsString:@"观察"] ||
+        [allText containsString:@"已跟进"]) &&
+        [allText rangeOfString:@"[0-9]+" options:NSRegularExpressionSearch].location != NSNotFound;
+    [self check:hasReasonCounts && ![allText containsString:@"暂时无法读取客户数据"]
+        message:@"R1-1: WXRepurchaseMainVC empty state did not surface WXRepTodayEmptyReason counts"];
+
+    UIView *panel = [[NSClassFromString(@"WXRepTodayPanel") alloc] initWithFrame:CGRectMake(0, 0, 375, 667)];
+    [panel setNeedsLayout];
+    [panel layoutIfNeeded];
+    UITableView *panelTable = (UITableView *)FirstViewOfClass(panel, UITableView.class);
+    [panelTable reloadData];
+    [panelTable layoutIfNeeded];
+    NSMutableArray<UILabel *> *panelLabels = [NSMutableArray array];
+    CollectLabelsInView(panel, panelLabels);
+    NSMutableString *panelText = [NSMutableString string];
+    for (UILabel *l in panelLabels) {
+        if (l.text.length) [panelText appendFormat:@"%@\n", l.text];
+    }
+    [self check:([panelText containsString:@"免打扰"] || [panelText containsString:@"观察"] ||
+                 [panelText containsString:@"已跟进"])
+        message:@"R1-1: WXRepTodayPanel did not surface WXRepTodayEmptyReason"];
+
+    UIButton *jumpBtn = FindButtonContaining(mainVC.view, @"全部") ?: FindButtonContaining(mainVC.view, @"查看");
+    BOOL exposesOrderedRows = (table.numberOfSections > 1) || ([table numberOfRowsInSection:0] > 1) ||
+        [allText containsString:@"秦"] || [allText containsString:@"陈测试"];
+    [self check:(jumpBtn != nil || exposesOrderedRows)
+        message:@"R1-1: WXRepurchaseMainVC neither exposed ordered/grace customers nor offered a quick jump"];
+
+    if (jumpBtn) {
+        [jumpBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
+        [mainVC.view layoutIfNeeded];
+        UISegmentedControl *tabs = (UISegmentedControl *)FirstViewOfClass(mainVC.view, UISegmentedControl.class);
+        [self check:tabs.selectedSegmentIndex == 2 &&
+            CountIdentifier(mainVC.view, @"repurchase-customer-status") >= 1
+            message:@"R1-1: Quick jump from empty Today page did not open All ordered customers"];
+    }
+    [navigation popToRootViewControllerAnimated:NO];
+}
+
+- (void)verifyR1TwoOrderCustomer:(WXPointsStore *)store {
+    NSString *wxid = @"fixture-r1-two-order";
+    [store setAlias:@"二单测试客户" forWxid:wxid];
+    NSCalendar *cal = [WXRepCommon businessCalendar];
+    NSDate *d25 = [cal dateByAddingUnit:NSCalendarUnitDay value:-25 toDate:[NSDate date] options:0];
+    NSDate *d15 = [cal dateByAddingUnit:NSCalendarUnitDay value:-15 toDate:[NSDate date] options:0];
+    BOOL ok1 = [store addDelta:60 meters:60 forWxid:wxid note:@"第1次下单" raw:@"r1-2-a"];
+    BOOL ok2 = [store addDelta:60 meters:60 forWxid:wxid note:@"第2次下单" raw:@"r1-2-b"];
+    BOOL backdated = ok1 && ok2 && [self backdateRecordsForWxid:wxid datesByRaw:@{@"r1-2-a": d25, @"r1-2-b": d15} store:store];
+
+    WXRepCustomer *c = [WXRepurchaseEngine customerForWxid:wxid];
+    BOOL inToday = NO;
+    for (WXRepCustomer *item in [WXRepurchaseEngine todayList]) {
+        if ([item.wxid isEqualToString:wxid]) { inToday = YES; break; }
+    }
+    [self check:backdated && c && c.purchaseCount == 2 && c.daysSince >= 15 &&
+        c.state != WXRepStateActive && inToday
+        message:@"R1-2: 2-order customer got stuck in Active/un-reminded black hole"];
+}
+
+- (void)verifyR2DataAndCommandRegressions:(WXPointsStore *)store settings:(WXSettings *)settings {
+    // M1: #退货20米 瑕疵, #兑换100 茶具, #推荐2 老李介绍, invalid #退货20米 2026-11-20abc
+    NSDictionary *retNote = WXParseAccountingCommand(@"#退货20米 瑕疵", settings, NULL);
+    NSDictionary *redeemNote = WXParseAccountingCommand(@"#兑换100 茶具", settings, NULL);
+    NSDictionary *refNote = WXParseAccountingCommand(@"#推荐2 老李介绍", settings, NULL);
+    [self check:retNote && [retNote[@"kind"] isEqualToString:WXMemberReturnKind] &&
+        [retNote[@"meters"] integerValue] == -20 && [retNote[@"delta"] integerValue] == -20 &&
+        [retNote[@"note"] isEqualToString:@"瑕疵"] && !retNote[@"effectiveDate"] &&
+        redeemNote && [redeemNote[@"kind"] isEqualToString:WXMemberRedemptionKind] &&
+        [redeemNote[@"delta"] integerValue] == -100 && [redeemNote[@"meters"] integerValue] == 0 &&
+        [redeemNote[@"note"] isEqualToString:@"茶具"] &&
+        refNote && [refNote[@"kind"] isEqualToString:WXMemberReferralKind] &&
+        [refNote[@"referralCount"] integerValue] == 2 && [refNote[@"note"] isEqualToString:@"老李介绍"] &&
+        !WXParseAccountingCommand(@"#退货20米 2026-11-20abc", settings, NULL)
+        message:@"R2-M1: Command note parsing failed"];
+
+    // H1: Backdated return with earlier stamp does not erase today's purchase day
+    NSString *h1Wxid = @"fixture-r2-h1-return";
+    [store setAlias:@"退货日期测试" forWxid:h1Wxid];
+    NSCalendar *cal = [WXRepCommon businessCalendar];
+    NSDate *tenDaysAgo = [cal dateByAddingUnit:NSCalendarUnitDay value:-10 toDate:[NSDate date] options:0];
+    BOOL h1Buy = [store addDelta:20 meters:20 forWxid:h1Wxid note:@"今日采购" raw:@"#下单20米"];
+    BOOL h1Ret = [store addDelta:-20 meters:-20 forWxid:h1Wxid note:@"十天前退货" raw:@"#退货20米"
+        kind:WXMemberReturnKind effectiveDate:tenDaysAgo error:NULL];
+    [store flush];
+    [WXRepurchaseEngine invalidate];
+    WXRepCustomer *h1Cust = [WXRepurchaseEngine customerForWxid:h1Wxid];
+    [self check:h1Buy && h1Ret && h1Cust && h1Cust.purchaseCount == 1 && h1Cust.daysSince == 0 &&
+        [[WXRepCommon dayKey:h1Cust.lastPurchase] isEqualToString:[WXRepCommon todayKey]]
+        message:@"R2-H1: Backdated return erased today's purchase day"];
+
+    // H2: exportCSVPath skips reversed records and uses stamp date for backdated returns
+    NSString *h2Wxid = @"fixture-r2-h2-csv";
+    [store setAlias:@"导出过滤测试" forWxid:h2Wxid];
+    BOOL h2Buy = [store addDelta:30 meters:30 forWxid:h2Wxid note:@"保留有效单" raw:@"h2-keep"];
+    BOOL h2Ret = [store addDelta:-10 meters:-10 forWxid:h2Wxid note:@"十天前实际退货" raw:@"h2-ret"
+        kind:WXMemberReturnKind effectiveDate:tenDaysAgo error:NULL];
+    BOOL h2RevAdd = [store addDelta:99 meters:99 forWxid:h2Wxid note:@"已撤销流水" raw:@"h2-rev"];
+    WXPointsRecord *toReverse = [store recordsForWxid:h2Wxid limit:1].firstObject;
+    BOOL reversed = h2Buy && h2Ret && h2RevAdd && toReverse && [store reverseRecord:toReverse.recordID forWxid:h2Wxid error:NULL];
+    NSDateFormatter *shDay = [NSDateFormatter new];
+    shDay.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    shDay.calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    shDay.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    shDay.dateFormat = @"yyyy-MM-dd";
+    NSString *tenDaysStr = [shDay stringFromDate:tenDaysAgo];
+    NSString *csvPath = [store exportCSVPath];
+    NSString *csv = csvPath ? [NSString stringWithContentsOfFile:csvPath encoding:NSUTF8StringEncoding error:NULL] : @"";
+    [self check:reversed && [csv containsString:@"保留有效单"] && [csv containsString:@"十天前实际退货"] &&
+        [csv containsString:tenDaysStr] && ![csv containsString:@"已撤销流水"]
+        message:@"R2-H2: exportCSVPath included reversed record or ignored backdated stamp"];
+
+    // H3: setAlias: / pointsForWxid: on merged old wxid routes to merged target without orphan bucket
+    NSString *h3Old = @"fixture-r2-h3-old";
+    NSString *h3New = @"fixture-r2-h3-new";
+    [store addDelta:40 meters:40 forWxid:h3Old note:@"旧号" raw:@"h3-old"];
+    [store addDelta:15 meters:15 forWxid:h3New note:@"新号" raw:@"h3-new"];
+    BOOL merged = [store mergeWxid:h3Old intoWxid:h3New];
+    NSUInteger countBefore = [store totalCount];
+    [store setAlias:@"合并后别名" forWxid:h3Old];
+    [self check:merged && [store totalCount] == countBefore && [store pointsForWxid:h3Old] == 55 &&
+        [[store aliasForWxid:h3New] isEqualToString:@"合并后别名"]
+        message:@"R2-H3: Post-merge setAlias:/pointsForWxid: created orphan bucket or failed to route"];
+
+    // H7: WXRepFriendlySalutation via renderTemplate:@"{称呼}"
+    WXRepCustomer *salCust = [WXRepCustomer new];
+    salCust.name = @"杭州华泰纺织有限公司";
+    NSString *sal1 = [WXRepCommon renderTemplate:@"{称呼}" forCustomer:salCust];
+    salCust.name = @"盛泽纺织-面辅料行";
+    NSString *sal2 = [WXRepCommon renderTemplate:@"{称呼}" forCustomer:salCust];
+    salCust.name = @"杭州华泰纺织-张敏";
+    NSString *sal3 = [WXRepCommon renderTemplate:@"{称呼}" forCustomer:salCust];
+    [self check:[sal1 isEqualToString:@"老板"] && [sal2 isEqualToString:@"老板"] && [sal3 isEqualToString:@"张敏"]
+        message:@"R2-H7: Company-only name leaked instead of falling back to 老板"];
+
+    // M3: setMuteDays:7 -> muteDaysLeftForWxid: == 7
+    NSString *m3Wxid = @"fixture-r2-m3-mute";
+    [WXRepCommon setMuteDays:7 forWxid:m3Wxid];
+    [self check:[WXRepCommon muteDaysLeftForWxid:m3Wxid] == 7 && [WXRepCommon isMutedForWxid:m3Wxid]
+        message:@"R2-M3: setMuteDays:7 off-by-one"];
+    [WXRepCommon setMuteDays:0 forWxid:m3Wxid];
+
+    // M4: reconcileCustomerAliases: preserves custom names
+    NSString *m4Old = @"fixture-r2-m4-old";
+    NSString *m4New = @"fixture-r2-m4-new";
+    [WXRepCommon setCustomName:@"定制称呼王总" forWxid:m4Old];
+    [WXRepCommon reconcileCustomerAliases:@{m4Old: m4New}];
+    [self check:[[WXRepCommon customNameForWxid:m4New] isEqualToString:@"定制称呼王总"] &&
+        ![WXRepCommon customNameForWxid:m4Old].length
+        message:@"R2-M4: reconcileCustomerAliases dropped custom names"];
+}
+
+- (void)verifyR2SafeAreaHeaders:(UINavigationController *)navigation {
+    for (NSDictionary *spec in @[
+        @{@"cls":@"WXRepLibraryVC", @"needle":@"话术"},
+        @{@"cls":@"WXRepModelVC",   @"needle":@"模型"}
+    ]) {
+        UIViewController *vc = [NSClassFromString(spec[@"cls"]) new];
+        [self check:vc != nil message:[NSString stringWithFormat:@"R2-H4: %@ class missing", spec[@"cls"]]];
+        if (!vc) continue;
+        [navigation pushViewController:vc animated:NO];
+        [navigation.view setNeedsLayout];
+        [navigation.view layoutIfNeeded];
+        [vc.view setNeedsLayout];
+        [vc.view layoutIfNeeded];
+        UITableView *table = (UITableView *)FirstViewOfClass(vc.view, UITableView.class);
+        [table layoutIfNeeded];
+
+        CGRect navBarRect = [navigation.navigationBar convertRect:navigation.navigationBar.bounds
+                                                           toView:navigation.view];
+        NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+        CollectLabelsInView(vc.view, labels);
+        UILabel *banner = nil;
+        for (UILabel *l in labels) {
+            if ([l.text containsString:spec[@"needle"]]) { banner = l; break; }
+        }
+        [self check:banner != nil message:[NSString stringWithFormat:@"R2-H4: %@ banner missing", spec[@"cls"]]];
+        if (banner) {
+            CGRect bannerRect = [banner convertRect:banner.bounds toView:navigation.view];
+            [self check:CGRectGetMinY(bannerRect) >= CGRectGetMaxY(navBarRect) - 0.5
+                message:[NSString stringWithFormat:@"R2-H4: %@ banner overlapped navigationBar (minY=%.1f navMaxY=%.1f)",
+                    spec[@"cls"], CGRectGetMinY(bannerRect), CGRectGetMaxY(navBarRect)]];
+        }
+        [navigation popViewControllerAnimated:NO];
+    }
+}
+
+- (void)verifyR2MainThreadNameHydrationWithStore:(WXPointsStore *)store completion:(dispatch_block_t)done {
+    NSString *knownWxid = @"fixture-r2-h6-hydration";
+    [store addDelta:10 meters:10 forWxid:knownWxid note:@"姓名水合测试" raw:@"r2-h6"];
+    [store flush];
+    [WXRepurchaseEngine invalidate];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        (void)[WXRepurchaseEngine allCustomers];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WXRepCustomer *c = [WXRepurchaseEngine customerForWxid:knownWxid];
+            [self check:c && [c.name isEqualToString:@"水合备注张总"]
+                message:@"R2-H6: Background snapshot baked fallback wxid suffix instead of contact name"];
+            if (done) done();
+        });
+    });
+}
+
+- (void)verifyR2PassWindowFocusExclusion:(UINavigationController *)navigation completion:(dispatch_block_t)done {
+    [WXRepurchaseBall start];
+    UIWindow *passWin = nil;
+    for (UIWindow *w in self.window.windowScene.windows) {
+        if ([w isKindOfClass:NSClassFromString(@"WXRepPassWindow")]) { passWin = w; break; }
+    }
+    if (!passWin) {
+        for (UIWindow *w in [UIApplication sharedApplication].windows) {
+            if ([w isKindOfClass:NSClassFromString(@"WXRepPassWindow")]) { passWin = w; break; }
+        }
+    }
+    [self check:passWin != nil message:@"R2-C3: WXRepPassWindow was not attached to windowScene"];
+    if (!passWin) { if (done) done(); return; }
+
+    UITextView *mainInput = [[UITextView alloc] initWithFrame:CGRectMake(20, 120, 260, 44)];
+    mainInput.text = @"main-chat-draft";
+    [navigation.topViewController.view addSubview:mainInput];
+
+    UITextView *decoyInput = [[UITextView alloc] initWithFrame:CGRectMake(10, 10, 200, 44)];
+    decoyInput.text = @"pass-window-decoy";
+    [passWin.rootViewController.view addSubview:decoyInput];
+
+    [passWin makeKeyWindow];
+    UIViewController *topVC = [WXUIHelper topViewController];
+    NSString *inputText = [WXInputHelper currentInputText];
+    [self check:!passWin.isKeyWindow && topVC != nil && topVC != passWin.rootViewController && ![topVC.view isDescendantOfView:passWin]
+        message:@"R2-C3: WXRepPassWindow became keyWindow or WXUIHelper.topViewController returned WXRepPassWindow"];
+    [self check:[inputText isEqualToString:@"main-chat-draft"] && ![inputText isEqualToString:@"pass-window-decoy"]
+        message:@"R2-C3: WXInputHelper read from WXRepPassWindow instead of main window"];
+
+    [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallSettingsNotification object:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *mainPresented = navigation.presentedViewController;
+        UIViewController *passPresented = passWin.rootViewController.presentedViewController;
+        [self check:mainPresented != nil && passPresented == nil
+            message:@"R2-C3: WXRepForegroundWindow selected WXRepPassWindow"];
+        void (^cleanup)(void) = ^{
+            [decoyInput removeFromSuperview];
+            [mainInput removeFromSuperview];
+            [self.window makeKeyWindow];
+            if (done) done();
+        };
+        if (mainPresented) [navigation dismissViewControllerAnimated:NO completion:cleanup];
+        else if (passPresented) [passWin.rootViewController dismissViewControllerAnimated:NO completion:cleanup];
+        else cleanup();
+    });
+}
+
+- (void)verifyR2MessageHookGuardsWithStore:(WXPointsStore *)store
+                                navigation:(UINavigationController *)navigation
+                                completion:(dispatch_block_t)done {
+    CMessageMgr *mgr = [CMessageMgr new];
+    NSUInteger baseCount = [store totalCount];
+
+    // Step 1 (R2-C1): nil-self check (before CAccountMgr / WXP_MyWxid exist)
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"WXP_MyWxid"];
+    SmokeMessageWrap *nilSelfWrap = [SmokeMessageWrap new];
+    nilSelfWrap.m_nsFromUsr = @"wxid_c1_cust_a";
+    nilSelfWrap.m_nsToUsr = @"wxid_c1_nilself_target";
+    nilSelfWrap.m_nsContent = @"#下单111米";
+    nilSelfWrap.m_nsMsgLocalID = @"c1-nilself-1";
+    [mgr AsyncOnAddMsg:nilSelfWrap.m_nsFromUsr MsgWrap:nilSelfWrap];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self check:mgr.passthroughCount == 1 && [store totalCount] == baseCount &&
+            [store pointsForWxid:@"wxid_c1_nilself_target"] == 0
+            message:@"R2-C1: Incoming command mutated ledger when self wxid was nil"];
+
+        // Step 2 (R2-C1): Register CAccountMgr dynamically + WXP_MyWxid == @"wxid_boss_self"
+        if (!NSClassFromString(@"CAccountMgr")) {
+            Class acctCls = objc_allocateClassPair([NSObject class], "CAccountMgr", 0);
+            objc_property_attribute_t attrs[] = { {"T", "@\"NSString\""}, {"C", ""}, {"N", ""} };
+            class_addProperty(acctCls, "m_nsUsrName", attrs, 3);
+            IMP getInst = imp_implementationWithBlock(^id(id objSelf) {
+                static id inst;
+                if (!inst) inst = [objSelf new];
+                return inst;
+            });
+            class_addMethod(object_getClass(acctCls), @selector(getInstance), getInst, "@@:");
+            IMP getter = imp_implementationWithBlock(^id(id objSelf) { return @"wxid_boss_self"; });
+            class_addMethod(acctCls, @selector(m_nsUsrName), getter, "@@:");
+            IMP setter = imp_implementationWithBlock(^(id objSelf, id val) { });
+            class_addMethod(acctCls, @selector(setM_nsUsrName:), setter, "v@:@");
+            objc_registerClassPair(acctCls);
+        }
+        [[NSUserDefaults standardUserDefaults] setObject:@"wxid_boss_self" forKey:@"WXP_MyWxid"];
+
+        SmokeMessageWrap *roomWrap = [SmokeMessageWrap new];
+        roomWrap.m_nsFromUsr = @"wxid_c1_cust_b";
+        roomWrap.m_nsToUsr = @"123456@chatroom";
+        roomWrap.m_nsContent = @"#下单222米";
+        roomWrap.m_nsMsgLocalID = @"c1-room-1";
+        [mgr AsyncOnAddMsg:roomWrap.m_nsFromUsr MsgWrap:roomWrap];
+
+        SmokeMessageWrap *bossRoomWrap = [SmokeMessageWrap new];
+        bossRoomWrap.m_nsFromUsr = @"wxid_boss_self";
+        bossRoomWrap.m_nsToUsr = @"123456@chatroom";
+        bossRoomWrap.m_nsContent = @"#下单333米";
+        bossRoomWrap.m_nsMsgLocalID = @"c1-room-2";
+        [mgr AsyncOnAddMsg:bossRoomWrap.m_nsFromUsr MsgWrap:bossRoomWrap];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self check:mgr.passthroughCount == 3 && [store totalCount] == baseCount &&
+                [store pointsForWxid:@"123456@chatroom"] == 0 &&
+                [store pointsForWxid:@"wxid_c1_cust_b"] == 0
+                message:@"R2-C1: @chatroom command mutated ledger"];
+
+            // Step 3 (R2-C2): Background-queue #设置 dispatch via CMessageMgr
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                SmokeMessageWrap *settingsWrap = [SmokeMessageWrap new];
+                settingsWrap.m_nsFromUsr = @"wxid_boss_self";
+                settingsWrap.m_nsToUsr = @"wxid_c2_target";
+                settingsWrap.m_nsContent = @"#设置";
+                settingsWrap.m_nsMsgLocalID = @"c2-settings-1";
+                [mgr AsyncOnAddMsg:settingsWrap.m_nsFromUsr MsgWrap:settingsWrap];
+            });
+
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"WXP_MyWxid"];
+                UIViewController *presented = navigation.presentedViewController;
+                [self check:[presented isKindOfClass:[UINavigationController class]]
+                    message:@"R2-C2: Background-queue #设置 did not present workbench on main thread"];
+                if (presented) [navigation dismissViewControllerAnimated:NO completion:done];
+                else if (done) done();
+            });
+        });
+    });
+}
+
+- (void)verifyR1AndR2Regressions:(UINavigationController *)navigation {
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    WXSettings *settings = [WXSettings shared];
+    [self verifyTimezoneConsistency];
+    [self verifyR1TodayEmptyAndExposure:navigation];
+    [self verifyR1TwoOrderCustomer:store];
+    [self verifyR2DataAndCommandRegressions:store settings:settings];
+    [self verifyR2SafeAreaHeaders:navigation];
+    [self verifyR2MainThreadNameHydrationWithStore:store completion:^{
+        [self verifyR2PassWindowFocusExclusion:navigation completion:^{
+            [self verifyR2MessageHookGuardsWithStore:store navigation:navigation completion:^{
+                [self writeReport];
+            }];
+        }];
+    }];
 }
 
 - (void)savePreview:(NSString *)name {

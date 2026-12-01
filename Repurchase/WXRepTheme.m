@@ -298,7 +298,8 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     [v addSubview:t];
     UILabel *s = [self label:sub font:[self f12] color:[self ink3]];
     s.textAlignment = NSTextAlignmentCenter;
-    s.frame = CGRectMake(16, 116, f.size.width - 32, 36);
+    CGFloat subH = MAX(36.0, f.size.height - 124.0);
+    s.frame = CGRectMake(16, 116, f.size.width - 32, subH);
     [v addSubview:s];
     return v;
 }

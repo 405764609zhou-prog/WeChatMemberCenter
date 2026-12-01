@@ -319,7 +319,9 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
     WXPointsStore *store = [WXPointsStore sharedStore];
     // 打开设置面板（备用入口，需过管理密码；主入口是悬浮球）
     if ([trim isEqualToString:[cfg fullCommand:cfg.settingsCommand]]) {
-        [WXSettingsVC presentVerifiedFrom:[WXUIHelper topViewController]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [WXSettingsVC presentVerifiedFrom:[WXUIHelper topViewController]];
+        });
         return YES;
     }
 
@@ -423,11 +425,13 @@ static BOOL WXProcessWrap(id wrap) {
     NSString *from    = WXStringValue(wrap, kWXFieldFrom);
     NSString *to      = WXStringValue(wrap, kWXFieldTo);
     if (content.length == 0) return NO;
-    if (WXIsDuplicate(wrap, content, from, to)) return NO;
 
-    NSString *my = WXDetectMyWxid();
-    // 明确识别到自己 wxid 时，忽略"客户发来的"消息
-    if (my.length > 0 && [my isEqualToString:to] && ![my isEqualToString:from]) return NO;
+    NSString *my = WXMyWxidForDirection();
+    if (my.length == 0 || from.length == 0 || to.length == 0) return NO;
+    if (![from isEqualToString:my] || [to isEqualToString:my]) return NO;
+    if ([from hasSuffix:@"@chatroom"] || [to hasSuffix:@"@chatroom"]) return NO;
+
+    if (WXIsDuplicate(wrap, content, from, to)) return NO;
 
     return WXHandleCommand(content, from, to, NO);
 }
@@ -664,18 +668,19 @@ static BOOL WXIsCustomerSideCommand(id wrap) {
     if (content.length == 0) return NO;
     NSString *from = WXStringValue(wrap, kWXFieldFrom);
     NSString *to   = WXStringValue(wrap, kWXFieldTo);
+    if ([from hasSuffix:@"@chatroom"] || [to hasSuffix:@"@chatroom"]) return NO;
     NSString *my   = WXMyWxidForDirection();
     if (my.length == 0 || from.length == 0) return NO;   // 认不出身份：不猜
     if ([from isEqualToString:my]) return NO;            // 自己发出来的
+    BOOL isQuery = WXIsCustomerQueryText(content);
+    if (!isQuery && !WXIsCommandText(content)) return NO;   // 普通聊天，不接管
     if (to.length > 0 && ![to isEqualToString:my]) {
-        // 明确不是发给我的（例如群聊）→ 不接管，交回原逻辑
+        // 明确不是发给我的 → 不接管，交回原逻辑
         [[WXPointsStore sharedStore] appendOpLog:@"客户指令未分流"
                                           detail:[NSString stringWithFormat:@"from=%@ to=%@ my=%@",
                                                   from, to, my]];
         return NO;
     }
-    BOOL isQuery = WXIsCustomerQueryText(content);
-    if (!isQuery && !WXIsCommandText(content)) return NO;   // 普通聊天，不接管
     if (isQuery) {
         WXHandleCustomerCommand(content, from);
     } else {
@@ -731,11 +736,11 @@ static BOOL WXHandleInputReactive(UITextView *tv) {
     if (now - gLastInputHandleTime < 1.0) return NO;
 
     NSString *toWxid = WXDetectChatTargetWxid(nil);
-    if (toWxid.length == 0) {
-        NSLog(@"[WeChatPoints] input-reactive: target unknown, skip");
+    if (toWxid.length == 0 || [toWxid hasSuffix:@"@chatroom"]) {
+        NSLog(@"[WeChatPoints] input-reactive: target unknown or chatroom, skip");
         return NO;
     }
-    NSString *myWxid = WXDetectMyWxid() ?: @"";
+    NSString *myWxid = WXMyWxidForDirection() ?: @"";
 
     gInputBusy = YES;
     gLastInputHandleTime = now;
@@ -794,10 +799,10 @@ static BOOL WXProcessBeforeSend(id wrap) {
     if (!WXIsCommandText(content)) return NO;
 
     NSString *toWxid = WXDetectChatTargetWxid(wrap);
-    NSString *myWxid = WXDetectMyWxid() ?: @"";
-    if (toWxid.length == 0) {
-        // 取不到目标就放行，宁可让指令发出也不能记错客户
-        NSLog(@"[WeChatPoints] before-send: target wxid unknown, let it pass");
+    NSString *myWxid = WXMyWxidForDirection() ?: @"";
+    if (toWxid.length == 0 || [toWxid hasSuffix:@"@chatroom"]) {
+        // 取不到目标或群聊就放行，宁可让指令发出也不能记错客户
+        NSLog(@"[WeChatPoints] before-send: target wxid unknown or chatroom, let it pass");
         return NO;
     }
 
@@ -860,9 +865,10 @@ static BOOL WXIsOutgoingCommand(id wrap) {
     NSString *from = WXStringValue(wrap, kWXFieldFrom);
     NSString *to   = WXStringValue(wrap, kWXFieldTo);
     NSString *my   = WXMyWxidForDirection();
-    if (my.length == 0) return NO;                        // 认不出自己：保守放行，绝不误拦客户消息
+    if (my.length == 0 || to.length == 0) return NO;      // 认不出自己或目标为空：保守放行
     if (![from isEqualToString:my]) return NO;            // 不是自己发的
-    if (to.length > 0 && [to isEqualToString:my]) return NO;  // 自己发给自己
+    if ([to isEqualToString:my]) return NO;               // 自己发给自己
+    if ([from hasSuffix:@"@chatroom"] || [to hasSuffix:@"@chatroom"]) return NO;
     return YES;
 }
 

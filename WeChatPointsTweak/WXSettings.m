@@ -533,6 +533,24 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     return name.length ? name : @"老板";
 }
 
+static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, NSString *> *values) {
+    if (!text.length || !values.count) return text ?: @"";
+    static NSRegularExpression *tokenRegex = nil;
+    static dispatch_once_t tokenOnce;
+    dispatch_once(&tokenOnce, ^{
+        tokenRegex = [NSRegularExpression regularExpressionWithPattern:@"\\{[^}]+\\}" options:0 error:nil];
+    });
+    NSArray<NSTextCheckingResult *> *matches = [tokenRegex matchesInString:text options:0 range:NSMakeRange(0, text.length)];
+    if (!matches.count) return text;
+    NSMutableString *buf = [text mutableCopy];
+    for (NSTextCheckingResult *m in [matches reverseObjectEnumerator]) {
+        NSString *key = [text substringWithRange:m.range];
+        NSString *val = values[key];
+        if (val) [buf replaceCharactersInRange:m.range withString:val];
+    }
+    return buf;
+}
+
 - (NSString *)memberNoticeForKind:(NSString *)kind customer:(NSString *)customer
                            delta:(NSInteger)delta meters:(NSInteger)meters preview:(BOOL)preview {
     NSUInteger count = [kind isEqualToString:WXMemberReferralKind] && !customer.length ? 1 : 0;
@@ -604,10 +622,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         }
         message = [[titled componentsJoinedByString:@"\n"] mutableCopy];
     }
-    for (NSString *key in variables) {
-        [message replaceOccurrencesOfString:key withString:variables[key] options:NSLiteralSearch range:NSMakeRange(0, message.length)];
-    }
-    return [message stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return [WXReplaceNoticeTokens(message, variables) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
 - (NSDictionary<NSString *, NSString *> *)upgradeNoticeVariablesForMeters:(NSInteger)meters {
@@ -633,10 +648,8 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         reminder = copy[0];
         text = copy[1];
     }
-    for (NSString *key in values) {
-        reminder = [reminder stringByReplacingOccurrencesOfString:key withString:values[key]];
-        text = [text stringByReplacingOccurrencesOfString:key withString:values[key]];
-    }
+    reminder = WXReplaceNoticeTokens(reminder, values);
+    text = WXReplaceNoticeTokens(text, values);
     return @{@"{升级提醒}":reminder, @"{升级福利}":text};
 }
 
@@ -760,39 +773,62 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 
 static NSString *WXNoticeLineWithTitle(NSString *line, NSUInteger fieldStart, NSString *title) {
     NSString *before = [line substringToIndex:fieldStart];
-    NSRange colon = [before rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"：:"]];
+    NSRange colon = [before rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"：:"]
+                                            options:NSBackwardsSearch];
     NSCharacterSet *whitespace = NSCharacterSet.whitespaceCharacterSet;
     if (colon.location != NSNotFound &&
         ![[before substringFromIndex:NSMaxRange(colon)] stringByTrimmingCharactersInSet:whitespace].length) {
-        NSUInteger headingStart = [before rangeOfCharacterFromSet:whitespace.invertedSet].location;
-        return [line stringByReplacingCharactersInRange:NSMakeRange(headingStart, colon.location - headingStart)
-            withString:title];
+        NSCharacterSet *segmentStop = [NSCharacterSet characterSetWithCharactersInString:@"}，,；;｜|/"];
+        NSRange prevSep = [before rangeOfCharacterFromSet:segmentStop options:NSBackwardsSearch
+                                                    range:NSMakeRange(0, colon.location)];
+        NSUInteger searchStart = prevSep.location == NSNotFound ? 0 : NSMaxRange(prevSep);
+        NSRange headingRange = [before rangeOfCharacterFromSet:whitespace.invertedSet options:0
+                                                         range:NSMakeRange(searchStart, colon.location - searchStart)];
+        if (headingRange.location != NSNotFound) {
+            return [line stringByReplacingCharactersInRange:NSMakeRange(headingRange.location, colon.location - headingRange.location)
+                withString:title];
+        }
     }
     return [line stringByReplacingCharactersInRange:NSMakeRange(fieldStart, 0)
         withString:[title stringByAppendingString:@"："]];
 }
 
 static NSString *WXNoticeLineWithCustomTitle(NSString *line, NSDictionary *values, NSDictionary *titles) {
-    NSRange field = [line rangeOfString:@"{"];
-    if (field.location == NSNotFound) return line;
-    NSRange close = [line rangeOfString:@"}" options:0 range:NSMakeRange(field.location, line.length - field.location)];
-    if (close.location == NSNotFound) return line;
-    NSString *token = [line substringWithRange:NSMakeRange(field.location, NSMaxRange(close) - field.location)];
-    NSString *title = titles[token], *value = values[token];
-    if (![title isKindOfClass:NSString.class] || !title.length || !value.length) return line;
+    if (!line.length || !titles.count) return line;
+    NSString *out = line;
+    NSUInteger pos = 0;
+    while (pos < out.length) {
+        NSRange field = [out rangeOfString:@"{" options:0 range:NSMakeRange(pos, out.length - pos)];
+        if (field.location == NSNotFound) break;
+        NSRange close = [out rangeOfString:@"}" options:0 range:NSMakeRange(field.location, out.length - field.location)];
+        if (close.location == NSNotFound) break;
+        NSString *token = [out substringWithRange:NSMakeRange(field.location, NSMaxRange(close) - field.location)];
+        NSString *title = titles[token], *value = values[token];
+        if (![title isKindOfClass:NSString.class] || !title.length ||
+            ![value isKindOfClass:NSString.class] || !value.length) {
+            pos = field.location + 1;
+            continue;
+        }
 
-    if ([token isEqualToString:@"{升级提醒}"] || [token isEqualToString:@"{升级福利}"]) {
-        NSString *trimmed = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if ([trimmed isEqualToString:token]) {
-            NSRange separator = [value rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"：:\n"]];
-            if (separator.location != NSNotFound && separator.location > 0 &&
-                [value characterAtIndex:separator.location] != '\n') {
-                NSString *updated = [value stringByReplacingCharactersInRange:NSMakeRange(0, separator.location) withString:title];
-                return [line stringByReplacingOccurrencesOfString:token withString:updated];
+        if ([token isEqualToString:@"{升级提醒}"] || [token isEqualToString:@"{升级福利}"]) {
+            NSString *trimmed = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if ([trimmed isEqualToString:token]) {
+                NSRange separator = [value rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"：:\n"]];
+                if (separator.location != NSNotFound && separator.location > 0 &&
+                    [value characterAtIndex:separator.location] != '\n') {
+                    NSString *updated = [value stringByReplacingCharactersInRange:NSMakeRange(0, separator.location) withString:title];
+                    return [out stringByReplacingOccurrencesOfString:token withString:updated];
+                }
+                return out;
             }
         }
+        NSString *updated = WXNoticeLineWithTitle(out, field.location, title);
+        NSInteger delta = (NSInteger)updated.length - (NSInteger)out.length;
+        NSInteger nextPos = (NSInteger)NSMaxRange(close) + delta;
+        out = updated;
+        pos = nextPos > (NSInteger)pos ? (NSUInteger)nextPos : (pos + 1);
     }
-    return WXNoticeLineWithTitle(line, field.location, title);
+    return out;
 }
 
 static NSString *WXCompressBlankLines(NSString *s) {
@@ -915,21 +951,7 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
         NSString *rendered = isAdd && self.noticeFieldTitles.count
             ? WXNoticeLineWithCustomTitle(line, vars, self.noticeFieldTitles) : line;
         // 单次扫描替换占位符，避免字段值包含 {…} 时因 NSDictionary 遍历顺序产生二次替换
-        static NSRegularExpression *tokenRegex = nil;
-        static dispatch_once_t tokenOnce;
-        dispatch_once(&tokenOnce, ^{
-            tokenRegex = [NSRegularExpression regularExpressionWithPattern:@"\\{[^}]+\\}" options:0 error:nil];
-        });
-        NSArray<NSTextCheckingResult *> *matches = [tokenRegex matchesInString:rendered options:0 range:NSMakeRange(0, rendered.length)];
-        if (matches.count > 0) {
-            NSMutableString *buf = [rendered mutableCopy];
-            for (NSTextCheckingResult *m in [matches reverseObjectEnumerator]) {
-                NSString *key = [rendered substringWithRange:m.range];
-                NSString *val = vars[key];
-                if (val) [buf replaceCharactersInRange:m.range withString:val];
-            }
-            rendered = buf;
-        }
+        rendered = WXReplaceNoticeTokens(rendered, vars);
         BOOL empty = ![rendered stringByTrimmingCharactersInSet:whitespace].length;
         BOOL manualBlank = ![line stringByTrimmingCharactersInSet:whitespace].length;
         if (isAdd && empty && !manualBlank) continue;

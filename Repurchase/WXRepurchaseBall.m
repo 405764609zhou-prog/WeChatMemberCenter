@@ -97,6 +97,10 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 
 @implementation WXRepPassWindow
 
+- (BOOL)canBecomeKeyWindow {
+    return self.rootViewController.presentedViewController != nil;
+}
+
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     @try {
         // 查 window 直属子视图：rootViewController.view（球/面板都在里面），
@@ -120,9 +124,18 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 #pragma mark - 事件穿透容器（第二层保险）
 
 @interface WXRepPassView : UIView
+@property (nonatomic, copy) void (^onBoundsChange)(void);
+@property (nonatomic, assign) CGSize lastBoundsSize;
 @end
 
 @implementation WXRepPassView
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (!CGSizeEqualToSize(self.bounds.size, self.lastBoundsSize)) {
+        self.lastBoundsSize = self.bounds.size;
+        if (self.onBoundsChange) self.onBoundsChange();
+    }
+}
 // 点到球（子视图）正常响应；点到空白（自己）返回 nil，让事件落到微信窗口
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *v = [super hitTest:point withEvent:event];
@@ -210,6 +223,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 - (void)collapseBallToSide:(NSInteger)side;
 - (void)expandBall;
 - (void)rescheduleAfterInteraction;
+- (void)reclampBallForCurrentBounds;
 @end
 
 @implementation WXRepBallController
@@ -272,6 +286,12 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 
         WXRepPassView *root = [[WXRepPassView alloc] initWithFrame:bounds];
         root.backgroundColor = [UIColor clearColor];
+        root.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        root.lastBoundsSize = bounds.size;
+        __weak WXRepBallController *weakSelf = self;
+        root.onBoundsChange = ^{
+            [weakSelf reclampBallForCurrentBounds];
+        };
         UIViewController *vc = [UIViewController new];
         vc.view = root;
         w.rootViewController = vc;
@@ -337,15 +357,39 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 
 /// 停靠位（展开态圆心）：从记住的边/纵坐标还原，统一给 restore 与 expand 复用
 - (CGPoint)dockedCenter {
+    CGRect bounds = (self.rootView && self.rootView.bounds.size.width >= 100 && self.rootView.bounds.size.height >= 100)
+                    ? self.rootView.bounds : [UIScreen mainScreen].bounds;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSInteger side = [ud objectForKey:kDockSide] ? [ud integerForKey:kDockSide] : 1;
     CGFloat y = [ud objectForKey:kDockY] ? [ud doubleForKey:kDockY]
-                                         : [UIScreen mainScreen].bounds.size.height * 0.62;
-    CGFloat w = [UIScreen mainScreen].bounds.size.width;
-    CGFloat h = [UIScreen mainScreen].bounds.size.height;
+                                         : bounds.size.height * 0.62;
+    CGFloat w = bounds.size.width;
+    CGFloat h = bounds.size.height;
     y = MIN(MAX(y, kBallSize / 2 + 24), h - kBallSize / 2 - 24);
     CGFloat x = (side == 0) ? (kBallSize / 2 + 2) : (w - kBallSize / 2 - 2);
     return CGPointMake(x, y);
+}
+
+- (void)reclampBallForCurrentBounds {
+    if (self.dragging || !self.ball || !self.rootView) return;
+    CGFloat w = self.rootView.bounds.size.width;
+    CGFloat h = self.rootView.bounds.size.height;
+    if (w < 100 || h < 100) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSInteger side = [ud objectForKey:kDockSide] ? [ud integerForKey:kDockSide]
+                                                  : ((self.ball.center.x < w / 2.0) ? 0 : 1);
+    CGFloat y = MIN(MAX(self.ball.center.y, kBallSize / 2 + 24), h - kBallSize / 2 - 24);
+    CGFloat x;
+    if (self.collapsed) {
+        x = (side == 0) ? (kCollapseReveal - kBallSize / 2.0)
+                        : (w - kCollapseReveal + kBallSize / 2.0);
+    } else {
+        x = (side == 0) ? (kBallSize / 2 + 2) : (w - kBallSize / 2 - 2);
+    }
+    CGPoint target = CGPointMake(x, y);
+    if (fabs(self.ball.center.x - target.x) > 0.5 || fabs(self.ball.center.y - target.y) > 0.5) {
+        self.ball.center = target;
+    }
 }
 
 - (void)restoreDockForBall:(WXRepBallView *)ball {
@@ -616,6 +660,11 @@ static UIWindowScene *WXRepFindWindowScene(void) {
                                              handler:^(UIAlertAction *a) {
             if (self.collapsed) [self expandBall];
             else { [self cancelCollapse]; [self collapseBall]; }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.window.isKeyWindow && self.window.rootViewController.presentedViewController == nil) {
+                    [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
+                }
+            });
         }]];
         // v1.1.6：菜单关闭（含点「取消」、点空白、点任一项）后必须重排计时。
         // 旧版取消 handler 是 nil，长按一次就把计时永久杀死 —— 这就是「有时不缩」的主因之一。
@@ -623,6 +672,11 @@ static UIWindowScene *WXRepFindWindowScene(void) {
                                                style:UIAlertActionStyleCancel
                                              handler:^(UIAlertAction *a) {
             [self rescheduleAfterInteraction];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.window.isKeyWindow && self.window.rootViewController.presentedViewController == nil) {
+                    [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
+                }
+            });
         }]];
         UIViewController *presenter = self.window.rootViewController;
         if (ac.popoverPresentationController) {
@@ -636,7 +690,12 @@ static UIWindowScene *WXRepFindWindowScene(void) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 @try {
-                    if (presenter.presentedViewController == nil) [weak rescheduleAfterInteraction];
+                    if (presenter.presentedViewController == nil) {
+                        [weak rescheduleAfterInteraction];
+                        if (weak.window.isKeyWindow) {
+                            [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
+                        }
+                    }
                 } @catch (NSException *e) { }
             });
         }];
@@ -666,6 +725,9 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     [self dismissPanelSilently];
     [self refresh];
     [self rescheduleAfterInteraction];   // v1.1.6 面板关掉后恢复计时（旧版漏了这一步）
+    if (self.window.isKeyWindow && self.window.rootViewController.presentedViewController == nil) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
+    }
 }
 
 @end

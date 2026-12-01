@@ -24,41 +24,60 @@
 }
 
 + (UIViewController *)topViewControllerExcludingWindow:(UIWindow *)exclude {
-    UIWindow *keyWin = nil;
-    if (@available(iOS 13.0, *)) {
-        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
-            if (sc.activationState != UISceneActivationStateForegroundActive ||
-                ![sc isKindOfClass:[UIWindowScene class]]) continue;
-            for (UIWindow *w in ((UIWindowScene *)sc).windows) {
-                if (w.isKeyWindow && w != exclude) { keyWin = w; break; }
+    UIViewController *(^resolve)(void) = ^UIViewController * {
+        Class passCls = NSClassFromString(@"WXRepPassWindow");
+        BOOL (^isUsableWindow)(UIWindow *) = ^BOOL(UIWindow *w) {
+            if (!w || w == exclude || w.hidden || !w.rootViewController) return NO;
+            if (passCls && [w isKindOfClass:passCls]) return NO;
+            return YES;
+        };
+        UIWindow *keyWin = nil;
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                if (sc.activationState != UISceneActivationStateForegroundActive ||
+                    ![sc isKindOfClass:[UIWindowScene class]]) continue;
+                for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                    if (w.isKeyWindow && isUsableWindow(w)) { keyWin = w; break; }
+                }
+                if (!keyWin) {
+                    for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                        if (isUsableWindow(w)) { keyWin = w; break; }
+                    }
+                }
+                if (keyWin) break;
+            }
+        }
+        if (!keyWin) {
+            for (UIWindow *w in [UIApplication sharedApplication].windows) {
+                if (w.isKeyWindow && isUsableWindow(w)) { keyWin = w; break; }
             }
             if (!keyWin) {
-                for (UIWindow *w in ((UIWindowScene *)sc).windows) {
-                    if (w != exclude) { keyWin = w; break; }
+                for (UIWindow *w in [UIApplication sharedApplication].windows) {
+                    if (isUsableWindow(w)) { keyWin = w; break; }
                 }
             }
-            if (keyWin) break;
         }
-    }
-    if (!keyWin) {
-        for (UIWindow *w in [UIApplication sharedApplication].windows) {
-            if (w != exclude) { keyWin = w; break; }
-        }
-    }
-    if (!keyWin) return nil;
+        if (!keyWin) return nil;
 
-    UIViewController *vc = keyWin.rootViewController;
-    while (vc) {
-        UIViewController *next = vc.presentedViewController;
-        if (!next && [vc isKindOfClass:[UINavigationController class]]) {
-            next = ((UINavigationController *)vc).visibleViewController;
-        } else if (!next && [vc isKindOfClass:[UITabBarController class]]) {
-            next = ((UITabBarController *)vc).selectedViewController;
+        UIViewController *vc = keyWin.rootViewController;
+        while (vc) {
+            UIViewController *next = vc.presentedViewController;
+            if (!next && [vc isKindOfClass:[UINavigationController class]]) {
+                next = ((UINavigationController *)vc).visibleViewController;
+            } else if (!next && [vc isKindOfClass:[UITabBarController class]]) {
+                next = ((UITabBarController *)vc).selectedViewController;
+            }
+            if (!next || next == vc) break;
+            vc = next;
         }
-        if (!next || next == vc) break;
-        vc = next;
-    }
-    return vc;
+        return vc;
+    };
+    if ([NSThread isMainThread]) return resolve();
+    __block UIViewController *result = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        result = resolve();
+    });
+    return result;
 }
 
 @end

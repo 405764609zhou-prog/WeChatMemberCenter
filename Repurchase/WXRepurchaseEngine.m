@@ -22,6 +22,7 @@
 
 #import "WXRepurchaseEngine.h"
 #import "WXRepContactName.h"
+#include <math.h>
 
 // 内部方法前置声明：Clang 在 @implementation 内调用后面定义的方法会警告，
 // Theos 开 -Werror 会把警告变成编译错误。
@@ -42,6 +43,7 @@ static WXRepSnapshot *sSnap = nil;
 static NSUInteger sSnapMainVer = 0;
 static NSUInteger sSnapOwnVer = 0;
 static NSString *sSnapDay = nil;
+static BOOL sSnapNamesHydrated = NO;
 
 @implementation WXRepurchaseEngine
 
@@ -53,7 +55,13 @@ static NSString *sSnapDay = nil;
     NSMutableDictionary<NSString *, NSNumber *> *daily = [NSMutableDictionary dictionary];
     for (id r in records) {
         if (![r isKindOfClass:[NSDictionary class]] || [r[@"reversed"] boolValue]) continue;
-        NSDate *d = [WXRepCommon parseDate:r[@"date"]];
+        NSDate *d = nil;
+        id stampValue = r[@"stamp"];
+        if ([stampValue isKindOfClass:[NSNumber class]]) {
+            double ts = [stampValue doubleValue];
+            if (isfinite(ts) && ts > 0) d = [NSDate dateWithTimeIntervalSince1970:ts];
+        }
+        if (!d) d = [WXRepCommon parseDate:r[@"date"]];
         if (!d) continue;
         NSString *k = [WXRepCommon dayKey:d];
         // 只有确实没有 meters 字段的旧流水才回退到积分；明确为 0 的奖励积分不算采购。
@@ -125,7 +133,10 @@ static NSString *sSnapDay = nil;
 #pragma mark - 快照（一次算完，界面共用）
 
 + (void)invalidate {
-    @synchronized ([WXRepurchaseEngine class]) { sSnap = nil; }
+    @synchronized ([WXRepurchaseEngine class]) {
+        sSnap = nil;
+        sSnapNamesHydrated = NO;
+    }
 }
 
 + (WXRepSnapshot *)snapshot {
@@ -133,13 +144,16 @@ static NSString *sSnapDay = nil;
         NSUInteger mv = [WXRepCommon mainDataVersion];
         NSUInteger ov = [WXRepCommon ownDataVersion];
         NSString *day = [WXRepCommon todayKey];
-        BOOL fresh = sSnap && sSnapMainVer == mv && sSnapOwnVer == ov && [sSnapDay isEqualToString:day];
+        BOOL isMain = [NSThread isMainThread];
+        BOOL fresh = sSnap && sSnapMainVer == mv && sSnapOwnVer == ov && [sSnapDay isEqualToString:day]
+                     && (!isMain || sSnapNamesHydrated);
         if (fresh) return sSnap;
         WXRepSnapshot *s = [self buildSnapshot];
         sSnap = s;
         sSnapMainVer = mv;
         sSnapOwnVer = ov;
         sSnapDay = day;
+        sSnapNamesHydrated = isMain;
         return s;
     }
 }
@@ -160,7 +174,7 @@ static NSString *sSnapDay = nil;
         case WXRepStateActive:   base = 0;    break;
     }
     if (c.state == WXRepStateNewVisit) return base - MIN(200.0, (double)c.daysSince);
-    if (!c.cycleTrusted) return base;
+    if (!c.cycleTrusted) return base + MIN(200.0, (double)c.daysSince);
     double relativeAge = (double)c.daysSince / c.avgCycleDays;
     if (c.state == WXRepStateSleeping) return base - MIN(200.0, relativeAge * 10.0);
     return base + MIN(200.0, relativeAge * 10.0);
@@ -222,7 +236,7 @@ static NSString *sSnapDay = nil;
             c.avgCycleDays = cycle;
             c.cycleTrusted = (cycle > 0);
             c.predictedDate = (cycle > 0 && c.lastPurchase)
-                            ? [[NSCalendar currentCalendar] dateByAddingUnit:NSCalendarUnitDay
+                            ? [[WXRepCommon businessCalendar] dateByAddingUnit:NSCalendarUnitDay
                                         value:(NSInteger)(cycle + 0.5) toDate:c.lastPurchase options:0] : nil;
 
             // ---- 状态判定：按优先级逐层排除，任何一层命中都不再提醒 ----
@@ -254,8 +268,47 @@ static NSString *sSnapDay = nil;
                                (long)c.daysSince, (long)visit];
                 }
             } else if (!c.cycleTrusted) {
-                [why addObject:[NSString stringWithFormat:@"周期不可信（有效间隔不足或 < %ld 天）", (long)minCyc]];
-                verdict = @"周期不可信，归入观察中 → 不提醒";
+                double singleGap = (gaps.count == 1) ? MIN(180.0, [gaps.firstObject doubleValue]) : 0;
+                if (singleGap >= (double)minCyc) {
+                    double effAdvance = MIN((double)advance, MAX(1.0, singleGap / 2.0));
+                    double nearStart = MAX((double)grace, singleGap - effAdvance);
+                    double sleepAt = singleGap * sleepM;
+                    [why addObject:[NSString stringWithFormat:@"周期尚未稳定（仅 1 个有效间隔 %.0f 天 · 提前 %.0f 天 · 临近线第 %.0f 天）",
+                                    singleGap, effAdvance, nearStart]];
+                    if ((double)c.daysSince < nearStart) {
+                        verdict = [NSString stringWithFormat:@"周期观察中（距上次 %ld 天 < 临近线 %.0f 天）→ 不打扰",
+                                   (long)c.daysSince, nearStart];
+                    } else if ((double)c.daysSince < singleGap) {
+                        c.state = WXRepStateNear;
+                        verdict = [NSString stringWithFormat:@"周期观察中（距上次 %ld 天 ≥ %.0f 天）→ 临近参考，可轻轻铺垫",
+                                   (long)c.daysSince, nearStart];
+                    } else if ((double)c.daysSince < sleepAt) {
+                        c.state = WXRepStateDue;
+                        verdict = [NSString stringWithFormat:@"周期观察中（距上次 %ld 天 ≥ 参考间隔 %.0f 天）→ 该跟进",
+                                   (long)c.daysSince, singleGap];
+                    } else {
+                        c.state = WXRepStateSleeping;
+                        verdict = [NSString stringWithFormat:@"周期观察中（距上次 %ld 天 ≥ 沉睡参考线 %.0f 天）→ 沉睡",
+                                   (long)c.daysSince, sleepAt];
+                    }
+                } else {
+                    double fallbackWindow = (double)MAX(grace, MAX(visit, minCyc));
+                    double fallbackSleep = fallbackWindow * sleepM;
+                    [why addObject:[NSString stringWithFormat:@"周期不可信（有效间隔不足或 < %ld 天 · 兜底观察期 %.0f 天）",
+                                    (long)minCyc, fallbackWindow]];
+                    if ((double)c.daysSince < fallbackWindow) {
+                        verdict = [NSString stringWithFormat:@"周期不可信，观察中（距上次 %ld 天 < %.0f 天）→ 不提醒",
+                                   (long)c.daysSince, fallbackWindow];
+                    } else if ((double)c.daysSince < fallbackSleep) {
+                        c.state = WXRepStateDue;
+                        verdict = [NSString stringWithFormat:@"周期未固定但已满 %.0f 天未补货（距上次 %ld 天）→ 该跟进",
+                                   fallbackWindow, (long)c.daysSince];
+                    } else {
+                        c.state = WXRepStateSleeping;
+                        verdict = [NSString stringWithFormat:@"周期未固定且超 %.0f 天未补货（距上次 %ld 天）→ 沉睡",
+                                   fallbackSleep, (long)c.daysSince];
+                    }
+                }
             } else {
                 double effAdvance = MIN((double)advance, MAX(1.0, cycle / 2.0));
                 double nearStart = MAX((double)grace, cycle - effAdvance);
@@ -384,6 +437,11 @@ static NSString *sSnapDay = nil;
             return @"当前没有到期的复购动作。可在客户卡里查看免打扰、延后或跟进记录。";
 
         case WXRepStateNear: {
+            if (!c.cycleTrusted) {
+                return [NSString stringWithFormat:
+                        @"%@已有 %ld 次采购记录（周期尚未固定），距上次进货已 %ld 天。可以先轻描淡写问一句库存或用料进度，不急着报价催单。",
+                        c.name, (long)c.purchaseCount, (long)c.daysSince];
+            }
             NSInteger left = (NSInteger)(c.avgCycleDays - c.daysSince);
             if (left < 0) left = 0;
             return [NSString stringWithFormat:
@@ -391,11 +449,21 @@ static NSString *sSnapDay = nil;
                     c.name, c.avgCycleDays, (long)c.daysSince, (long)left];
         }
         case WXRepStateDue:
+            if (!c.cycleTrusted) {
+                return [NSString stringWithFormat:
+                        @"%@已有 %ld 次采购记录（周期尚未固定），距上次进货已过 %ld 天。建议先问库存或近期用料计划，有需要再提供规格或样品。",
+                        c.name, (long)c.purchaseCount, (long)c.daysSince];
+            }
             return [NSString stringWithFormat:
                     @"%@的参考采购周期为 %.0f 天，本次已过 %ld 天。建议先问库存或用料进度，有需求时再提供规格、样品或报价。",
                     c.name, c.avgCycleDays, (long)c.daysSince];
 
         case WXRepStateSleeping:
+            if (!c.cycleTrusted) {
+                return [NSString stringWithFormat:
+                        @"%@已有 %ld 次采购记录（周期尚未固定），最近一次拿货已过 %ld 天。先轻松问候并了解近况，再根据反馈决定后续节奏。",
+                        c.name, (long)c.purchaseCount, (long)c.daysSince];
+            }
             return [NSString stringWithFormat:
                     @"%@的参考采购周期为 %.0f 天，最近一次拿货已过 %ld 天。先问候并了解近况，再根据对方反馈决定是否继续。",
                     c.name, c.avgCycleDays, (long)c.daysSince];

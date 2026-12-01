@@ -32,18 +32,34 @@ static void WXCollectTextViews(UIView *view, NSMutableArray<UITextView *> *out) 
 
 /// 找当前前台 window
 static UIWindow *WXKeyWindow(void) {
+    Class passCls = NSClassFromString(@"WXRepPassWindow");
+    BOOL (^isUsableWindow)(UIWindow *) = ^BOOL(UIWindow *w) {
+        if (!w || w.hidden || !w.rootViewController) return NO;
+        if (passCls && [w isKindOfClass:passCls]) return NO;
+        return YES;
+    };
     if (@available(iOS 13.0, *)) {
         for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
             if (sc.activationState == UISceneActivationStateForegroundActive &&
                 [sc isKindOfClass:[UIWindowScene class]]) {
-                for (UIWindow *w in ((UIWindowScene *)sc).windows) {
-                    if (w.isKeyWindow) return w;
+                NSArray<UIWindow *> *wins = ((UIWindowScene *)sc).windows;
+                for (UIWindow *w in wins) {
+                    if (w.isKeyWindow && isUsableWindow(w)) return w;
                 }
-                return ((UIWindowScene *)sc).windows.firstObject;
+                for (UIWindow *w in wins) {
+                    if (isUsableWindow(w)) return w;
+                }
             }
         }
     }
-    return [UIApplication sharedApplication].windows.firstObject;
+    NSArray<UIWindow *> *appWins = [UIApplication sharedApplication].windows;
+    for (UIWindow *w in appWins) {
+        if (w.isKeyWindow && isUsableWindow(w)) return w;
+    }
+    for (UIWindow *w in appWins) {
+        if (isUsableWindow(w)) return w;
+    }
+    return nil;
 }
 
 + (BOOL)fillInputWithText:(NSString *)text {

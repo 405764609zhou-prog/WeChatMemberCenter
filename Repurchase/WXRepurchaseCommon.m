@@ -62,13 +62,24 @@ static NSString *WXRepMainDataStamp(void) {
 
 #pragma mark - 日期
 
++ (NSCalendar *)businessCalendar {
+    static NSCalendar *cal;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+        cal.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"] ?: [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    });
+    return cal;
+}
+
 + (NSDateFormatter *)dateFormatter {
     static NSDateFormatter *f;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         f = [NSDateFormatter new];
         f.dateFormat = @"yyyy-MM-dd HH:mm:ss";
-        f.timeZone = [NSTimeZone localTimeZone];
+        f.calendar = [self businessCalendar];
+        f.timeZone = [self businessCalendar].timeZone;
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     });
     return f;
@@ -86,13 +97,14 @@ static NSString *WXRepMainDataStamp(void) {
     dispatch_once(&once, ^{
         f = [NSDateFormatter new];
         f.dateFormat = @"yyyyMMdd";
-        f.timeZone = [NSTimeZone localTimeZone];
+        f.calendar = [self businessCalendar];
+        f.timeZone = [self businessCalendar].timeZone;
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     });
     return [f stringFromDate:d];
 }
 
-/// yyyyMMdd -> 当天 00:00（本地时区）。采购日统一用它表示，避免时分秒抖动。
+/// yyyyMMdd -> 当天 00:00（业务时区 Asia/Shanghai）。采购日统一用它表示，避免时分秒抖动。
 + (NSDate *)dateFromDayKey:(NSString *)k {
     if (![k isKindOfClass:[NSString class]] || k.length != 8) return nil;
     static NSDateFormatter *f;
@@ -100,8 +112,10 @@ static NSString *WXRepMainDataStamp(void) {
     dispatch_once(&once, ^{
         f = [NSDateFormatter new];
         f.dateFormat = @"yyyyMMdd";
-        f.timeZone = [NSTimeZone localTimeZone];
+        f.calendar = [self businessCalendar];
+        f.timeZone = [self businessCalendar].timeZone;
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        f.lenient = NO;
     });
     return [f dateFromString:k];
 }
@@ -115,7 +129,8 @@ static NSString *WXRepMainDataStamp(void) {
     dispatch_once(&once, ^{
         f = [NSDateFormatter new];
         f.dateFormat = @"yyyy-MM-dd";
-        f.timeZone = [NSTimeZone localTimeZone];
+        f.calendar = [self businessCalendar];
+        f.timeZone = [self businessCalendar].timeZone;
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     });
     return [f stringFromDate:d];
@@ -128,7 +143,8 @@ static NSString *WXRepMainDataStamp(void) {
     dispatch_once(&once, ^{
         f = [NSDateFormatter new];
         f.dateFormat = @"MM-dd";
-        f.timeZone = [NSTimeZone localTimeZone];
+        f.calendar = [self businessCalendar];
+        f.timeZone = [self businessCalendar].timeZone;
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     });
     return [f stringFromDate:d];
@@ -137,7 +153,7 @@ static NSString *WXRepMainDataStamp(void) {
 /// 自然日差：昨天 23:50 到今天 00:10 也算 1 天，绝不受时分秒影响
 + (NSInteger)calendarDaysFrom:(NSDate *)from to:(NSDate *)to {
     if (!from || !to) return 0;
-    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSCalendar *cal = [self businessCalendar];
     NSDate *a = [cal startOfDayForDate:from];
     NSDate *b = [cal startOfDayForDate:to];
     NSDateComponents *c = [cal components:NSCalendarUnitDay fromDate:a toDate:b options:0];
@@ -248,12 +264,15 @@ static double WXRepNumSetting(NSString *key, double def) {
 + (NSInteger)minCycleDays    { NSInteger v = (NSInteger)WXRepNumSetting(@"minCycleDays", 7);  return v < 3 ? 3 : (v > 60 ? 60 : v); }
 
 + (void)setNumberSetting:(double)v forKey:(NSString *)key {
-    NSMutableDictionary *d = [self readOwnStore];
-    NSMutableDictionary *s = [d[@"settings"] isKindOfClass:[NSDictionary class]]
-                           ? [d[@"settings"] mutableCopy] : [NSMutableDictionary dictionary];
-    s[key] = @(v);
-    d[@"settings"] = s;
-    [self writeOwnStore:d];
+    if (!key.length) return;
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSMutableDictionary *s = [d[@"settings"] isKindOfClass:[NSDictionary class]]
+                               ? [d[@"settings"] mutableCopy] : [NSMutableDictionary dictionary];
+        s[key] = @(v);
+        d[@"settings"] = s;
+        [self writeOwnStore:d];
+    }
 }
 
 + (BOOL)ballEnabled {
@@ -285,12 +304,14 @@ static double WXRepNumSetting(NSString *key, double def) {
 
 + (void)setCustomName:(NSString *)n forWxid:(NSString *)wxid {
     if (wxid.length == 0) return;
-    NSMutableDictionary *d = [self readOwnStore];
-    NSMutableDictionary *names = [d[@"names"] isKindOfClass:[NSDictionary class]]
-                               ? [d[@"names"] mutableCopy] : [NSMutableDictionary dictionary];
-    if (n.length) names[wxid] = n; else [names removeObjectForKey:wxid];
-    d[@"names"] = names;
-    [self writeOwnStore:d];
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSMutableDictionary *names = [d[@"names"] isKindOfClass:[NSDictionary class]]
+                                   ? [d[@"names"] mutableCopy] : [NSMutableDictionary dictionary];
+        if (n.length) names[wxid] = n; else [names removeObjectForKey:wxid];
+        d[@"names"] = names;
+        [self writeOwnStore:d];
+    }
 }
 
 #pragma mark - 客户级覆盖（只影响本插件的提醒，不改主数据）
@@ -310,14 +331,17 @@ static double WXRepNumSetting(NSString *key, double def) {
 
 + (void)setManualCycle:(double)d forWxid:(NSString *)wxid {
     if (wxid.length == 0) return;
-    NSMutableDictionary *d0 = [self readOwnStore];
-    NSMutableDictionary *o = [self overrides];
-    NSMutableDictionary *one = [o[wxid] isKindOfClass:[NSDictionary class]]
-                             ? [o[wxid] mutableCopy] : [NSMutableDictionary dictionary];
-    if (d > 0) one[@"cycle"] = @(d); else [one removeObjectForKey:@"cycle"];
-    o[wxid] = one;
-    d0[@"overrides"] = o;
-    [self writeOwnStore:d0];
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d0 = [self readOwnStore];
+        NSMutableDictionary *o = [d0[@"overrides"] isKindOfClass:[NSDictionary class]]
+                               ? [d0[@"overrides"] mutableCopy] : [NSMutableDictionary dictionary];
+        NSMutableDictionary *one = [o[wxid] isKindOfClass:[NSDictionary class]]
+                                 ? [o[wxid] mutableCopy] : [NSMutableDictionary dictionary];
+        if (d > 0) one[@"cycle"] = @(d); else [one removeObjectForKey:@"cycle"];
+        o[wxid] = one;
+        d0[@"overrides"] = o;
+        [self writeOwnStore:d0];
+    }
 }
 
 + (NSInteger)muteDaysLeftForWxid:(NSString *)wxid {
@@ -328,11 +352,11 @@ static double WXRepNumSetting(NSString *key, double def) {
     if (![until isKindOfClass:[NSString class]] || until.length == 0) return 0;
     if ([until isEqualToString:@"forever"]) return -1;
     NSString *today = [self todayKey];
-    if ([until compare:today] == NSOrderedAscending) return 0;   // 已过期
+    if ([until compare:today] != NSOrderedDescending) return 0;   // 已到期（含今天到点）
     NSDate *u = [self dateFromDayKey:until];
     NSDate *n = [self dateFromDayKey:today];
     if (!u || !n) return 0;
-    return [self calendarDaysFrom:n to:u] + 1;
+    return [self calendarDaysFrom:n to:u];
 }
 
 + (BOOL)isMutedForWxid:(NSString *)wxid {
@@ -341,30 +365,37 @@ static double WXRepNumSetting(NSString *key, double def) {
 
 + (void)setMuteDays:(NSInteger)days forWxid:(NSString *)wxid {
     if (wxid.length == 0) return;
-    NSMutableDictionary *d0 = [self readOwnStore];
-    NSMutableDictionary *o = [self overrides];
-    NSMutableDictionary *one = [o[wxid] isKindOfClass:[NSDictionary class]]
-                             ? [o[wxid] mutableCopy] : [NSMutableDictionary dictionary];
-    if (days >= 999) {
-        one[@"muteUntil"] = @"forever";
-    } else if (days <= 0) {
-        [one removeObjectForKey:@"muteUntil"];
-    } else {
-        NSDate *u = [[NSDate date] dateByAddingTimeInterval:days * 86400.0];
-        one[@"muteUntil"] = [self dayKey:u];
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d0 = [self readOwnStore];
+        NSMutableDictionary *o = [d0[@"overrides"] isKindOfClass:[NSDictionary class]]
+                               ? [d0[@"overrides"] mutableCopy] : [NSMutableDictionary dictionary];
+        NSMutableDictionary *one = [o[wxid] isKindOfClass:[NSDictionary class]]
+                                 ? [o[wxid] mutableCopy] : [NSMutableDictionary dictionary];
+        if (days >= 999) {
+            one[@"muteUntil"] = @"forever";
+        } else if (days <= 0) {
+            [one removeObjectForKey:@"muteUntil"];
+        } else {
+            NSDate *base = [self dateFromDayKey:[self todayKey]] ?: [NSDate date];
+            NSDate *u = [[self businessCalendar] dateByAddingUnit:NSCalendarUnitDay value:days toDate:base options:0];
+            one[@"muteUntil"] = [self dayKey:u];
+        }
+        o[wxid] = one;
+        d0[@"overrides"] = o;
+        [self writeOwnStore:d0];
     }
-    o[wxid] = one;
-    d0[@"overrides"] = o;
-    [self writeOwnStore:d0];
 }
 
 + (void)clearOverrideForWxid:(NSString *)wxid {
     if (wxid.length == 0) return;
-    NSMutableDictionary *d0 = [self readOwnStore];
-    NSMutableDictionary *o = [self overrides];
-    [o removeObjectForKey:wxid];
-    d0[@"overrides"] = o;
-    [self writeOwnStore:d0];
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d0 = [self readOwnStore];
+        NSMutableDictionary *o = [d0[@"overrides"] isKindOfClass:[NSDictionary class]]
+                               ? [d0[@"overrides"] mutableCopy] : [NSMutableDictionary dictionary];
+        [o removeObjectForKey:wxid];
+        d0[@"overrides"] = o;
+        [self writeOwnStore:d0];
+    }
 }
 
 #pragma mark - 跟进标记
@@ -450,14 +481,19 @@ static double WXRepNumSetting(NSString *key, double def) {
     @synchronized ([WXRepCommon class]) {
         NSMutableDictionary *store = [self readOwnStore];
         BOOL changed = NO;
-        for (NSString *key in @[@"followed", @"nextFollowUp", @"overrides"]) {
+        for (NSString *key in @[@"followed", @"nextFollowUp", @"overrides", @"names"]) {
             if (![store[key] isKindOfClass:[NSDictionary class]]) continue;
             NSMutableDictionary *rows = [store[key] mutableCopy];
             for (NSString *oldId in aliases) {
                 NSString *newId = aliases[oldId];
                 id oldValue = rows[oldId], newValue = rows[newId];
                 if (!oldValue || !newId.length || [oldId isEqualToString:newId]) continue;
-                if (!newValue) {
+                if ([key isEqualToString:@"names"]) {
+                    if ([oldValue isKindOfClass:[NSString class]] && [(NSString *)oldValue length] &&
+                        (![newValue isKindOfClass:[NSString class]] || ![(NSString *)newValue length])) {
+                        rows[newId] = oldValue;
+                    }
+                } else if (!newValue) {
                     rows[newId] = oldValue;
                 } else if ([key isEqualToString:@"followed"] &&
                            [oldValue isKindOfClass:[NSString class]] && [newValue isKindOfClass:[NSString class]]) {
@@ -538,12 +574,14 @@ static double WXRepNumSetting(NSString *key, double def) {
 
 + (void)setTemplates:(NSArray *)t forState:(WXRepState)s {
     if (![t isKindOfClass:[NSArray class]]) return;
-    NSMutableDictionary *d = [self readOwnStore];
-    NSMutableDictionary *all = [d[@"templates"] isKindOfClass:[NSDictionary class]]
-                             ? [d[@"templates"] mutableCopy] : [[self defaultTemplates] mutableCopy];
-    all[[self stateKey:s]] = t;
-    d[@"templates"] = all;
-    [self writeOwnStore:d];
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSMutableDictionary *all = [d[@"templates"] isKindOfClass:[NSDictionary class]]
+                                 ? [d[@"templates"] mutableCopy] : [[self defaultTemplates] mutableCopy];
+        all[[self stateKey:s]] = t;
+        d[@"templates"] = all;
+        [self writeOwnStore:d];
+    }
 }
 
 #pragma mark - v1.4.0 话术情形（8 类，独立存储）
@@ -605,18 +643,20 @@ static double WXRepNumSetting(NSString *key, double def) {
 
 + (void)setTemplates:(NSArray *)t forScene:(WXRepScene)scene {
     if (![t isKindOfClass:[NSArray class]]) return;
-    NSMutableDictionary *d = [self readOwnStore];
-    NSMutableDictionary *all = [d[@"sceneTemplates"] isKindOfClass:[NSDictionary class]]
-                             ? [d[@"sceneTemplates"] mutableCopy] : [NSMutableDictionary dictionary];
-    all[[self sceneKeyStr:scene]] = t;
-    d[@"sceneTemplates"] = all;
-    [self writeOwnStore:d];
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSMutableDictionary *all = [d[@"sceneTemplates"] isKindOfClass:[NSDictionary class]]
+                                 ? [d[@"sceneTemplates"] mutableCopy] : [NSMutableDictionary dictionary];
+        all[[self sceneKeyStr:scene]] = t;
+        d[@"sceneTemplates"] = all;
+        [self writeOwnStore:d];
+    }
 }
 
 static NSString *WXRepFriendlySalutation(NSString *rawName) {
     NSString *s = [rawName isKindOfClass:[NSString class]] ? rawName : @"";
     s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (!s.length) return @"哥";
+    if (!s.length) return @"老板";
     // 去掉连续 7 位及以上数字（手机号/固话/编号），避免把备注里的电话直接念出来
     NSRegularExpression *phoneRe = [NSRegularExpression regularExpressionWithPattern:@"(?:\\+?86[-\\s]?)?\\d{7,}"
                                                                            options:0 error:nil];
@@ -634,7 +674,6 @@ static NSString *WXRepFriendlySalutation(NSString *rawName) {
         if (t.length) [clean addObject:t];
     }
     if (!clean.count) return @"老板";
-    if (clean.count == 1) return clean.firstObject;
     NSArray<NSString *> *bizWords = @[@"纺织", @"布业", @"布行", @"面料", @"服饰", @"服装",
                                       @"公司", @"商行", @"贸易", @"档口", @"客户", @"工厂", @"制衣", @"印花", @"柯桥"];
     NSMutableArray<NSString *> *personCandidates = [NSMutableArray array];
@@ -646,7 +685,7 @@ static NSString *WXRepFriendlySalutation(NSString *rawName) {
         if (!looksLikeBiz) [personCandidates addObject:part];
     }
     if (personCandidates.count) return personCandidates.lastObject;
-    return clean.lastObject;
+    return @"老板";
 }
 
 /// 变量化：只替换账户级稳定变量，值全部来自传入的客户对象（只读主数据）
@@ -676,14 +715,16 @@ static NSString *WXRepUsageKey(WXRepScene scene, NSString *text) {
 }
 + (void)bumpUseCountForScene:(WXRepScene)scene text:(NSString *)text {
     if (!text.length) return;
-    NSMutableDictionary *d = [self readOwnStore];
-    NSMutableDictionary *u = [d[@"scriptUsage"] isKindOfClass:[NSDictionary class]]
-                           ? [d[@"scriptUsage"] mutableCopy] : [NSMutableDictionary dictionary];
-    NSString *k = WXRepUsageKey(scene, text);
-    NSUInteger n = [u[k] isKindOfClass:[NSNumber class]] ? [u[k] unsignedIntegerValue] : 0;
-    u[k] = @(n + 1);
-    d[@"scriptUsage"] = u;
-    [self writeOwnStore:d];
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSMutableDictionary *u = [d[@"scriptUsage"] isKindOfClass:[NSDictionary class]]
+                               ? [d[@"scriptUsage"] mutableCopy] : [NSMutableDictionary dictionary];
+        NSString *k = WXRepUsageKey(scene, text);
+        NSUInteger n = [u[k] isKindOfClass:[NSNumber class]] ? [u[k] unsignedIntegerValue] : 0;
+        u[k] = @(n + 1);
+        d[@"scriptUsage"] = u;
+        [self writeOwnStore:d];
+    }
 }
 
 /// AI 采用进库：同情形同内容去重，返回 YES 表示新存入
@@ -691,13 +732,15 @@ static NSString *WXRepUsageKey(WXRepScene scene, NSString *text) {
     NSString *v = [text stringByTrimmingCharactersInSet:
                    [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!v.length) return NO;
-    NSMutableArray *m = [[self templatesForScene:scene] mutableCopy];
-    for (NSString *existing in m) {
-        if ([existing isEqualToString:v]) return NO;   // 去重
+    @synchronized ([WXRepCommon class]) {
+        NSMutableArray *m = [[self templatesForScene:scene] mutableCopy];
+        for (NSString *existing in m) {
+            if ([existing isEqualToString:v]) return NO;   // 去重
+        }
+        [m addObject:v];
+        [self setTemplates:m forScene:scene];
+        return YES;
     }
-    [m addObject:v];
-    [self setTemplates:m forScene:scene];
-    return YES;
 }
 
 @end

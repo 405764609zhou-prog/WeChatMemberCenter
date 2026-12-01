@@ -27,6 +27,15 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 @property (nonatomic, copy) NSArray<NSDictionary *> *cachedOperationLogs;
 @end
 
+static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    f.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    f.dateFormat = dateFormat;
+    return f;
+}
+
 @implementation WXPointsStore
 
 + (instancetype)sharedStore {
@@ -81,8 +90,7 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
     NSInteger curVer = kWXSettingsSchemaVersion;   // 用配置结构版本作为数据引导版本
     NSString *bootDay = boot[@"day"] ?: @"";
 
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.dateFormat = @"yyyyMMdd";
+    NSDateFormatter *f = WXStoreDateFormatter(@"yyyyMMdd");
     NSString *today = [f stringFromDate:[NSDate date]];
 
     if (bootVer < curVer || ![bootDay isEqualToString:today]) {
@@ -96,8 +104,7 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 - (void)writeBootstrapVersion {
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.dateFormat = @"yyyyMMdd";
+    NSDateFormatter *f = WXStoreDateFormatter(@"yyyyMMdd");
     NSDictionary *d = @{ @"version":@(kWXSettingsSchemaVersion), @"day":[f stringFromDate:[NSDate date]] };
     [d writeToFile:[self bootstrapPath] atomically:YES];
 }
@@ -203,9 +210,7 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 - (NSString *)nowString {
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.dateFormat = @"yyyy-MM-dd HH:mm:ss";
-    f.timeZone = [NSTimeZone localTimeZone];
+    NSDateFormatter *f = WXStoreDateFormatter(@"yyyy-MM-dd HH:mm:ss");
     return [f stringFromDate:[NSDate date]];
 }
 
@@ -393,6 +398,10 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
         @"新疆维吾尔自治区", @"香港特别行政区", @"澳门特别行政区"];
     NSArray<NSString *> *shortRegions = @[@"内蒙古", @"广西", @"西藏", @"宁夏", @"新疆", @"香港", @"澳门"];
     NSString *clean = [address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([clean hasPrefix:@"中国"]) {
+        clean = [[clean substringFromIndex:2] stringByTrimmingCharactersInSet:
+            [NSCharacterSet characterSetWithCharactersInString:@" \t\r\n，,、"]];
+    }
     for (NSUInteger index = 0; index < regions.count; index++) {
         NSString *region = regions[index];
         NSString *shortName = index < regions.count - shortRegions.count ? [region substringToIndex:region.length - 1]
@@ -431,7 +440,9 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 - (void)setAlias:(NSString *)alias forWxid:(NSString *)wxid {
+    if (wxid.length == 0) return;
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSMutableDictionary *b = [self bucketForWxid:wxid create:YES];
     if (b) {
         b[@"alias"] = alias ?: @"";
@@ -441,7 +452,9 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 - (NSString *)aliasForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return wxid;
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSDictionary *b = _db[wxid];
     NSString *a = b[@"alias"];
     [_lock unlock];
@@ -456,7 +469,9 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 - (void)setTags:(NSArray<NSString *> *)tags forWxid:(NSString *)wxid {
+    if (wxid.length == 0) return;
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSMutableDictionary *b = [self bucketForWxid:wxid create:YES];
     if (b) {
         b[@"tags"] = tags ?: @[];
@@ -466,7 +481,9 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 - (NSArray<NSString *> *)tagsForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return @[];
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSArray *tags = _db[wxid][@"tags"];
     [_lock unlock];
     return [tags isKindOfClass:[NSArray class]] ? tags : @[];
@@ -487,6 +504,7 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 - (void)setQueryAllowed:(BOOL)allowed forWxid:(NSString *)wxid {
     if (wxid.length == 0) return;
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSMutableDictionary *b = [self bucketForWxid:wxid create:YES];
     if (b) {
         b[@"queryAllowed"] = @(allowed);
@@ -643,21 +661,27 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 - (NSInteger)pointsForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return 0;
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSInteger p = [_db[wxid][@"points"] integerValue];
     [_lock unlock];
     return p;
 }
 
 - (NSInteger)metersForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return 0;
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSInteger m = [_db[wxid][@"meters"] integerValue];
     [_lock unlock];
     return m;
 }
 
 - (void)addMeters:(NSInteger)meters forWxid:(NSString *)wxid note:(NSString *)note {
+    if (wxid.length == 0) return;
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSMutableDictionary *b = [self bucketForWxid:wxid create:YES];
     if (!b) { [_lock unlock]; return; }
     NSInteger cur = [b[@"meters"] integerValue] + meters;
@@ -683,6 +707,7 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 
 - (NSUInteger)rankForWxid:(NSString *)wxid {
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSInteger mine = [_db[wxid][@"points"] integerValue];
     NSUInteger rank = 1;
     for (NSString *k in _db) {
@@ -694,7 +719,9 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 - (NSArray<WXPointsRecord *> *)recordsForWxid:(NSString *)wxid limit:(NSUInteger)limit {
+    if (wxid.length == 0) return @[];
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSArray *arr = _db[wxid][@"records"] ?: @[];
     NSUInteger n = MIN(limit, arr.count);
     NSMutableArray *out = [NSMutableArray array];
@@ -720,6 +747,7 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 
 - (NSString *)summaryForWxid:(NSString *)wxid {
     [self flush];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSInteger pts = [self pointsForWxid:wxid];
     NSDictionary *lv = [[WXSettings shared] levelForMeters:[self metersForWxid:wxid]];
     NSMutableString *s = [NSMutableString stringWithFormat:
@@ -769,15 +797,16 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
     [self flush];
     NSMutableString *s = [NSMutableString stringWithString:@"【全部客户积分】\n"];
     [_lock lock];
-    NSArray *keys = [_db.allKeys sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
-        // 积分降序：用 b 比较 a（原来误把 BOOL 当 NSComparisonResult 返回）
-        return [_db[b][@"points"] compare:_db[a][@"points"]];
-    }];
+    NSArray *keys = [self sortedKeys_unlocked];
+    NSMutableArray<NSDictionary *> *snapshot = [NSMutableArray arrayWithCapacity:keys.count];
     for (NSString *k in keys) {
-        [s appendFormat:@"%@ : %ld\n", [self aliasForWxid:k], [_db[k][@"points"] integerValue]];
+        [snapshot addObject:@{ @"wxid": k ?: @"", @"points": _db[k][@"points"] ?: @0 }];
     }
     [_lock unlock];
-    [s appendFormat:@"\n共 %lu 位客户。文件：%@", (unsigned long)keys.count, [self plistPath]];
+    for (NSDictionary *item in snapshot) {
+        [s appendFormat:@"%@ : %ld\n", [self aliasForWxid:item[@"wxid"]], (long)[item[@"points"] integerValue]];
+    }
+    [s appendFormat:@"\n共 %lu 位客户。文件：%@", (unsigned long)snapshot.count, [self plistPath]];
     return s;
 }
 
@@ -811,7 +840,7 @@ NSString * const WXMemberCustomerDidMergeNotification = @"WXMemberCustomerDidMer
 }
 
 static NSString *WXEscapeCSVField(NSString *x) {
-    NSString *s = x ?: @"";
+    NSString *s = [x isKindOfClass:[NSString class]] ? x : @"";
     s = [s stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
     s = [s stringByReplacingOccurrencesOfString:@"\r\n" withString:@" "];
     s = [s stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
@@ -1034,29 +1063,33 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     WXSettings *settings = [WXSettings shared];
     NSMutableString *csv = [NSMutableString stringWithString:@"客户名称,识别码(wxid),标签,积分,累计米数,排名,会员等级,兑换次数\n"];
     for (NSDictionary *row in snapshot) {
-        NSString *wxid = row[@"wxid"];
+        NSString *wxid = row[@"wxid"] ?: @"";
         // 客户名称：后台备注 > 微信通讯录显示名 > wxid 后8位
-        NSString *name = [self aliasForWxid:wxid] ?: @"";
-        name = [name stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
-        NSString *tagText = [(NSArray *)row[@"tags"] componentsJoinedByString:@"/"];
-        tagText = [tagText stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
+        NSString *name = WXEscapeCSVField([self aliasForWxid:wxid]);
+        NSString *wxidEscaped = WXEscapeCSVField(wxid);
+        NSString *tagText = WXEscapeCSVField([(NSArray *)row[@"tags"] componentsJoinedByString:@"/"]);
         NSInteger meters = [row[@"meters"] integerValue];
-        NSString *tier = [settings levelForMeters:meters][@"name"] ?: @"普通会员";
-        tier = [tier stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
+        NSString *tier = WXEscapeCSVField([settings levelForMeters:meters][@"name"] ?: @"普通会员");
         [csv appendFormat:@"\"%@\",\"%@\",\"%@\",%ld,%ld,%lu,\"%@\",%lu\n",
-         name, wxid, tagText,
+         name, wxidEscaped, tagText,
          (long)[row[@"points"] integerValue],
          (long)meters, (unsigned long)[row[@"rank"] integerValue], tier,
          (unsigned long)[row[@"redemptionCount"] unsignedIntegerValue]];
     }
     [csv appendString:@"\n--- 流水明细 ---\n时间,客户名称,识别码(wxid),积分变化,米数变化,说明\n"];
+    NSDateFormatter *stampFmt = WXStoreDateFormatter(@"yyyy-MM-dd HH:mm:ss");
     for (NSDictionary *row in snapshot) {
-        NSString *wxid = row[@"wxid"];
-        NSString *name = [[self aliasForWxid:wxid] stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""] ?: @"";
+        NSString *wxid = row[@"wxid"] ?: @"";
+        NSString *name = WXEscapeCSVField([self aliasForWxid:wxid]);
+        NSString *wxidEscaped = WXEscapeCSVField(wxid);
         for (NSDictionary *r in (NSArray *)row[@"records"]) {
-            NSString *note = [r[@"note"] ?: @"" stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
+            if (![r isKindOfClass:[NSDictionary class]] || [r[@"reversed"] boolValue]) continue;
+            NSString *dateText = [r[@"stamp"] isKindOfClass:[NSNumber class]]
+                ? [stampFmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:[r[@"stamp"] doubleValue]]]
+                : ([r[@"date"] isKindOfClass:[NSString class]] ? r[@"date"] : @"");
+            NSString *note = WXEscapeCSVField(r[@"note"]);
             [csv appendFormat:@"%@,\"%@\",\"%@\",%ld,%ld,\"%@\"\n",
-             r[@"date"] ?: @"", name, wxid,
+             WXEscapeCSVField(dateText), name, wxidEscaped,
              (long)[r[@"delta"] integerValue],
              (long)[r[@"meters"] integerValue], note];
         }
@@ -1077,11 +1110,12 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     [txt appendString:[self summaryAll]];
     [txt appendString:@"\n\n========== 客户明细 ==========\n\n"];
     [_lock lock];
-    for (NSString *k in [self sortedKeys_unlocked]) {
+    NSArray *keys = [[self sortedKeys_unlocked] copy];
+    [_lock unlock];
+    for (NSString *k in keys) {
         [txt appendString:[self summaryForWxid:k]];
         [txt appendString:@"\n------------------------\n\n"];
     }
-    [_lock unlock];
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"WeChatPoints_完整报告.txt"];
     if (![txt writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]) return nil;
     [self appendOpLog:@"导出数据" detail:@"完整报告"];
@@ -1106,8 +1140,7 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
 
 - (BOOL)saveBackup_unlocked:(NSData *)data {
     if (!data.length) return NO;
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.dateFormat = @"yyyyMMdd_HHmmss_SSS";
+    NSDateFormatter *f = WXStoreDateFormatter(@"yyyyMMdd_HHmmss_SSS");
     NSString *name = [NSString stringWithFormat:@"backup_%@_%@.plist", [f stringFromDate:[NSDate date]], [NSUUID UUID].UUIDString];
     NSString *dst = [[self backupDirectory] stringByAppendingPathComponent:name];
     if (![data writeToFile:dst atomically:YES]) return NO;
@@ -1253,7 +1286,9 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
 #pragma mark - 复购提醒
 
 - (NSString *)lastPurchaseDateForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return nil;
     [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
     NSDictionary *b = _db[wxid];
     NSString *last = nil;
     for (NSDictionary *r in (b[@"records"] ?: @[])) {

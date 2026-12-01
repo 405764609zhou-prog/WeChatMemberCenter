@@ -58,6 +58,7 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
 + (UIColor  *)stateColor:(WXRepState)s;
 + (NSString *)stateKey:(WXRepState)s;
 
++ (NSCalendar *)businessCalendar;
 + (NSDate   *)parseDate:(NSString *)s;
 + (NSString *)dayKey:(NSDate *)d;
 + (NSString *)todayKey;

@@ -106,24 +106,39 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     }
     self.fields = [fields copy];
     self.fields[1].keyboardType = UIKeyboardTypePhonePad;
+    [self.fields[2] addTarget:self action:@selector(addressFieldDidChange) forControlEvents:UIControlEventEditingChanged];
     if (self.initialValues.count) {
         self.title = @"编辑收货信息";
         NSArray *keys = @[@"recipient", @"phone", @"address", @"province"];
         for (NSUInteger i = 0; i < keys.count; i++) {
             self.fields[i].text = self.initialValues[keys[i]] ?: @"";
         }
-        self.navigationItem.rightBarButtonItem.enabled = [self.initialValues[@"address"] length] > 0;
+        self.navigationItem.rightBarButtonItem.enabled = [[self.initialValues[@"address"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length] > 0;
         self.hint.text = @"可直接修改下方字段，或粘贴新文本重新识别。";
     }
+}
+- (void)addressFieldDidChange {
+    NSString *address = [self.fields[2].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    self.navigationItem.rightBarButtonItem.enabled = address.length > 0;
 }
 - (void)textViewDidChange:(UITextView *)textView {
     NSDictionary *parsed = textView.text.length <= 3000 ? WXShippingFromText(textView.text ?: @"") : @{};
     BOOL recognized = [parsed[@"address"] length] > 0 && ([parsed[@"phone"] length] || [parsed[@"province"] length]);
     NSArray *keys = @[@"recipient", @"phone", @"address", @"province"];
-    for (NSUInteger i = 0; i < keys.count; i++) self.fields[i].text = recognized ? parsed[keys[i]] : @"";
-    self.navigationItem.rightBarButtonItem.enabled = recognized;
-    self.hint.text = !textView.text.length ? @"长按下方输入框，粘贴客户发来的收货信息。" :
-        (recognized ? @"请核对识别结果，确认后保存。" : @"未识别到有效地址，请粘贴完整的收货信息。");
+    if (recognized) {
+        for (NSUInteger i = 0; i < keys.count; i++) self.fields[i].text = parsed[keys[i]];
+    }
+    NSString *address = [self.fields[2].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    self.navigationItem.rightBarButtonItem.enabled = recognized || address.length > 0;
+    if (!textView.text.length) {
+        self.hint.text = self.initialValues.count
+            ? @"可直接修改下方字段，或粘贴新文本重新识别。"
+            : @"长按下方输入框，粘贴客户发来的收货信息。";
+    } else {
+        self.hint.text = recognized
+            ? @"请核对识别结果，确认后保存。"
+            : (address.length > 0 ? @"未识别到有效地址，已保留当前字段，可直接修改或粘贴完整信息。" : @"未识别到有效地址，请粘贴完整的收货信息。");
+    }
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [textField resignFirstResponder];

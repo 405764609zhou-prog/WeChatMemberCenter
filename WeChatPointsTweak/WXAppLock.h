@@ -28,6 +28,14 @@
 /// 兼容旧调用：仅设置密码+提示（不设密保）
 - (void)setPassword:(NSString *)password hint:(NSString *)hint;
 
+/// 更新密码；preserve=YES 时保留未重新填写的提示语、密保和备用码
+- (void)updatePassword:(NSString *)password
+                  hint:(NSString *)hint
+      securityQuestion:(NSString *)question
+        securityAnswer:(NSString *)answer
+            backupCode:(NSString *)backupCode
+    preserveUnmodified:(BOOL)preserve;
+
 /// 修改密码：必须先验证旧密码，验证通过才真正写入。返回是否成功
 - (BOOL)changePassword:(NSString *)oldPassword
            newPassword:(NSString *)newPassword

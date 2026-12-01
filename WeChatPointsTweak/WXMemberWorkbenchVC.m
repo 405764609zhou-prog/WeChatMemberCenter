@@ -397,9 +397,14 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 
 - (void)refreshFollowUp {
     NSUInteger count = [WXRepurchaseRouter currentFollowUpCount];
-    self.followUp.summaryLabel.text = count
-        ? [NSString stringWithFormat:@"%lu 位待跟进 · 可编辑 AI 草稿", (unsigned long)count]
-        : @"今天没有待跟进客户 · 查看记录";
+    if (count > 0) {
+        self.followUp.summaryLabel.text = [NSString stringWithFormat:@"%lu 位待跟进 · 可编辑 AI 草稿", (unsigned long)count];
+        return;
+    }
+    NSUInteger totalCustomers = [[WXPointsStore sharedStore] totalCount];
+    self.followUp.summaryLabel.text = totalCustomers > 0
+        ? [NSString stringWithFormat:@"今日暂无到期 · 查看全部 %lu 位客户与记录", (unsigned long)totalCustomers]
+        : @"暂无客户 · 记账后自动纳入跟进";
 }
 
 - (void)close {

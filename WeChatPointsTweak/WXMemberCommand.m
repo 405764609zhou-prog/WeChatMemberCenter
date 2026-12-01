@@ -62,16 +62,15 @@ NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, 
     BOOL hasUnit = match && [match rangeAtIndex:2].location != NSNotFound;
     NSString *unit = hasUnit ? [input substringWithRange:[match rangeAtIndex:2]] : @"";
     BOOL hasNote = match && [match rangeAtIndex:3].location != NSNotFound;
-    NSString *note = hasNote ? [input substringWithRange:[match rangeAtIndex:3]] : nil;
+    NSString *note = hasNote ? [[input substringWithRange:[match rangeAtIndex:3]]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : nil;
     NSInteger amount = match ? [[input substringWithRange:[match rangeAtIndex:1]] integerValue] : 0;
     BOOL redeem = [kind isEqualToString:WXMemberRedemptionKind];
     BOOL actualReturn = [kind isEqualToString:WXMemberReturnKind];
     BOOL purchase = [kind isEqualToString:WXMemberPurchaseKind];
     BOOL referral = [kind isEqualToString:WXMemberReferralKind];
     if (!amount || ((actualReturn || purchase) && hasUnit && ![unit isEqualToString:@"米"]) ||
-        (redeem && [unit isEqualToString:@"米"]) || (referral && (hasUnit || hasNote || amount > 10)) ||
-        (redeem && hasNote) || (actualReturn && hasNote &&
-            [note rangeOfString:@"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:\\s|$)" options:NSRegularExpressionSearch].location == NSNotFound)) {
+        (redeem && [unit isEqualToString:@"米"]) || (referral && (hasUnit || amount > 10))) {
         if (problem) *problem = referral
             ? [NSString stringWithFormat:@"每次推荐填写 1 至 10 人，例如 %@推荐1。", prefix]
             : [NSString stringWithFormat:@"请检查数量和单位，例如 %@%@100%@。", prefix, word, (actualReturn || purchase) ? @"米" : @""];
@@ -83,6 +82,7 @@ NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, 
         if ([dateText rangeOfString:@"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" options:NSRegularExpressionSearch].location != NSNotFound) {
             NSDateFormatter *format = [NSDateFormatter new];
             format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+            format.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
             format.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
             format.dateFormat = @"yyyy-MM-dd";
             returnDate = [format dateFromString:dateText];
@@ -91,7 +91,7 @@ NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, 
                 if (problem) *problem = [NSString stringWithFormat:@"请输入有效且不晚于今天的实际退货日期，例如 %@退货20米 2026-01-15。", prefix];
                 return nil;
             }
-            if (note.length > 10 && ![[NSCharacterSet whitespaceCharacterSet] characterIsMember:[note characterAtIndex:10]]) {
+            if (note.length > 10 && ![[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:[note characterAtIndex:10]]) {
                 if (problem) *problem = @"实际退货日期后如需写备注，请先空一格。";
                 return nil;
             }

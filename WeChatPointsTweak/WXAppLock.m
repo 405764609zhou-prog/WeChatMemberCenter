@@ -169,31 +169,54 @@ static NSString *WXNormalizeSecret(NSString *s) {
     return [t lowercaseString];
 }
 
+- (void)updatePassword:(NSString *)password
+                  hint:(NSString *)hint
+      securityQuestion:(NSString *)question
+        securityAnswer:(NSString *)answer
+            backupCode:(NSString *)backupCode
+    preserveUnmodified:(BOOL)preserve {
+    NSString *salt = [[NSUUID UUID] UUIDString];
+    self.store[@"salt"] = salt;
+    self.store[@"hash"] = WXHashSecret(password, salt);
+    if (!preserve || hint.length > 0) {
+        self.store[@"hint"] = hint ?: @"";
+    }
+    // 密保问题：问题存明文，答案存哈希（用独立 salt）
+    if (!preserve) {
+        self.store[@"secQ"] = question ?: @"";
+        if (answer.length > 0) {
+            self.store[@"secSalt"] = [[NSUUID UUID] UUIDString];
+            self.store[@"secAnsHash"] = WXHashSecret(WXNormalizeSecret(answer), self.store[@"secSalt"]);
+        } else {
+            [self.store removeObjectsForKeys:@[@"secSalt", @"secAnsHash"]];
+        }
+    } else if (question.length > 0 && answer.length > 0) {
+        self.store[@"secQ"] = question;
+        self.store[@"secSalt"] = [[NSUUID UUID] UUIDString];
+        self.store[@"secAnsHash"] = WXHashSecret(WXNormalizeSecret(answer), self.store[@"secSalt"]);
+    }
+    // 备用码：存哈希
+    if (!preserve) {
+        if (backupCode.length > 0) {
+            self.store[@"bkSalt"] = [[NSUUID UUID] UUIDString];
+            self.store[@"bkHash"] = WXHashSecret(WXNormalizeSecret(backupCode), self.store[@"bkSalt"]);
+        } else {
+            [self.store removeObjectsForKeys:@[@"bkSalt", @"bkHash"]];
+        }
+    } else if (backupCode.length > 0) {
+        self.store[@"bkSalt"] = [[NSUUID UUID] UUIDString];
+        self.store[@"bkHash"] = WXHashSecret(WXNormalizeSecret(backupCode), self.store[@"bkSalt"]);
+    }
+    [self.store writeToFile:[self lockFilePath] atomically:YES];
+}
+
 - (void)setPassword:(NSString *)password
                hint:(NSString *)hint
     securityQuestion:(NSString *)question
     securityAnswer:(NSString *)answer
          backupCode:(NSString *)backupCode {
-    NSString *salt = [[NSUUID UUID] UUIDString];
-    self.store[@"salt"] = salt;
-    self.store[@"hash"] = WXHashSecret(password, salt);
-    self.store[@"hint"] = hint ?: @"";
-    // 密保问题：问题存明文，答案存哈希（用独立 salt）
-    self.store[@"secQ"] = question ?: @"";
-    if (answer.length > 0) {
-        self.store[@"secSalt"] = [[NSUUID UUID] UUIDString];
-        self.store[@"secAnsHash"] = WXHashSecret(WXNormalizeSecret(answer), self.store[@"secSalt"]);
-    } else {
-        [self.store removeObjectsForKeys:@[@"secSalt", @"secAnsHash"]];
-    }
-    // 备用码：存哈希
-    if (backupCode.length > 0) {
-        self.store[@"bkSalt"] = [[NSUUID UUID] UUIDString];
-        self.store[@"bkHash"] = WXHashSecret(WXNormalizeSecret(backupCode), self.store[@"bkSalt"]);
-    } else {
-        [self.store removeObjectsForKeys:@[@"bkSalt", @"bkHash"]];
-    }
-    [self.store writeToFile:[self lockFilePath] atomically:YES];
+    [self updatePassword:password hint:hint securityQuestion:question securityAnswer:answer
+              backupCode:backupCode preserveUnmodified:NO];
 }
 
 - (void)setPassword:(NSString *)password hint:(NSString *)hint {
@@ -275,6 +298,12 @@ static NSString *WXNormalizeSecret(NSString *s) {
 }
 
 - (void)verifyWithCompletion:(void (^)(BOOL ok))completion {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self verifyWithCompletion:completion];
+        });
+        return;
+    }
     if (!self.isPasswordSet) {
         if (completion) completion(YES);
         return;
@@ -321,6 +350,12 @@ static NSString *WXNormalizeSecret(NSString *s) {
 #pragma mark - 忘记密码流程
 
 - (void)presentForgotFlowFrom:(UIViewController *)host completion:(void (^)(BOOL ok))completion {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentForgotFlowFrom:host completion:completion];
+        });
+        return;
+    }
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"找回管理密码"
                                                                   message:[NSString stringWithFormat:@"密码提示：%@", [self passwordHint]]
                                                            preferredStyle:UIAlertControllerStyleAlert];
@@ -352,6 +387,12 @@ static NSString *WXNormalizeSecret(NSString *s) {
 - (void)finishResetFrom:(UIViewController *)host
              authorized:(BOOL)authorized
              completion:(void (^)(BOOL ok))completion {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self finishResetFrom:host authorized:authorized completion:completion];
+        });
+        return;
+    }
     if (!authorized) {
         UIAlertController *err = [UIAlertController alertControllerWithTitle:@"验证失败"
                                                                     message:@"答案或备用码不正确"
@@ -373,15 +414,33 @@ static NSString *WXNormalizeSecret(NSString *s) {
     [set addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         NSString *p1 = set.textFields[0].text ?: @"";
         NSString *p2 = set.textFields[1].text ?: @"";
-        if (p1.length < 4) { if (completion) completion(NO); return; }
-        if (![p1 isEqualToString:p2]) { if (completion) completion(NO); return; }
-        BOOL ok = [self resetPassword:p1 hint:[self passwordHint]];
+        if (p1.length < 4 || ![p1 isEqualToString:p2]) {
+            NSString *errMsg = p1.length < 4 ? @"新密码至少需要 4 位" : @"两次输入的新密码不一致";
+            UIAlertController *err = [UIAlertController alertControllerWithTitle:@"设置失败"
+                                                                        message:errMsg
+                                                                 preferredStyle:UIAlertControllerStyleAlert];
+            [err addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) {
+                if (completion) completion(NO);
+            }]];
+            [err addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                [self finishResetFrom:host authorized:YES completion:completion];
+            }]];
+            dispatch_async(dispatch_get_main_queue(), ^{ [host presentViewController:err animated:YES completion:nil]; });
+            return;
+        }
+        BOOL ok = [self resetPassword:p1 hint:self.store[@"hint"]];
         if (completion) completion(ok);
     }]];
     dispatch_async(dispatch_get_main_queue(), ^{ [host presentViewController:set animated:YES completion:nil]; });
 }
 
 - (void)presentResetWithQuestionFrom:(UIViewController *)host completion:(void (^)(BOOL ok))completion {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentResetWithQuestionFrom:host completion:completion];
+        });
+        return;
+    }
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"密保验证"
                                                                 message:[self securityQuestion]
                                                          preferredStyle:UIAlertControllerStyleAlert];
@@ -397,6 +456,12 @@ static NSString *WXNormalizeSecret(NSString *s) {
 }
 
 - (void)presentResetWithBackupCodeFrom:(UIViewController *)host completion:(void (^)(BOOL ok))completion {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentResetWithBackupCodeFrom:host completion:completion];
+        });
+        return;
+    }
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"备用码验证"
                                                                 message:@"请输入你保存的备用码"
                                                          preferredStyle:UIAlertControllerStyleAlert];
