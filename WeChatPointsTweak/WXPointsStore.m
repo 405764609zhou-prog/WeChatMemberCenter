@@ -156,16 +156,30 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
 
 - (void)load {
     [_lock lock];
-    NSData *data = [NSData dataWithContentsOfFile:[self plistPath]];
-    if (data) {
-        NSDictionary *d = [NSPropertyListSerialization propertyListWithData:data
-                                                                    options:NSPropertyListMutableContainers
-                                                                     format:NULL
-                                                                      error:nil];
-        if ([d isKindOfClass:[NSDictionary class]]) {
-            [_db setDictionary:d];
+    NSString *path = [self plistPath];
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    NSDictionary *d = nil;
+    if (data.length > 0) {
+        NSError *err = nil;
+        id parsed = [NSPropertyListSerialization propertyListWithData:data
+                                                              options:NSPropertyListMutableContainers
+                                                               format:NULL
+                                                                error:&err];
+        if ([parsed isKindOfClass:[NSDictionary class]]) {
+            d = parsed;
+        } else {
+            NSLog(@"[WeChatPoints] plist parse failed (%@): %@", path, err);
+            NSData *bak = [NSData dataWithContentsOfFile:[path stringByAppendingString:@".bak"]];
+            if (bak.length > 0) {
+                id bakParsed = [NSPropertyListSerialization propertyListWithData:bak
+                                                                         options:NSPropertyListMutableContainers
+                                                                          format:NULL
+                                                                           error:nil];
+                if ([bakParsed isKindOfClass:[NSDictionary class]]) d = bakParsed;
+            }
         }
     }
+    if (d) [_db setDictionary:d];
     [_lock unlock];
 }
 

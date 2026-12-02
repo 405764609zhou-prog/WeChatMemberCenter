@@ -256,7 +256,7 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
     dispatch_once(&once, ^{
         records = dispatch_queue_create("com.wxp.record-commands", DISPATCH_QUEUE_SERIAL);
     });
-    dispatch_async(records, ^{
+    dispatch_sync(records, ^{
         WXPointsStore *store = [WXPointsStore sharedStore];
         NSString *customer = [store resolvedWxidForWxid:wxid];
         NSError *error = nil;
@@ -392,10 +392,13 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
         NSUInteger count = [record[@"referralCount"] unsignedIntegerValue];
         NSUInteger rate = [record[@"referralRate"] unsignedIntegerValue];
         BOOL preview = cfg.testMode;
+        BOOL isDup = !preview && WXIsDuplicateRecord(toWxid, delta, meters, kind, effectiveDate);
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSString *message = [NSString stringWithFormat:@"推荐 %lu 人，每人 %lu 积分，共 %ld 积分。%@",
+            NSString *title = isDup ? @"疑似重复推荐奖励" : @"确认推荐奖励";
+            NSString *message = [NSString stringWithFormat:@"%@推荐 %lu 人，每人 %lu 积分，共 %ld 积分。%@",
+                isDup ? @"刚才已记过一笔相同推荐，" : @"",
                 (unsigned long)count, (unsigned long)rate, (long)delta, preview ? @"当前为测试模式。" : @""];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认推荐奖励" message:message
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
                 preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
             [alert addAction:[UIAlertAction actionWithTitle:@"确认" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -878,49 +881,48 @@ static BOOL WXIsOutgoingCommand(id wrap) {
 
 // 两参数版本： - (void)AsyncOnAddMsg:(id)a MsgWrap:(id)wrap
 static void WXHook2(id self, SEL _cmd, id a1, id a2) {
-    // 客户指令不记账，仅查询类按授权展示本机回复。
-    // 消息照常显示（调用原实现），但绝不进入 WXProcessWrap 记账路径。
-    if (WXIsCustomerSideCommand(a2)) {
-        if (gOrig2_addMsg) ((void (*)(id, SEL, id, id))gOrig2_addMsg)(self, _cmd, a1, a2);
-        return;
-    }
-    BOOL isCmd = WXProcessWrap(a2);
-    // v0.14.0：把"刚处理了一条指令"广播给扩展插件（复购/运营插件可监听）。
-    // 只在 hook 层加一行，记账内核九函数一个字不动。
-    if (isCmd) [WXPluginBridge didHandleCommand:WXStringValue(a2, kWXFieldContent)
-                                    targetWxid:WXStringValue(a2, kWXFieldTo)];
-    // v0.13.5：两条兜底统一成"这条指令消息要不要丢弃"。
-    // - swallowCommand     ：v0.7 的本地吞掉（旧行为兜底）
-    // - interceptBeforeSend：客户收不到 # 原始指令（不再依赖发送 hook 是否挂上）
-    BOOL dropCmd = isCmd && [WXSettings shared].swallowCommand;
-    if (!dropCmd && [WXSettings shared].interceptBeforeSend && WXIsOutgoingCommand(a2)) {
-        // WXProcessWrap 对重复指令会因去重返回 NO，这里再判一次，保证重复发送也拦得住
-        dropCmd = YES;
-    }
-    if (dropCmd) {
-        NSLog(@"[WeChatPoints] swallowed command: %@", WXStringValue(a2, kWXFieldContent));
-        return;   // 不调用原实现 -> 消息不会进入会话
+    @try {
+        if (WXIsCustomerSideCommand(a2)) {
+            if (gOrig2_addMsg) ((void (*)(id, SEL, id, id))gOrig2_addMsg)(self, _cmd, a1, a2);
+            return;
+        }
+        BOOL isCmd = WXProcessWrap(a2);
+        if (isCmd) [WXPluginBridge didHandleCommand:WXStringValue(a2, kWXFieldContent)
+                                        targetWxid:WXStringValue(a2, kWXFieldTo)];
+        BOOL dropCmd = isCmd && [WXSettings shared].swallowCommand;
+        if (!dropCmd && [WXSettings shared].interceptBeforeSend && WXIsOutgoingCommand(a2)) {
+            dropCmd = YES;
+        }
+        if (dropCmd) {
+            NSLog(@"[WeChatPoints] swallowed command: %@", WXStringValue(a2, kWXFieldContent));
+            return;
+        }
+    } @catch (NSException *e) {
+        NSLog(@"[WeChatPoints] WXHook2 exception: %@", e);
     }
     if (gOrig2_addMsg) ((void (*)(id, SEL, id, id))gOrig2_addMsg)(self, _cmd, a1, a2);
 }
 
 // 单参数版本： - (void)onAddMessage:(id)wrap
 static void WXHook1(id self, SEL _cmd, id a1) {
-    if (WXIsCustomerSideCommand(a1)) {
-        if (gOrig1_addMsg) ((void (*)(id, SEL, id))gOrig1_addMsg)(self, _cmd, a1);
-        return;
-    }
-    BOOL isCmd = WXProcessWrap(a1);
-    if (isCmd) [WXPluginBridge didHandleCommand:WXStringValue(a1, kWXFieldContent)
-                                    targetWxid:WXStringValue(a1, kWXFieldTo)];
-    // v0.13.5：同 WXHook2，让「发送前拦截」在没有发送 hook 时依然生效
-    BOOL dropCmd = isCmd && [WXSettings shared].swallowCommand;
-    if (!dropCmd && [WXSettings shared].interceptBeforeSend && WXIsOutgoingCommand(a1)) {
-        dropCmd = YES;
-    }
-    if (dropCmd) {
-        NSLog(@"[WeChatPoints] swallowed command: %@", WXStringValue(a1, kWXFieldContent));
-        return;
+    @try {
+        if (WXIsCustomerSideCommand(a1)) {
+            if (gOrig1_addMsg) ((void (*)(id, SEL, id))gOrig1_addMsg)(self, _cmd, a1);
+            return;
+        }
+        BOOL isCmd = WXProcessWrap(a1);
+        if (isCmd) [WXPluginBridge didHandleCommand:WXStringValue(a1, kWXFieldContent)
+                                        targetWxid:WXStringValue(a1, kWXFieldTo)];
+        BOOL dropCmd = isCmd && [WXSettings shared].swallowCommand;
+        if (!dropCmd && [WXSettings shared].interceptBeforeSend && WXIsOutgoingCommand(a1)) {
+            dropCmd = YES;
+        }
+        if (dropCmd) {
+            NSLog(@"[WeChatPoints] swallowed command: %@", WXStringValue(a1, kWXFieldContent));
+            return;
+        }
+    } @catch (NSException *e) {
+        NSLog(@"[WeChatPoints] WXHook1 exception: %@", e);
     }
     if (gOrig1_addMsg) ((void (*)(id, SEL, id))gOrig1_addMsg)(self, _cmd, a1);
 }
