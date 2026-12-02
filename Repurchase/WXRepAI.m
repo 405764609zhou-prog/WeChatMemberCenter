@@ -950,8 +950,8 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
     [self openAIRequest:primaryURL key:primaryKey model:primaryModel systemPrompt:systemPrompt prompt:prompt
              completion:^(NSString *text, NSString *error) {
         if (isDraft(text)) { accept(text, @"AI 主通道"); return; }
-        BOOL isAuthErr = error && ([error containsString:@"401"] || [error containsString:@"403"]);
-        if (isAuthErr || !backupURL.length || !backupKey.length) { fallback(error); return; }
+        BOOL isNonRetryable = error && ([error containsString:@"401"] || [error containsString:@"403"] || [error containsString:@"404"]);
+        if (isNonRetryable || !backupURL.length || !backupKey.length) { fallback(error); return; }
         [self openAIRequest:backupURL key:backupKey model:backupModel systemPrompt:systemPrompt prompt:prompt
                  completion:^(NSString *alternate, NSString *backupError) {
             if (isDraft(alternate)) accept(alternate, @"AI 备用通道");

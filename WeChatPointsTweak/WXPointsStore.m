@@ -169,13 +169,17 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
             d = parsed;
         } else {
             NSLog(@"[WeChatPoints] plist parse failed (%@): %@", path, err);
-            NSData *bak = [NSData dataWithContentsOfFile:[path stringByAppendingString:@".bak"]];
-            if (bak.length > 0) {
+            for (NSString *bakName in [self backupFiles]) {
+                NSString *bakPath = [[self backupDirectory] stringByAppendingPathComponent:bakName];
+                NSData *bak = [NSData dataWithContentsOfFile:bakPath];
+                if (bak.length == 0) continue;
                 id bakParsed = [NSPropertyListSerialization propertyListWithData:bak
                                                                          options:NSPropertyListMutableContainers
                                                                           format:NULL
                                                                            error:nil];
-                if ([bakParsed isKindOfClass:[NSDictionary class]]) d = bakParsed;
+                if (![bakParsed isKindOfClass:[NSDictionary class]]) continue;
+                NSDictionary *ledger = [bakParsed[@"schema"] isEqual:@"wxpoints.backup.v2"] ? bakParsed[@"ledger"] : bakParsed;
+                if ([ledger isKindOfClass:[NSDictionary class]]) { d = ledger; break; }
             }
         }
     }

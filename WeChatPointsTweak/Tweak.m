@@ -392,16 +392,17 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
         NSUInteger count = [record[@"referralCount"] unsignedIntegerValue];
         NSUInteger rate = [record[@"referralRate"] unsignedIntegerValue];
         BOOL preview = cfg.testMode;
-        BOOL isDup = !preview && WXIsDuplicateRecord(toWxid, delta, meters, kind, effectiveDate);
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSString *title = isDup ? @"疑似重复推荐奖励" : @"确认推荐奖励";
-            NSString *message = [NSString stringWithFormat:@"%@推荐 %lu 人，每人 %lu 积分，共 %ld 积分。%@",
-                isDup ? @"刚才已记过一笔相同推荐，" : @"",
+            NSString *message = [NSString stringWithFormat:@"推荐 %lu 人，每人 %lu 积分，共 %ld 积分。%@",
                 (unsigned long)count, (unsigned long)rate, (long)delta, preview ? @"当前为测试模式。" : @""];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认推荐奖励" message:message
                 preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
             [alert addAction:[UIAlertAction actionWithTitle:@"确认" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                if (!preview && WXIsDuplicateRecord(toWxid, delta, meters, kind, effectiveDate)) {
+                    WXShowText(@"已拦截重复推荐", @"10 秒内已记过相同推荐奖励，本次未重复入账。");
+                    return;
+                }
                 WXCommitRecord(toWxid, delta, meters, note, content, kind, effectiveDate, preview, composer, count, rate);
             }]];
             [[WXUIHelper topViewController] presentViewController:alert animated:YES completion:nil];
