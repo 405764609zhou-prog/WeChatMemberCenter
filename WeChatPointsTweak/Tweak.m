@@ -248,6 +248,17 @@ static void WXFinishRecordNotice(NSString *wxid, NSString *raw, NSString *draft,
     }
 }
 
+@interface WXAddressPasteBanner : UIView
+@property (nonatomic, copy) void (^onPaste)(WXAddressPasteBanner *banner);
+@property (nonatomic, copy) void (^onSkip)(WXAddressPasteBanner *banner);
+@property (nonatomic, strong) UILabel *titleLabel;
+@end
+
+@implementation WXAddressPasteBanner
+- (void)handlePaste { if (self.onPaste) self.onPaste(self); }
+- (void)handleSkip { if (self.onSkip) self.onSkip(self); }
+@end
+
 /// 保存成功后才更新当前会话的通知草稿和回执。
 /// 新客户入会弹窗：第一笔账记成功后，在记账回执之后再弹一次，只放会员认领码 + 商城信息
 /// （客户名在标题里），不塞账本摘要。老板复制后手动发给客户。绝不自动发微信消息。
@@ -323,31 +334,70 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
             BOOL missingArea = !testMode && [kind isEqualToString:WXMemberPurchaseKind] &&
                 [store provinceForWxid:customer].length == 0 && [store cityForWxid:customer].length == 0;
             UIViewController *topVC = [WXUIHelper topViewController];
-            if (missingArea && topVC) {
-                UIAlertController *addrAlert = [UIAlertController alertControllerWithTitle:@"补充客户地址"
-                    message:@"该客户尚未登记省市，输入地址将自动识别省和城市，再生成会员通知文案。"
-                    preferredStyle:UIAlertControllerStyleAlert];
-                [addrAlert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-                    tf.placeholder = @"粘贴或输入收货地址（含省市）";
-                    tf.clearButtonMode = UITextFieldViewModeWhileEditing;
-                }];
-                [addrAlert addAction:[UIAlertAction actionWithTitle:@"跳过" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
-                    finishNoticeAndNewMember();
-                }]];
-                [addrAlert addAction:[UIAlertAction actionWithTitle:@"识别省市并生成通知" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                    NSString *addr = [addrAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
-                    if (addr.length > 0) {
-                        NSString *prov = [WXPointsStore shippingProvinceFromAddress:addr] ?: @"";
-                        NSString *city = [WXPointsStore cityFromAddress:addr] ?: @"";
-                        NSMutableDictionary *fields = [NSMutableDictionary dictionary];
-                        fields[@"address"] = addr;
-                        if (prov.length > 0) fields[@"province"] = prov;
-                        if (city.length > 0) fields[@"city"] = city;
-                        [store updateShipping:fields forWxid:customer];
+            UIWindow *hostWin = topVC.view.window ?: UIApplication.sharedApplication.keyWindow;
+            if (missingArea && hostWin) {
+                UIView *oldBanner = [hostWin viewWithTag:90581];
+                if (oldBanner) [oldBanner removeFromSuperview];
+                CGFloat topInset = hostWin.safeAreaInsets.top;
+                CGFloat w = hostWin.bounds.size.width - 24.0;
+                WXAddressPasteBanner *banner = [[WXAddressPasteBanner alloc] initWithFrame:CGRectMake(12.0, MAX(44.0, topInset) + 8.0, w, 90.0)];
+                banner.tag = 90581;
+                banner.backgroundColor = [UIColor colorWithRed:0.06 green:0.24 blue:0.18 alpha:0.96];
+                banner.layer.cornerRadius = 14.0;
+                banner.layer.borderWidth = 1.0;
+                banner.layer.borderColor = [UIColor colorWithRed:0.85 green:0.68 blue:0.30 alpha:0.65].CGColor;
+                banner.layer.shadowColor = [UIColor blackColor].CGColor;
+                banner.layer.shadowOpacity = 0.25;
+                banner.layer.shadowRadius = 10.0;
+
+                UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(14.0, 10.0, w - 28.0, 22.0)];
+                lbl.font = [UIFont boldSystemFontOfSize:13.5];
+                lbl.textColor = [UIColor whiteColor];
+                lbl.text = @"已记账 · 请复制客户地址后点【粘贴并生成通知】";
+                [banner addSubview:lbl];
+                banner.titleLabel = lbl;
+
+                UIButton *pasteBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+                pasteBtn.frame = CGRectMake(14.0, 42.0, w - 106.0, 36.0);
+                pasteBtn.backgroundColor = [UIColor colorWithRed:0.85 green:0.68 blue:0.30 alpha:1.0];
+                [pasteBtn setTitle:@"粘贴地址并生成通知" forState:UIControlStateNormal];
+                [pasteBtn setTitleColor:[UIColor colorWithRed:0.08 green:0.18 blue:0.13 alpha:1.0] forState:UIControlStateNormal];
+                pasteBtn.titleLabel.font = [UIFont boldSystemFontOfSize:13.5];
+                pasteBtn.layer.cornerRadius = 9.0;
+                [pasteBtn addTarget:banner action:@selector(handlePaste) forControlEvents:UIControlEventTouchUpInside];
+                [banner addSubview:pasteBtn];
+
+                UIButton *skipBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+                skipBtn.frame = CGRectMake(w - 82.0, 42.0, 68.0, 36.0);
+                skipBtn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+                [skipBtn setTitle:@"跳过" forState:UIControlStateNormal];
+                [skipBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+                skipBtn.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+                skipBtn.layer.cornerRadius = 9.0;
+                [skipBtn addTarget:banner action:@selector(handleSkip) forControlEvents:UIControlEventTouchUpInside];
+                [banner addSubview:skipBtn];
+
+                banner.onPaste = ^(WXAddressPasteBanner *b) {
+                    NSString *addr = [[UIPasteboard generalPasteboard].string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+                    if (addr.length == 0) {
+                        b.titleLabel.text = @"剪贴板为空，请先在聊天里长按复制客户地址";
+                        return;
                     }
+                    NSString *prov = [WXPointsStore shippingProvinceFromAddress:addr] ?: @"";
+                    NSString *city = [WXPointsStore cityFromAddress:addr] ?: @"";
+                    NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+                    fields[@"address"] = addr;
+                    if (prov.length > 0) fields[@"province"] = prov;
+                    if (city.length > 0) fields[@"city"] = city;
+                    [store updateShipping:fields forWxid:customer];
+                    [b removeFromSuperview];
                     finishNoticeAndNewMember();
-                }]];
-                [topVC presentViewController:addrAlert animated:YES completion:nil];
+                };
+                banner.onSkip = ^(WXAddressPasteBanner *b) {
+                    [b removeFromSuperview];
+                    finishNoticeAndNewMember();
+                };
+                [hostWin addSubview:banner];
             } else {
                 finishNoticeAndNewMember();
             }
