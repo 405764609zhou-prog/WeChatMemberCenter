@@ -104,9 +104,19 @@ jobs:
         run: bash tools/run-member-center-smoke.sh
 
       - name: Store iPhone settings and follow-up previews
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: member-center-ui-preview
           path: ${{ runner.temp }}/member-center-ui-preview/*.png
           if-no-files-found: error
+          retention-days: 5
+
+      - name: Store simulator failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: member-center-smoke-diagnostics
+          path: ${{ runner.temp }}/member-center-smoke-diagnostics/
+          if-no-files-found: warn
           retention-days: 5

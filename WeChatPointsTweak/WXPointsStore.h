@@ -9,6 +9,10 @@
 
 FOUNDATION_EXPORT NSString * const WXMemberCustomerDidMergeNotification;
 
+/// 延迟写盘（备注/标签/查询权限等 300ms 合并写盘）重试一次后仍失败时发出，主线程。
+/// Tweak.m 监听后弹窗提示。不要用它做记账判断——主记账路径是同步写盘，不走这里。
+FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
+
 @interface WXPointsRecord : NSObject
 @property (nonatomic, copy)   NSString *date;
 @property (nonatomic, assign) NSInteger delta;
@@ -41,6 +45,9 @@ FOUNDATION_EXPORT NSString * const WXMemberCustomerDidMergeNotification;
    referralCount:(NSUInteger)count referralRate:(NSUInteger)rate error:(NSError **)error;
 - (BOOL)reverseRecord:(NSString *)recordID forWxid:(NSString *)wxid error:(NSError **)error;
 - (NSUInteger)referralCountForWxid:(NSString *)wxid;
+/// 该客户推荐类流水的 delta 之和（推荐奖励共多少积分）。只算现存流水（受 500 条上限影响）；
+/// 从没推荐过返回 0。已撤销的推荐流水不计入。
+- (NSInteger)referralPointsForWxid:(NSString *)wxid;
 - (NSUInteger)redemptionCountForWxid:(NSString *)wxid;
 - (NSString *)customerQueryReplyForWxid:(NSString *)wxid;
 - (NSString *)customerQueryReplyForWxid:(NSString *)wxid contactWxid:(NSString *)contactWxid;
@@ -79,7 +86,55 @@ FOUNDATION_EXPORT NSString * const WXMemberCustomerDidMergeNotification;
 #pragma mark - 客户指令权限（v0.9）
 /// 是否允许该客户主动发 #查询/#积分 查询自己的信息（默认 NO，需老板逐个授权）
 - (BOOL)queryAllowedForWxid:(NSString *)wxid;
+/// 取该客户当前有效的商城认领码（6 位，10 分钟有效）：有未过期、未使用的就复用，
+/// 没有才生成新的并同步落盘。落盘失败返回 nil（调用方应提示重试，不要展示旧码）。
+/// 注意：这是本机签发的码，后端上线后由后端校验一次一用；本机只负责生成与复用。
+- (NSString *)claimCodeForWxid:(NSString *)wxid;
+/// 强制重新生成该客户的认领码（补发入口用，不复用未过期的旧码）：
+/// 生成新 6 位码、10 分钟有效并同步落盘；落盘失败返回 nil。
+- (NSString *)regenerateClaimCodeForWxid:(NSString *)wxid;
+/// 该客户当前认领码的过期时间（与 claimCodeForWxid 返回的码对应；无码返回 nil）。
+/// 供同步模块把码哈希连同过期时间推给后端。
+- (NSDate *)claimCodeExpiresAtForWxid:(NSString *)wxid;
 - (void)setQueryAllowed:(BOOL)allowed forWxid:(NSString *)wxid;
+
+#pragma mark - 同步资料（H3）与专链（#会员）
+
+/// 同步事件要带的客户资料：只含账本里已有的非空值 @{@"alias", @"province", @"city"}，
+/// 没有的值不出现（后端收到空值不覆盖已有值）。alias 只取老板手填的备注名，
+/// 不取通讯录名 / wxid 后 8 位兜底，避免无意义的值污染后端。
+- (NSDictionary<NSString *, NSString *> *)syncProfileForWxid:(NSString *)wxid;
+/// 该客户收货地址里的省份（短名，如“浙江”），没有返回 @""。
+- (NSString *)provinceForWxid:(NSString *)wxid;
+/// 该客户收货地址里的城市（如“杭州市”），没有返回 @""。
+- (NSString *)cityForWxid:(NSString *)wxid;
+/// 从一段收货地址里解析城市（如“浙江省杭州市西湖区…”->“杭州市”）；解析不出返回 @""。
++ (NSString *)cityFromAddress:(NSString *)address;
+
+/// 该客户的专链 token（32 位十六进制随机串），没有返回 nil。
+/// token 明文只存本机客户记录，绝不记日志、不随认领码通道发送。
+- (NSString *)memberLinkTokenForWxid:(NSString *)wxid;
+/// 保存后端下发或本机生成的专链 token（连同创建时间一起落盘）；落盘失败返回 NO。
+- (BOOL)setMemberLinkToken:(NSString *)token forWxid:(NSString *)wxid createdAt:(NSDate *)createdAt;
+/// 生成一个新的专链 token（16 字节随机数转 hex）并落盘保存，返回 token；失败返回 nil。
+- (NSString *)generateMemberLinkTokenForWxid:(NSString *)wxid;
+/// 该客户专链 token 的创建时间（推送模式 body 的 created_at 用），没有返回 nil。
+- (NSDate *)memberLinkCreatedAtForWxid:(NSString *)wxid;
+/// 该客户的专链完整链接（kWXMemberMallURL + ?t=token），没有 token 返回 nil。
+- (NSString *)memberLinkForWxid:(NSString *)wxid;
+
+#pragma mark - 待补发认领码（M-N2/M10）
+
+/// 新客户入会弹窗超时未弹出时登记：该客户的认领码待补发（工作台/客户页可补发）。
+- (void)markClaimCodePendingForWxid:(NSString *)wxid;
+/// 认领码已补发（弹窗已展示）后清除待补发登记。
+- (void)clearPendingClaimCodeForWxid:(NSString *)wxid;
+/// 全部待补发认领码的客户 wxid 列表。
+- (NSArray<NSString *> *)pendingClaimCodeWxids;
+
+/// 本地全部账本记录转成的同步事件（含已撤销流水的反向补偿事件 kind=@"reverse"，
+/// 供全量重推用；不含认领码与专链）。已归档到 CSV 的溢出流水不在其中。
+- (NSArray<NSDictionary *> *)allSyncEvents;
 
 /// 把一个客户的全部数据（积分/米数/流水/备注/标签/权限）合并进另一个客户，删除源客户。
 /// 用于修复"同一人被记成两条（占位客户 + 真实客户）"的问题。返回是否成功。

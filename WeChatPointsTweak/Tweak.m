@@ -24,6 +24,7 @@
 #import "WXPluginRegister.h"
 #import "WXUIHelper.h"
 #import "WXPluginBridge.h"
+#import "WXSyncService.h"
 #import "../Repurchase/WXRepurchaseModule.h"
 
 #pragma mark - 原始 IMP 保存（调用原实现用）
@@ -248,6 +249,32 @@ static void WXFinishRecordNotice(NSString *wxid, NSString *raw, NSString *draft,
 }
 
 /// 保存成功后才更新当前会话的通知草稿和回执。
+/// 新客户入会弹窗：第一笔账记成功后，在记账回执之后再弹一次，只放会员认领码 + 商城信息
+/// （客户名在标题里），不塞账本摘要。老板复制后手动发给客户。绝不自动发微信消息。
+/// 记账回执弹窗若正在展示，等它关掉再弹，最多等 10 秒（M-N2，原约 3 秒就丢弃）；
+/// 10 秒还没等到也不丢弃——记入待补发队列并写操作日志，工作台 / 客户页可补发（M10）。
+static void WXShowNewMemberPopup(NSString *wxid, NSUInteger retries) {
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    NSString *customer = [store resolvedWxidForWxid:wxid] ?: wxid;
+    UIViewController *visible = [WXUIHelper topViewController];
+    if ([visible isKindOfClass:[UIAlertController class]]) {
+        if (!retries) {
+            [store markClaimCodePendingForWxid:customer];
+            [store appendOpLog:@"入会弹窗超时" detail:[NSString stringWithFormat:@"%@ 的认领码弹窗等回执关闭超时（10 秒），已记入待补发", customer]];
+            NSLog(@"[WeChatPoints] new-member popup timed out, claim code queued for resend: %@", customer);
+            return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            WXShowNewMemberPopup(wxid, retries - 1);
+        });
+        return;
+    }
+    NSString *code = [WXUIHelper presentClaimCodePopupForWxid:customer regenerate:NO
+        fromViewController:[WXUIHelper topViewController]];
+    [store appendOpLog:@"新客户入会" detail:[NSString stringWithFormat:@"%@ · %@", customer, code.length ? @"已发码" : @"发码失败"]];
+}
+
 static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                            NSString *note, NSString *raw, NSString *kind, NSDate *effectiveDate,
                            BOOL testMode, WXNoticeComposerContext *composer, NSUInteger referralCount, NSUInteger referralRate) {
@@ -259,6 +286,8 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
     dispatch_sync(records, ^{
         WXPointsStore *store = [WXPointsStore sharedStore];
         NSString *customer = [store resolvedWxidForWxid:wxid];
+        // 记账前判断是否为新客户（此前没有任何账本记录）
+        BOOL isNewCustomer = ([[store recordsForWxid:customer limit:1] count] == 0);
         NSError *error = nil;
         BOOL saved = testMode || [store addDelta:delta meters:meters forWxid:customer note:note raw:raw kind:kind
             effectiveDate:effectiveDate referralCount:referralCount referralRate:referralRate error:&error];
@@ -284,6 +313,13 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 WXFinishRecordNotice(wxid, raw, draft, receipt, title, composer, 2);
             });
+            // 新客户第一笔 #下单：记账回执先弹，0.6 秒后再弹入会认领窗（两个弹窗都保留）。
+            // M-N3：仅第一笔 #下单 触发双弹窗；#积分 / #推荐 / #兑换 / #退货的第一笔不触发。
+            if (isNewCustomer && !testMode && [kind isEqualToString:WXMemberPurchaseKind]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    WXShowNewMemberPopup(customer ?: wxid, 20);
+                });
+            }
         });
     });
 }
@@ -366,6 +402,17 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
             [store setAlias:alias forWxid:toWxid];
             WXShowText(@"已备注", [NSString stringWithFormat:@"%@ 已保存", alias]);
         }
+        return YES;
+    }
+
+    // #会员（专链）：老板在客户微信里发 #会员，弹该客户的专链，老板复制发给客户。
+    // 只在老板方向触发（收消息 / 发送前拦截只处理老板发出的消息）；
+    // 客户发 #会员不触发（客户侧只认 #查询，其余指令静默忽略）。
+    if ([trim isEqualToString:[cfg fullCommand:@"会员"]]) {
+        NSString *customer = [store resolvedWxidForWxid:toWxid] ?: toWxid;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [WXUIHelper presentMemberLinkPopupForWxid:customer fromViewController:[WXUIHelper topViewController]];
+        });
         return YES;
     }
 
@@ -481,6 +528,7 @@ static BOOL WXIsCommandText(NSString *content) {
 
     // 无参数的整串指令
     if ([trim isEqualToString:[cfg fullCommand:cfg.settingsCommand]]) return YES;
+    if ([trim isEqualToString:[cfg fullCommand:@"会员"]]) return YES;  // #会员：老板发专链指令，发送前拦截，不发给客户
     if ([trim isEqualToString:[cfg fullCommand:kWXRepurchaseCommand]]) return YES;
     for (NSString *q in cfg.queryCommands) {
         if ([trim isEqualToString:[cfg fullCommand:q]]) return YES;
@@ -635,6 +683,8 @@ static void WXHandleCustomerCommand(NSString *content, NSString *customerWxid) {
         NSLog(@"[WeChatPoints] customer command ignored (not a query): %@", content);
         return;
     }
+    // #查询安全模式：只在老板本机弹窗、一键复制后手动发，绝不自动发微信消息。
+    NSString *cmdWord = @"查询";
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *dataWxid = [store resolvedWxidForWxid:customerWxid] ?: customerWxid;
     if (![store queryAllowedForWxid:dataWxid]) {
@@ -645,7 +695,7 @@ static void WXHandleCustomerCommand(NSString *content, NSString *customerWxid) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
             NSString *name = [store aliasForWxid:dataWxid];
-            WXShowText([NSString stringWithFormat:@"客户查询 · %@", name], [NSString stringWithFormat:@"收到客户的 %@，尚未开启此客户的查询权限。", [[WXSettings shared] fullCommand:@"查询"]]);
+            WXShowText([NSString stringWithFormat:@"客户查询 · %@", name], [NSString stringWithFormat:@"收到客户的 %@，尚未开启此客户的查询权限。", [[WXSettings shared] fullCommand:cmdWord]]);
         });
         return;
     }
@@ -653,7 +703,7 @@ static void WXHandleCustomerCommand(NSString *content, NSString *customerWxid) {
         if (![store queryAllowedForWxid:dataWxid]) return;
         NSString *summary = [store customerQueryReplyForWxid:dataWxid contactWxid:customerWxid];
         if (!summary.length) return;
-        NSString *status = [NSString stringWithFormat:@"收到客户的 %@，可复制后手动回复", [[WXSettings shared] fullCommand:@"查询"]];
+        NSString *status = [NSString stringWithFormat:@"收到客户的 %@，可复制后手动回复", [[WXSettings shared] fullCommand:cmdWord]];
         [store appendOpLog:@"客户查询" detail:[NSString stringWithFormat:@"%@ · %@", customerWxid, status]];
         if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive)
             WXShowCustomerQueryResult(dataWxid, summary, status);
@@ -1065,6 +1115,17 @@ __attribute__((constructor)) static void WXInit(void) {
     NSLog(@"[WeChatPoints] loaded v%@ (runtime swizzling, no substrate)", kWXPluginVersion);
     (void)[WXSettings shared];           // 预加载配置（含一次性迁移）
     (void)[WXPointsStore sharedStore];   // 预加载数据
+    // H-2 收尾：延迟写盘（备注/标签/查询权限）重试一次后仍失败，弹窗提示老板检查存储。
+    // 注意：主记账路径是同步写盘、失败直接在 WXCommitRecord 提示，不走这条通知。
+    static id wxDelayedSaveFailedObserver = nil;
+    if (!wxDelayedSaveFailedObserver) {
+        wxDelayedSaveFailedObserver = [[NSNotificationCenter defaultCenter]
+            addObserverForName:WXMemberDelayedSaveFailedNotification
+                        object:nil queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+            WXShowText(@"未能保存", @"备注/标签等修改未能写入账本（已重试一次），请检查手机存储空间后重试。");
+        }];
+    }
     WXStartRepurchaseModule();
     [[NSNotificationCenter defaultCenter] addObserverForName:WXMemberCustomerDidMergeNotification
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {

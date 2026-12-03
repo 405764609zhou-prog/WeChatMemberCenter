@@ -3,6 +3,7 @@
 #import "WXPointsStore.h"
 #import "WXSettings.h"
 #import "WXMemberCommand.h"
+#import "WXUIHelper.h"
 #import "../Repurchase/WXRepurchaseBall.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseVC.h"
@@ -346,9 +347,15 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     NSUInteger redemptions = [store redemptionCountForWxid:self.wxid];
     NSUInteger referrals = [store referralCountForWxid:self.wxid];
     [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions referrals:referrals];
+    NSString *copySubtitle = referrals > 0
+        ? [NSString stringWithFormat:@"%@ · 积分 %ld · 采购 %ld 米 · 已兑换 %lu 次 · 推荐 %lu 人",
+           level, (long)points, (long)meters, (unsigned long)redemptions, (unsigned long)referrals]
+        : [NSString stringWithFormat:@"%@ · 积分 %ld · 采购 %ld 米 · 已兑换 %lu 次",
+           level, (long)points, (long)meters, (unsigned long)redemptions];
     NSMutableArray *ledger = [NSMutableArray arrayWithObject:@[@"customer-copy-summary", @"复制积分概览（发给客户）",
-        [NSString stringWithFormat:@"%@ · 积分 %ld · 采购 %ld 米 · 已兑换 %lu 次",
-        level, (long)points, (long)meters, (unsigned long)redemptions]]];
+        copySubtitle]];
+    [ledger addObject:@[@"customer-resend-claim", @"补发认领码", @"重新生成认领码并显示，老客户重发也走这里"]];
+    [ledger addObject:@[@"customer-member-link", @"会员专链", @"显示该客户的专属链接，复制发给客户"]];
     [ledger addObject:@[@"customer-query-permission", @"客户查询权限",
         [store queryAllowedForWxid:self.wxid] ? @"已授权 · 客户可查询自己的积分和等级" : @"未授权 · 点此设置"]];
     [ledger addObject:@[@"customer-referrals", @"推荐伙伴",
@@ -465,6 +472,16 @@ static NSDictionary *WXShippingFromText(NSString *text) {
             } else reverse();
         }]];
         [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    if ([action isEqualToString:@"customer-resend-claim"]) {
+        // M10：重新生成并显示认领码（与首次流程同一弹窗），补发的码同样推给后端。
+        [WXUIHelper presentClaimCodePopupForWxid:self.wxid regenerate:YES fromViewController:self];
+        return;
+    }
+    if ([action isEqualToString:@"customer-member-link"]) {
+        // #会员专链入口：与在客户微信里发 #会员 同一弹窗。
+        [WXUIHelper presentMemberLinkPopupForWxid:self.wxid fromViewController:self];
         return;
     }
     if ([action isEqualToString:@"customer-query-permission"]) {

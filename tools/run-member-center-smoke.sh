@@ -76,6 +76,22 @@ for attempt in {1..25}; do
     fi
     sleep 1
 done
-xcrun simctl spawn "$device" log show --last 35s --predicate 'process == "MemberCenterSmoke"' | tail -n 60
+diagnostics="${RUNNER_TEMP:-$work}/member-center-smoke-diagnostics"
+mkdir -p "$diagnostics"
+cp "$container/Documents/member-center-progress.txt" "$diagnostics/" 2>/dev/null || true
+cat "$diagnostics/member-center-progress.txt" 2>/dev/null || true
+xcrun simctl spawn "$device" launchctl list > "$diagnostics/processes.txt" 2>&1 || true
+pid="$(pgrep -f '/MemberCenterSmoke.app/MemberCenterSmoke' | head -n 1 || true)"
+if [[ -n "$pid" ]]; then
+    sample "$pid" 3 -file "$diagnostics/thread-sample.txt" || true
+else
+    printf 'MemberCenterSmoke process not found at timeout\n' > "$diagnostics/thread-sample.txt"
+fi
+xcrun simctl spawn "$device" log show --last 2m --predicate 'process == "MemberCenterSmoke"' > "$diagnostics/app.log" 2>&1 || true
+tail -n 100 "$diagnostics/app.log" || true
+for crash in "$HOME/Library/Logs/DiagnosticReports/"*MemberCenterSmoke*; do
+    [[ -f "$crash" ]] && cp "$crash" "$diagnostics/" || true
+done
+printf 'Smoke diagnostics saved to %s\n' "$diagnostics"
 printf 'The simulator app did not produce a test report.\n' >&2
 exit 1

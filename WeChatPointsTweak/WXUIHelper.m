@@ -4,8 +4,87 @@
 //
 
 #import "WXUIHelper.h"
+#import "WXConfig.h"
+#import "WXPointsStore.h"
+#import "WXSyncService.h"
 
 @implementation WXUIHelper
+
++ (UIAlertController *)copyAlertWithTitle:(NSString *)title message:(NSString *)message
+    copyText:(NSString *)copyText copyButtonTitle:(NSString *)copyButtonTitle {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:copyButtonTitle ?: @"复制"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":copyText ?: @""}]
+            options:@{UIPasteboardOptionLocalOnly:@YES}];
+        [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    return alert;
+}
+
++ (NSString *)presentClaimCodePopupForWxid:(NSString *)wxid regenerate:(BOOL)regenerate
+    fromViewController:(UIViewController *)presenter {
+    if (!presenter || wxid.length == 0) return nil;
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    NSString *customer = [store resolvedWxidForWxid:wxid] ?: wxid;
+    NSString *code = regenerate ? [store regenerateClaimCodeForWxid:customer]
+        : [store claimCodeForWxid:customer];
+    NSString *name = [store aliasForWxid:customer] ?: customer;
+    NSMutableString *memberText = [NSMutableString stringWithFormat:@"客户：%@\n", name];
+    if (code.length) {
+        [memberText appendFormat:@"\n会员商城：%@?code=%@\n认领码：%@（10 分钟内有效，在商城输入此码绑定）",
+         kWXMemberMallURL, code, code];
+        // 只传码的 SHA-256 哈希，绝不传明文码；推送失败不影响弹窗，进 outbox 下次补推。
+        NSString *codeHash = [WXSyncService sha256HexString:code];
+        NSDate *codeExpiresAt = [store claimCodeExpiresAtForWxid:customer];
+        [[WXSyncService sharedService] pushClaimCodeHash:codeHash forWxid:customer
+            expiresAt:codeExpiresAt completion:^(NSDictionary *result, NSError *error) {
+            if (error) NSLog(@"[WeChatPoints] claim code sync failed, will retry on next sync: %@", error.localizedDescription);
+        }];
+        [store clearPendingClaimCodeForWxid:customer];
+        if (regenerate) {
+            [store appendOpLog:@"认领码补发" detail:[NSString stringWithFormat:@"%@ · 已生成新码", customer]];
+        }
+    } else {
+        [memberText appendFormat:@"\n会员商城：%@\n认领码生成失败，请稍后重试。", kWXMemberMallURL];
+    }
+    NSString *title = regenerate ? [NSString stringWithFormat:@"补发认领码 · %@", name]
+        : [NSString stringWithFormat:@"新客户入会 · %@", name];
+    UIAlertController *alert = [self copyAlertWithTitle:title message:memberText
+        copyText:memberText copyButtonTitle:@"复制认领码通知"];
+    [presenter presentViewController:alert animated:YES completion:nil];
+    return code;
+}
+
++ (void)presentMemberLinkPopupForWxid:(NSString *)wxid
+    fromViewController:(UIViewController *)presenter {
+    if (!presenter || wxid.length == 0) return;
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    NSString *customer = [store resolvedWxidForWxid:wxid] ?: wxid;
+    NSString *name = [store aliasForWxid:customer] ?: customer;
+    [[WXSyncService sharedService] fetchMemberLinkForWxid:customer
+        completion:^(NSString *link, NSError *error) {
+        UIViewController *top = [self topViewController] ?: presenter;
+        if (!link.length) {
+            UIAlertController *failure = [UIAlertController alertControllerWithTitle:@"专链获取失败"
+                message:[NSString stringWithFormat:@"未能取到该客户的会员专链，请检查同步密钥与网络后重试。(%@)",
+                         error.localizedDescription ?: @"未知错误"]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [failure addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [top presentViewController:failure animated:YES completion:nil];
+            return;
+        }
+        NSString *message = [NSString stringWithFormat:
+            @"客户：%@\n\n会员专链（长期有效，点开直接进，不用输认领码）：\n%@\n\n复制后发给客户即可。",
+            name, link];
+        UIAlertController *alert = [self copyAlertWithTitle:[NSString stringWithFormat:@"会员专链 · %@", name]
+            message:message copyText:link copyButtonTitle:@"复制专链"];
+        [top presentViewController:alert animated:YES completion:nil];
+        [store appendOpLog:@"发送会员专链" detail:customer];
+    }];
+}
 
 + (UIAlertController *)queryResultAlertWithTitle:(NSString *)title message:(NSString *)message copyText:(NSString *)copyText {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
