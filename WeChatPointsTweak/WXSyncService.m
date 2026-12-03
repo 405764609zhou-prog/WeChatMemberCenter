@@ -713,7 +713,10 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
                 });
                 return;
             }
-            reply(nil, [self errorWithCode:5 message:error.code == NSURLErrorTimedOut ? @"同步请求超时" : @"网络请求失败"]);
+            NSString *msg = error.code == NSURLErrorTimedOut
+                ? @"同步请求超时"
+                : [NSString stringWithFormat:@"网络请求失败 (%ld)", (long)error.code];
+            reply(nil, [self errorWithCode:5 message:msg]);
             return;
         }
         NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
