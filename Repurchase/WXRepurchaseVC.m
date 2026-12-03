@@ -553,12 +553,12 @@ static NSString *WXRepQueueAction(WXRepState state) {
     UIView *grabber = [_card viewWithTag:8101];
     grabber.frame = CGRectMake(cw / 2.0 - 20, 8, 40, 4);
     UIButton *close = (UIButton *)[_card viewWithTag:8102];
-    close.frame = CGRectMake(cw - 66, 18, 54, 30);
+    close.frame = CGRectMake(cw - 66, 14, 54, 34);
     UIButton *allBtn = (UIButton *)[_card viewWithTag:8103];
-    allBtn.frame = CGRectMake(cw - 110, 44, 98, 26);
-    _titleL.frame = CGRectMake([WXRepTheme pad], 20, cw - 100, 26);
-    _subL.frame = CGRectMake([WXRepTheme pad], 48, MAX(0, cw - 128), 18);
-    _table.frame = CGRectMake(8, 74, cw - 16, cardH - 82);
+    allBtn.frame = CGRectMake(cw - 114, 60, 102, 30);
+    _titleL.frame = CGRectMake([WXRepTheme pad], 18, cw - 100, 26);
+    _subL.frame = CGRectMake([WXRepTheme pad], 48, MAX(0, cw - 138), 18);
+    _table.frame = CGRectMake(8, 96, cw - 16, cardH - 104);
 }
 
 - (void)reload {

@@ -26,6 +26,29 @@ static NSString *WXRepAITrim(id v) {
     return [WXRepAIStr(v) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
+static NSString *WXRepAIDesensitizeNote(NSString *note) {
+    if (!note.length) return @"";
+    NSMutableString *s = [note mutableCopy];
+    NSArray<NSString *> *patterns = @[
+        @"(?:\\+?86[-\\s]?)?1[3-9]\\d{9}",
+        @"(?:\\+?86[-\\s]?)?\\d{3,4}[-\\s]\\d{7,8}",
+        @"(?:欠款|货款|定金|押金|尾款|已付|实付|成交价|报价|价格|单价|总价)[:：\\s]*[0-9][0-9,\\.]*\\s*(?:元|块|万|万元)?",
+        @"[0-9]+(?:\\.[0-9]+)?\\s*(?:元|块|万|万元|¥|￥|人民币)",
+        @"(?:地址|住址|送货地址|收货地址|收件地址)[:：\\s]*[^，。；,;\\n]{1,40}",
+        @"[\\u4e00-\\u9fa5]{2,4}(?:省|市)[\\u4e00-\\u9fa5\\d]{0,12}(?:区|县|市|路|街|号|镇|村)",
+        @"(?:微信|微|wx|WX|wxid|微信号)[:：\\s]*[A-Za-z0-9_-]{4,}",
+        @"\\b[A-Za-z][A-Za-z0-9_-]{5,19}\\b",
+        @"\\d{7,}",
+    ];
+    for (NSString *pattern in patterns) {
+        NSError *error = nil;
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:&error];
+        if (!re) continue;
+        [re replaceMatchesInString:s options:0 range:NSMakeRange(0, s.length) withTemplate:@"[已脱敏]"];
+    }
+    return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
 static NSURLComponents *WXRepAIEndpoint(NSString *address) {
     NSURLComponents *components = [NSURLComponents componentsWithString:WXRepAITrim(address)];
     NSString *scheme = components.scheme.lowercaseString;
@@ -661,7 +684,8 @@ static NSArray<NSString *> *WXRepAIVariationAngles(void) {
     NSString *lastFollow = WXRepAITrim(latest[@"result"]);
     NSString *lastNote = WXRepAITrim(latest[@"note"]);
     if (!lastFollow.length) lastFollow = @"暂无记录";
-    if (lastNote.length) lastFollow = [NSString stringWithFormat:@"%@（备注：%@）", lastFollow, lastNote];
+    NSString *safeNote = WXRepAIDesensitizeNote(lastNote);
+    if (safeNote.length) lastFollow = [NSString stringWithFormat:@"%@（备注：%@）", lastFollow, safeNote];
     return [NSString stringWithFormat:
         @"客户价值分层：%@ | 当前积分：%ld | 采购天数：%ld\n"
         "当前阶段：%@（状态 %@）| 距上次进货：%ld 天 | 可信周期：%@ | 上次跟进：%@\n"
