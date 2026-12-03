@@ -377,6 +377,13 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                 [skipBtn addTarget:banner action:@selector(handleSkip) forControlEvents:UIControlEventTouchUpInside];
                 [banner addSubview:skipBtn];
 
+                __block BOOL bannerHandled = NO;
+                void (^dismissAndFinish)(WXAddressPasteBanner *) = ^(WXAddressPasteBanner *b) {
+                    if (bannerHandled) return;
+                    bannerHandled = YES;
+                    [b removeFromSuperview];
+                    finishNoticeAndNewMember();
+                };
                 banner.onPaste = ^(WXAddressPasteBanner *b) {
                     NSString *addr = [[UIPasteboard generalPasteboard].string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
                     if (addr.length == 0) {
@@ -390,14 +397,19 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                     if (prov.length > 0) fields[@"province"] = prov;
                     if (city.length > 0) fields[@"city"] = city;
                     [store updateShipping:fields forWxid:customer];
-                    [b removeFromSuperview];
-                    finishNoticeAndNewMember();
+                    dismissAndFinish(b);
                 };
                 banner.onSkip = ^(WXAddressPasteBanner *b) {
-                    [b removeFromSuperview];
-                    finishNoticeAndNewMember();
+                    dismissAndFinish(b);
                 };
                 [hostWin addSubview:banner];
+                __weak WXAddressPasteBanner *weakBanner = banner;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    WXAddressPasteBanner *strongBanner = weakBanner;
+                    if (strongBanner && strongBanner.superview) {
+                        dismissAndFinish(strongBanner);
+                    }
+                });
             } else {
                 finishNoticeAndNewMember();
             }

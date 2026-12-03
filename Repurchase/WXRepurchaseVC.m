@@ -1530,10 +1530,14 @@ static NSString *WXRepQueueAction(WXRepState state) {
         initWithBarButtonSystemItem:UIBarButtonSystemItemDone
                              target:self action:@selector(closeLib)];
 
+    // 话术库导语做成工作台风格的卡片（之前是裸文本，视觉上很素）
+    UIView *introCard = [WXRepTheme cardWithFrame:CGRectZero];
+    introCard.tag = 9100;
     UILabel *intro = [WXRepTheme label:@"点开分类查看话术，也可在分类内新增。"
-                                  font:[WXRepTheme f12] color:[WXRepTheme ink3]];
+                                  font:[WXRepTheme f13] color:[WXRepTheme ink2]];
     intro.tag = 9101;
     intro.numberOfLines = 0;
+    [introCard addSubview:intro];
 
     UITableView *t = [[UITableView alloc]
         initWithFrame:CGRectZero
@@ -1545,8 +1549,9 @@ static NSString *WXRepQueueAction(WXRepState state) {
     t.estimatedRowHeight = 68;
     t.backgroundColor = [WXRepTheme pageBg];
 
+    t.separatorStyle = UITableViewCellSeparatorStyleNone;  // 脚本行已是卡片，不再画分割线
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
-    [header addSubview:intro];
+    [header addSubview:introCard];
     t.tableHeaderView = header;
 
     [self.view addSubview:t];
@@ -1564,15 +1569,19 @@ static NSString *WXRepQueueAction(WXRepState state) {
     [super viewDidLayoutSubviews];
     UITableView *t = self.libraryTable;
     UIView *header = t.tableHeaderView;
+    UIView *introCard = [header viewWithTag:9100];
     UILabel *intro = (UILabel *)[header viewWithTag:9101];
     CGFloat w = t.bounds.size.width;
-    if (header && intro && w > 0) {
+    if (header && introCard && intro && w > 0) {
         CGFloat pad = [WXRepTheme pad];
-        CGFloat textW = MAX(0, w - 2 * pad);
+        CGFloat textW = MAX(0, w - 2 * pad - 32);
         CGSize fit = [intro sizeThatFits:CGSizeMake(textW, CGFLOAT_MAX)];
-        CGFloat h = ceil(fit.height) + 16.0;
-        CGRect lf = CGRectMake(pad, 8, textW, ceil(fit.height));
+        CGFloat cardH = ceil(fit.height) + 32.0;
+        CGRect cf = CGRectMake(pad, 8, w - 2 * pad, cardH);
+        if (!CGRectEqualToRect(introCard.frame, cf)) introCard.frame = cf;
+        CGRect lf = CGRectMake(16, 16, textW, ceil(fit.height));
         if (!CGRectEqualToRect(intro.frame, lf)) intro.frame = lf;
+        CGFloat h = cardH + 16.0;
         if (fabs(header.frame.size.width - w) > 0.5 || fabs(header.frame.size.height - h) > 0.5) {
             header.frame = CGRectMake(0, 0, w, h);
             t.tableHeaderView = header;
@@ -1631,31 +1640,46 @@ static NSString *WXRepQueueAction(WXRepState state) {
 }
 - (UIView *)tableView:(UITableView *)t viewForHeaderInSection:(NSInteger)s {
     BOOL expanded = self.expandedSection == s;
-    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, t.bounds.size.width, 48)];
+    WXRepScene sc = [self sceneForSection:s];
+    NSUInteger n = [WXRepCommon templatesForScene:sc].count;
+    CGFloat w = t.bounds.size.width;
+    // 分区头做成工作台风格的卡片：16pt 加粗标题 + 条数徽标，整卡点按区 48pt；
+    // 展开时右侧是 ghost 风格的“＋ 新增”按钮（之前是裸文本按钮）。
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 56)];
+    UIView *card = [WXRepTheme cardWithFrame:CGRectMake([WXRepTheme pad], 4, w - 2 * [WXRepTheme pad], 48)];
+    card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [v addSubview:card];
+    UILabel *countPill = [WXRepTheme pill:[NSString stringWithFormat:@"%lu 条", (unsigned long)n]
+                                    color:expanded ? [WXRepTheme accent] : [WXRepTheme ink3]];
+    CGFloat pillW = countPill.bounds.size.width;
+    CGFloat cardW = card.bounds.size.width;
+    CGFloat rightReserve = expanded ? pillW + 108 : pillW + 24;  // 新增按钮 76 + 两处 8pt 间距
     UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
-    [toggle setTitle:[NSString stringWithFormat:@"%@  %@", expanded ? @"▾" : @"▸",
-        [self tableView:t titleForHeaderInSection:s]] forState:UIControlStateNormal];
-    toggle.tintColor = [WXRepTheme accent];
-    toggle.titleLabel.font = [WXRepTheme f15];
+    NSString *mark = (self.pickingDraft && sc == self.focusScene) ? @" · 当前客户" : @"";
+    [toggle setTitle:[NSString stringWithFormat:@"%@  %@%@", expanded ? @"▾" : @"▸",
+        [WXRepCommon sceneTitle:sc], mark] forState:UIControlStateNormal];
+    [toggle setTitleColor:[WXRepTheme ink] forState:UIControlStateNormal];
+    toggle.titleLabel.font = [WXRepTheme f15b];
     toggle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    toggle.frame = CGRectMake([WXRepTheme pad], 0, v.bounds.size.width - (expanded ? 110 : 40), 48);
+    toggle.frame = CGRectMake(16, 0, MAX(0, cardW - 16 - rightReserve), 48);
     toggle.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     toggle.accessibilityValue = expanded ? @"已展开" : @"已收起";
     toggle.tag = s;
     [toggle addTarget:self action:@selector(toggleLibrarySection:) forControlEvents:UIControlEventTouchUpInside];
-    [v addSubview:toggle];
+    [card addSubview:toggle];
+    countPill.frame = CGRectMake(cardW - 16 - (expanded ? 76 + 8 : 0) - pillW, 14, pillW, 20);
+    countPill.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [card addSubview:countPill];
     if (!expanded) return v;
-    UIButton *add = [UIButton buttonWithType:UIButtonTypeSystem];
-    [add setTitle:@"＋ 新增" forState:UIControlStateNormal];
-    add.titleLabel.font = [WXRepTheme f13];
+    UIButton *add = [WXRepTheme ghostButton:@"＋ 新增"];
     add.tag = 9000 + s;
     [add addTarget:self action:@selector(onAddInSection:) forControlEvents:UIControlEventTouchUpInside];
-    add.frame = CGRectMake(v.bounds.size.width - 84, 0, 74, 48);
+    add.frame = CGRectMake(cardW - 16 - 76, 8, 76, 32);
     add.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    [v addSubview:add];
+    [card addSubview:add];
     return v;
 }
-- (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return 48; }
+- (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return 56; }
 
 - (void)toggleLibrarySection:(UIButton *)sender {
     self.expandedSection = self.expandedSection == sender.tag ? -1 : sender.tag;
@@ -1665,21 +1689,69 @@ static NSString *WXRepQueueAction(WXRepState state) {
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     static NSString *rid = @"libCell";
     UITableViewCell *c = [t dequeueReusableCellWithIdentifier:rid];
-    if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
+    if (!c) {
+        // 脚本行做成卡片（之前是默认 subtitle 单元格、13pt 裸文本）。卡片与正文
+        // 用 Auto Layout 约束，保证自动行高仍按话术长度自适应。
+        c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid];
+        c.backgroundColor = [UIColor clearColor];
+        c.contentView.backgroundColor = [UIColor clearColor];
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+        UIView *card = [WXRepTheme cardWithFrame:CGRectZero];
+        card.tag = 9201;
+        card.translatesAutoresizingMaskIntoConstraints = NO;
+        [c.contentView addSubview:card];
+        [NSLayoutConstraint activateConstraints:@[
+            [card.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:6],
+            [card.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:16],
+            [card.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-16],
+            [card.bottomAnchor constraintEqualToAnchor:c.contentView.bottomAnchor constant:-6],
+        ]];
+        UILabel *body = [WXRepTheme label:@"" font:[WXRepTheme f15] color:[WXRepTheme ink]];
+        body.tag = 9202;
+        body.translatesAutoresizingMaskIntoConstraints = NO;
+        [card addSubview:body];
+        UILabel *badge = [WXRepTheme pill:@"" color:[WXRepTheme ink3]];
+        badge.tag = 9203;
+        badge.translatesAutoresizingMaskIntoConstraints = NO;
+        [card addSubview:badge];
+        [NSLayoutConstraint activateConstraints:@[
+            [body.topAnchor constraintEqualToAnchor:card.topAnchor constant:12],
+            [body.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+            [body.trailingAnchor constraintEqualToAnchor:badge.leadingAnchor constant:-8],
+            [body.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12],
+            [badge.topAnchor constraintEqualToAnchor:card.topAnchor constant:12],
+            [badge.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+            [badge.heightAnchor constraintEqualToConstant:20],
+        ]];
+    }
     WXRepScene sc = [self sceneForSection:ip.section];
     NSArray *tpl = [self sortedScriptsForScene:sc];
     NSString *text = (ip.row < (NSInteger)tpl.count) ? tpl[ip.row] : @"";
-    c.textLabel.text = text;
-    c.textLabel.font = [WXRepTheme f13];
-    c.textLabel.textColor = [WXRepTheme ink];
-    c.textLabel.numberOfLines = 0;
+    UIView *card = [c.contentView viewWithTag:9201];
+    UILabel *body = (UILabel *)[card viewWithTag:9202];
+    UILabel *badge = (UILabel *)[card viewWithTag:9203];
+    body.text = text;
+    BOOL selected = (ip.section == self.selectedSection && ip.row == self.selectedRow);
     NSUInteger used = [WXRepCommon useCountForScene:sc text:text];
-    c.detailTextLabel.text = used > 0 ? [NSString stringWithFormat:@"已用 %lu 次", (unsigned long)used] : @"";
-    c.detailTextLabel.font = [WXRepTheme f11];
-    c.detailTextLabel.textColor = [WXRepTheme accent];
-    c.detailTextLabel.numberOfLines = 0;
-    c.accessoryType = (ip.section == self.selectedSection && ip.row == self.selectedRow)
-                    ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    // 选中态用主题色：描边 + 浅底 +“已选”徽标；未选中显示使用次数徽标。
+    if (selected) {
+        card.layer.borderWidth = 2;
+        card.layer.borderColor = [WXRepTheme accent].CGColor;
+        card.backgroundColor = [[WXRepTheme accent] colorWithAlphaComponent:0.08];
+        badge.text = @"  ✓ 已选  ";
+        badge.backgroundColor = [WXRepTheme accent];
+    } else {
+        card.layer.borderWidth = 0;
+        card.backgroundColor = [WXRepTheme card];
+        if (used > 0) {
+            badge.text = [NSString stringWithFormat:@"  已用 %lu 次  ", (unsigned long)used];
+            badge.backgroundColor = [WXRepTheme ink3];
+        } else {
+            badge.text = @"";
+            badge.backgroundColor = [UIColor clearColor];
+        }
+    }
+    c.accessoryType = UITableViewCellAccessoryNone;
     return c;
 }
 

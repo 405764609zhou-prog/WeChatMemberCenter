@@ -186,7 +186,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
                 id bakParsed = [NSPropertyListSerialization propertyListWithData:bak options:NSPropertyListMutableContainers format:NULL error:nil];
                 if (![bakParsed isKindOfClass:[NSDictionary class]]) continue;
                 NSDictionary *ledger = [bakParsed[@"schema"] isEqual:@"wxpoints.backup.v2"] ? bakParsed[@"ledger"] : bakParsed;
-                if ([ledger isKindOfClass:[NSDictionary class]]) { [_db setDictionary:ledger]; break; }
+                if ([ledger isKindOfClass:[NSDictionary class]]) { [_db setDictionary:ledger]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ UIWindow *w = UIApplication.sharedApplication.keyWindow; UIViewController *vc = w.rootViewController; while (vc.presentedViewController) vc = vc.presentedViewController; if (vc) { UIAlertController *a = [UIAlertController alertControllerWithTitle:@"账本已从备份恢复" message:[NSString stringWithFormat:@"检测到主账本文件损坏，已自动从备份 %@ 恢复。", bakName] preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]]; [vc presentViewController:a animated:YES completion:nil]; } }); break; }
             }
         }
     }
