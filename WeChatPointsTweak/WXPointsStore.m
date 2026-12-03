@@ -717,10 +717,15 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     [_lock lock];
     wxid = [self resolvedWxidForWxid:wxid];
     NSDictionary *bucket = _db[wxid];
-    // alias 只取老板手填的备注名，不取 aliasForWxid 的通讯录名 / wxid 后 8 位兜底。
     NSString *alias = bucket[@"alias"];
     if (![alias isKindOfClass:[NSString class]]) alias = @"";
     [_lock unlock];
+    if (alias.length == 0 && ![wxid hasPrefix:@"__"]) {
+        NSString *contactName = [WXContactHelper displayNameForWxid:wxid];
+        if (contactName.length > 0 && ![contactName isEqualToString:wxid]) {
+            alias = contactName;
+        }
+    }
     NSMutableDictionary *profile = [NSMutableDictionary dictionary];
     if (alias.length > 0) profile[@"alias"] = alias;
     NSString *province = [self provinceForWxid:wxid];
