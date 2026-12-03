@@ -297,28 +297,59 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                 return;
             }
             WXSettings *cfg = [WXSettings shared];
-            NSString *draft = cfg.clearCommandInput ? @"" : nil;
-            if (cfg.autoFillNotice) {
-                if ([kind isEqualToString:WXMemberPurchaseKind]) {
-                    draft = testMode
-                        ? [cfg previewNoticeForWxid:customer delta:delta meters:meters note:note isAdd:YES]
-                        : [cfg renderNoticeForWxid:customer delta:delta meters:meters note:note isAdd:YES];
-                } else {
-                    draft = [cfg memberNoticeForKind:kind customer:customer delta:delta meters:meters preview:testMode
-                        referralCount:referralCount referralRate:referralRate];
+            void (^finishNoticeAndNewMember)(void) = ^{
+                NSString *draft = cfg.clearCommandInput ? @"" : nil;
+                if (cfg.autoFillNotice) {
+                    if ([kind isEqualToString:WXMemberPurchaseKind]) {
+                        draft = testMode
+                            ? [cfg previewNoticeForWxid:customer delta:delta meters:meters note:note isAdd:YES]
+                            : [cfg renderNoticeForWxid:customer delta:delta meters:meters note:note isAdd:YES];
+                    } else {
+                        draft = [cfg memberNoticeForKind:kind customer:customer delta:delta meters:meters preview:testMode
+                            referralCount:referralCount referralRate:referralRate];
+                    }
                 }
-            }
-            NSString *receipt = cfg.showReceipt ? WXReceiptText(customer, delta, meters, note, testMode) : nil;
-            NSString *title = testMode ? @"测试预览（未写入）" : @"已记账";
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                WXFinishRecordNotice(wxid, raw, draft, receipt, title, composer, 2);
-            });
-            // 新客户第一笔 #下单：记账回执先弹，0.6 秒后再弹入会认领窗（两个弹窗都保留）。
-            // M-N3：仅第一笔 #下单 触发双弹窗；#积分 / #推荐 / #兑换 / #退货的第一笔不触发。
-            if (isNewCustomer && !testMode && [kind isEqualToString:WXMemberPurchaseKind]) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    WXShowNewMemberPopup(customer ?: wxid, 20);
+                NSString *receipt = cfg.showReceipt ? WXReceiptText(customer, delta, meters, note, testMode) : nil;
+                NSString *title = testMode ? @"测试预览（未写入）" : @"已记账";
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    WXFinishRecordNotice(wxid, raw, draft, receipt, title, composer, 2);
                 });
+                if (isNewCustomer && !testMode && [kind isEqualToString:WXMemberPurchaseKind]) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        WXShowNewMemberPopup(customer ?: wxid, 20);
+                    });
+                }
+            };
+            BOOL missingArea = !testMode && [kind isEqualToString:WXMemberPurchaseKind] &&
+                [store provinceForWxid:customer].length == 0 && [store cityForWxid:customer].length == 0;
+            UIViewController *topVC = [WXUIHelper topViewController];
+            if (missingArea && topVC) {
+                UIAlertController *addrAlert = [UIAlertController alertControllerWithTitle:@"补充客户地址"
+                    message:@"该客户尚未登记省市，输入地址将自动识别省和城市，再生成会员通知文案。"
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [addrAlert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                    tf.placeholder = @"粘贴或输入收货地址（含省市）";
+                    tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+                }];
+                [addrAlert addAction:[UIAlertAction actionWithTitle:@"跳过" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+                    finishNoticeAndNewMember();
+                }]];
+                [addrAlert addAction:[UIAlertAction actionWithTitle:@"识别省市并生成通知" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    NSString *addr = [addrAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+                    if (addr.length > 0) {
+                        NSString *prov = [WXPointsStore shippingProvinceFromAddress:addr] ?: @"";
+                        NSString *city = [WXPointsStore cityFromAddress:addr] ?: @"";
+                        NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+                        fields[@"address"] = addr;
+                        if (prov.length > 0) fields[@"province"] = prov;
+                        if (city.length > 0) fields[@"city"] = city;
+                        [store updateShipping:fields forWxid:customer];
+                    }
+                    finishNoticeAndNewMember();
+                }]];
+                [topVC presentViewController:addrAlert animated:YES completion:nil];
+            } else {
+                finishNoticeAndNewMember();
             }
         });
     });

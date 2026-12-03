@@ -63,7 +63,28 @@
     if (!presenter || wxid.length == 0) return;
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *customer = [store resolvedWxidForWxid:wxid] ?: wxid;
+    BOOL hasBasic = ([[store recordsForWxid:customer limit:1] count] > 0 ||
+                     [store metersForWxid:customer] != 0 ||
+                     [store pointsForWxid:customer] != 0 ||
+                     [store provinceForWxid:customer].length > 0);
+    if (!hasBasic) {
+        UIAlertController *warn = [UIAlertController alertControllerWithTitle:@"请先下单建档"
+            message:@"该客户暂无会员基本信息或下单记录，请先发送 #下单 指令完成建档后再生成会员专链。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [warn addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [presenter presentViewController:warn animated:YES completion:nil];
+        return;
+    }
     NSString *name = [store aliasForWxid:customer] ?: customer;
+    NSString *code = [store claimCodeForWxid:customer];
+    if (code.length) {
+        NSString *codeHash = [WXSyncService sha256HexString:code];
+        NSDate *codeExpiresAt = [store claimCodeExpiresAtForWxid:customer];
+        [[WXSyncService sharedService] pushClaimCodeHash:codeHash forWxid:customer
+            expiresAt:codeExpiresAt completion:^(NSDictionary *result, NSError *error) {
+            if (error) NSLog(@"[WeChatPoints] claim code sync failed: %@", error.localizedDescription);
+        }];
+    }
     [[WXSyncService sharedService] fetchMemberLinkForWxid:customer
         completion:^(NSString *link, NSError *error) {
         UIViewController *top = [self topViewController] ?: presenter;
@@ -76,11 +97,17 @@
             [top presentViewController:failure animated:YES completion:nil];
             return;
         }
+        NSString *codeLine = code.length
+            ? [NSString stringWithFormat:@"\n6位认领码：%@（10 分钟内有效）", code]
+            : @"";
         NSString *message = [NSString stringWithFormat:
-            @"客户：%@\n\n会员专链（长期有效，点开直接进，不用输认领码）：\n%@\n\n复制后发给客户即可。",
-            name, link];
+            @"客户：%@\n\n会员专链（点开直接进）：\n%@%@\n\n复制后发给客户即可。",
+            name, link, codeLine];
+        NSString *copyPayload = code.length
+            ? [NSString stringWithFormat:@"会员专链：%@\n6位认领码：%@", link, code]
+            : link;
         UIAlertController *alert = [self copyAlertWithTitle:[NSString stringWithFormat:@"会员专链 · %@", name]
-            message:message copyText:link copyButtonTitle:@"复制专链"];
+            message:message copyText:copyPayload copyButtonTitle:@"复制专链与认领码"];
         [top presentViewController:alert animated:YES completion:nil];
         [store appendOpLog:@"发送会员专链" detail:customer];
     }];
