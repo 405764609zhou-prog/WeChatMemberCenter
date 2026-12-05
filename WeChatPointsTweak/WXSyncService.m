@@ -315,11 +315,7 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
     for (NSDictionary *event in batch) {
         NSString *recordID = event[@"record_id"];
         if (![recordID isKindOfClass:[NSString class]] || [failedIDs containsObject:recordID]) continue;
-        NSString *kind = [event[@"kind"] isKindOfClass:[NSString class]] ? event[@"kind"] : @"";
-        NSUInteger idx = [queued indexOfObjectPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
-            NSString *existingKind = [e[@"kind"] isKindOfClass:[NSString class]] ? e[@"kind"] : @"";
-            return [e[@"record_id"] isEqualToString:recordID] && [existingKind isEqualToString:kind];
-        }];
+        NSUInteger idx = [queued indexOfObject:event];
         if (idx != NSNotFound) [gone addIndex:idx];
     }
     if (gone.count == 0) return;

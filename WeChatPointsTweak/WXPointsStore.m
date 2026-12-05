@@ -511,7 +511,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     if (!bucket) { [_lock unlock]; return NO; }
     NSDictionary *previous = bucket[@"shipping"];
     NSMutableDictionary *shipping = [[self shippingForWxid:wxid] mutableCopy];
-    for (NSString *key in @[@"recipient", @"phone", @"address", @"province", @"method", @"express", @"logistics"]) {
+    for (NSString *key in @[@"recipient", @"phone", @"address", @"province", @"city", @"method", @"express", @"logistics"]) {
         NSString *value = fields[key];
         if (!value) continue;
         value = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -519,9 +519,26 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
         if ([key isEqualToString:@"method"] && ![@[@"快递", @"物流"] containsObject:value]) value = @"";
         shipping[key] = value;
     }
+    if (fields[@"address"] && !fields[@"city"]) {
+        shipping[@"city"] = [WXPointsStore cityFromAddress:shipping[@"address"]] ?: @"";
+    }
+    BOOL regionChanged = ![(previous[@"province"] ?: @"") isEqual:(shipping[@"province"] ?: @"")] ||
+                         ![(previous[@"city"] ?: @"") isEqual:(shipping[@"city"] ?: @"")];
     bucket[@"shipping"] = [shipping copy];
     BOOL saved = [self writeDatabase_unlockedWithNotification:NO];
     if (!saved) bucket[@"shipping"] = previous;
+    if (saved && regionChanged) {
+        // 复用已有流水的去重键，补传地址资料时不会再增加积分或米数。
+        NSDictionary *record = [bucket[@"records"] firstObject];
+        NSString *recordID = record[@"id"];
+        if ([recordID isKindOfClass:NSString.class] && recordID.length) {
+            NSDictionary *event = [self syncEventDictionaryWithRecordID:recordID wxid:[self resolvedWxidForWxid:wxid]
+                delta:[record[@"delta"] integerValue] meters:[record[@"meters"] integerValue]
+                kind:record[@"kind"] ?: WXMemberCreditKind note:record[@"note"] ?: @""
+                stamp:[record[@"stamp"] doubleValue]];
+            [[WXSyncService sharedService] pushEvents:@[event] completion:nil];
+        }
+    }
     [_lock unlock];
     return saved;
 }
@@ -709,7 +726,8 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     NSDictionary *shipping = _db[wxid][@"shipping"];
     NSString *address = [shipping isKindOfClass:[NSDictionary class]] ? shipping[@"address"] : nil;
     [_lock unlock];
-    return [[self class] cityFromAddress:address ?: @""];
+    NSString *city = [shipping isKindOfClass:NSDictionary.class] ? shipping[@"city"] : nil;
+    return city.length ? city : [[self class] cityFromAddress:address ?: @""];
 }
 
 - (NSDictionary<NSString *, NSString *> *)syncProfileForWxid:(NSString *)wxid {
