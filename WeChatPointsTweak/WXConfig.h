@@ -290,12 +290,10 @@ static BOOL const kWXDefaultInputReactive = NO;
 
 // 会员商城客户页地址。新客户入会弹窗里展示给老板复制发给客户；认领码页支持 ?code= 自动填入。
 // 上线后若换域名只改这里。
-static NSString * const kWXMemberMallURL = @"https://zyibo.cn/";
+static NSString * const kWXMemberMallURL = @"https://member-gift-center-2026.pages.dev/";
 
-// 同步接口地址：必须直连 Worker。Pages 域名挂不上 /api/* 路由（账号下没有可用区域），
-// POST 打到 Pages 静态站会返回 405。商城客户页地址仍用上面的 kWXMemberMallURL，不变。
-// 日后若路由能绑上，再把这里改回 Pages 域名下的 /api/v1。
-static NSString * const kWXSyncAPIBaseURL = @"https://zyibo.cn/api/v1";
+// 同步接口地址：默认直连 Worker（备案域名生效后可在“数据与安全”随时改回自定义域名）。
+static NSString * const kWXSyncAPIBaseURL = @"https://mall-backend.405764609zhou.workers.dev/api/v1";
 
 #endif /* WXConfig_h */
 

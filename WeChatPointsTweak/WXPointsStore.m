@@ -507,11 +507,12 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
 
 - (BOOL)updateShipping:(NSDictionary<NSString *, NSString *> *)fields forWxid:(NSString *)wxid {
     [_lock lock];
-    NSMutableDictionary *bucket = _db[[self resolvedWxidForWxid:wxid] ?: @""];
+    NSString *resolvedWxid = [self resolvedWxidForWxid:wxid] ?: @"";
+    NSMutableDictionary *bucket = _db[resolvedWxid];
     if (!bucket) { [_lock unlock]; return NO; }
     NSDictionary *previous = bucket[@"shipping"];
-    NSMutableDictionary *shipping = [[self shippingForWxid:wxid] mutableCopy];
-    for (NSString *key in @[@"recipient", @"phone", @"address", @"province", @"method", @"express", @"logistics"]) {
+    NSMutableDictionary *shipping = [[self shippingForWxid:resolvedWxid] mutableCopy];
+    for (NSString *key in @[@"recipient", @"phone", @"address", @"province", @"city", @"method", @"express", @"logistics"]) {
         NSString *value = fields[key];
         if (!value) continue;
         value = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -519,11 +520,45 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
         if ([key isEqualToString:@"method"] && ![@[@"快递", @"物流"] containsObject:value]) value = @"";
         shipping[key] = value;
     }
+    if (fields[@"address"] && ![fields[@"city"] length]) {
+        NSString *parsedCity = [WXPointsStore cityFromAddress:shipping[@"address"] ?: @""];
+        if (parsedCity.length > 0) shipping[@"city"] = parsedCity;
+    }
     bucket[@"shipping"] = [shipping copy];
     BOOL saved = [self writeDatabase_unlockedWithNotification:NO];
-    if (!saved) bucket[@"shipping"] = previous;
+    if (!saved) {
+        bucket[@"shipping"] = previous;
+        [_lock unlock];
+        return NO;
+    }
+    // 粘贴或修改收货地址保存成功后，若客户已有流水，借最新一条记录把省市资料同步到后端
+    // （后端按 (record_id, kind) 去重不重复记账，但会更新 customers.province / city）。
+    NSDictionary *profileEvent = nil;
+    NSString *provNow = [self provinceForWxid:resolvedWxid];
+    NSString *cityNow = [self cityForWxid:resolvedWxid];
+    if (provNow.length > 0 || cityNow.length > 0) {
+        NSArray *recs = bucket[@"records"];
+        if ([recs isKindOfClass:[NSArray class]]) {
+            for (NSDictionary *rec in recs) {
+                if (![rec isKindOfClass:[NSDictionary class]] || [rec[@"reversed"] boolValue]) continue;
+                NSString *rid = rec[@"id"];
+                if (![rid isKindOfClass:[NSString class]] || rid.length == 0) continue;
+                NSInteger rDelta = [rec[@"delta"] integerValue];
+                NSInteger rMeters = [rec[@"meters"] integerValue];
+                NSString *rKind = [rec[@"kind"] isKindOfClass:[NSString class]] ? rec[@"kind"] : WXMemberCreditKind;
+                NSTimeInterval rStamp = [rec[@"stamp"] doubleValue];
+                profileEvent = [self syncEventDictionaryWithRecordID:rid wxid:resolvedWxid
+                    delta:rDelta meters:rMeters kind:rKind note:rec[@"note"] ?: @""
+                    stamp:rStamp > 0 ? rStamp : [[NSDate date] timeIntervalSince1970]];
+                break;
+            }
+        }
+    }
     [_lock unlock];
-    return saved;
+    if (profileEvent) {
+        [[WXSyncService sharedService] pushEvents:@[profileEvent] completion:nil];
+    }
+    return YES;
 }
 
 - (void)setAlias:(NSString *)alias forWxid:(NSString *)wxid {

@@ -154,8 +154,9 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     }
     NSString *province = [WXPointsStore shippingProvinceFromAddress:self.fields[3].text];
     if (!province.length) province = [WXPointsStore shippingProvinceFromAddress:address];
+    NSString *city = [WXPointsStore cityFromAddress:address] ?: @"";
     NSDictionary *data = @{@"recipient":self.fields[0].text ?: @"", @"phone":self.fields[1].text ?: @"",
-        @"address":address, @"province":province};
+        @"address":address, @"province":province, @"city":city};
     if (self.onSave(data)) [self.navigationController popViewControllerAnimated:YES];
     else self.hint.text = @"收货信息未保存，请重试。";
 }
