@@ -1794,8 +1794,10 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         } else if (row == 5) {
             cell.textLabel.text = @"同步密钥";
             WXSyncService *sync = [WXSyncService sharedService];
+            NSDictionary *rep = [sync cachedRepInfo];
+            NSString *repName = [rep[@"name"] isKindOfClass:[NSString class]] ? rep[@"name"] : nil;
             NSString *keyDesc = sync.hasRepKey
-                ? (sync.repName.length ? [NSString stringWithFormat:@"已设置（%@）· 点击更换", sync.repName] : @"已设置 · 点击更换")
+                ? (repName.length ? [NSString stringWithFormat:@"已设置（%@）· 点击更换", repName] : @"已设置 · 点击更换")
                 : @"未设置 · 点击设置";
             [self setDetail:keyDesc forCell:cell];
         } else {
