@@ -292,8 +292,8 @@ static BOOL const kWXDefaultInputReactive = NO;
 // 上线后若换域名只改这里。
 static NSString * const kWXMemberMallURL = @"https://member-gift-center-2026.pages.dev/";
 
-// 同步接口地址：默认直连 Worker（备案域名生效后可在“数据与安全”随时改回自定义域名）。
-static NSString * const kWXSyncAPIBaseURL = @"https://mall-backend.405764609zhou.workers.dev/api/v1";
+// 同步接口地址：默认走 Pages 同域反代 /api/v1，国内手机直连稳定不被 workers.dev 污染；备案域名生效后可在“数据与安全”改回自定义域名。
+static NSString * const kWXSyncAPIBaseURL = @"https://member-gift-center-2026.pages.dev/api/v1";
 
 #endif /* WXConfig_h */
 
