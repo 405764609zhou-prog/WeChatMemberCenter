@@ -678,6 +678,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     for (NSString *tail in @[@"特别行政区", @"自治区", @"省"]) {
         if ([clean hasPrefix:tail]) { clean = [clean substringFromIndex:tail.length]; break; }
     }
+    clean = [clean stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \t\n，,、:：-"]];
     NSRegularExpression *cityRegex = [NSRegularExpression regularExpressionWithPattern:
         @"^(.{1,12}?(?:市|自治州|盟|地区))" options:0 error:nil];
     NSTextCheckingResult *match = [cityRegex firstMatchInString:clean options:0
@@ -707,8 +708,10 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     [_lock lock];
     wxid = [self resolvedWxidForWxid:wxid];
     NSDictionary *shipping = _db[wxid][@"shipping"];
+    NSString *city = [shipping isKindOfClass:[NSDictionary class]] ? shipping[@"city"] : nil;
     NSString *address = [shipping isKindOfClass:[NSDictionary class]] ? shipping[@"address"] : nil;
     [_lock unlock];
+    if ([city isKindOfClass:[NSString class]] && city.length > 0) return city;
     return [[self class] cityFromAddress:address ?: @""];
 }
 
