@@ -805,7 +805,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
 - (NSString *)memberLinkForWxid:(NSString *)wxid {
     NSString *token = [self memberLinkTokenForWxid:wxid];
     if (token.length == 0) return nil;
-    NSString *mall = kWXMemberMallURL ?: @"";
+    NSString *mall = [WXSyncService currentMallURL] ?: @"";
     while (mall.length > 0 && [mall hasSuffix:@"/"]) mall = [mall substringToIndex:mall.length - 1];
     return [NSString stringWithFormat:@"%@/?t=%@", mall, token];
 }

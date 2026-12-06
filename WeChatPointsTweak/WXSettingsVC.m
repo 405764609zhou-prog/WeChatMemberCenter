@@ -10,6 +10,7 @@
 #import "WXAppLock.h"
 #import "WXPluginRegister.h"
 #import "WXConfig.h"
+#import "WXSyncService.h"
 #import "WXContactHelper.h"
 #import "WXPluginBridge.h"
 #import "WXMemberWorkbenchVC.h"
@@ -1194,7 +1195,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             }]
         ];
         NSArray *support = @[
-            [WXSettingsHubItem item:@"数据与安全" detail:@"管理密码、备份和导出" icon:@"lock.shield" open:^{
+            [WXSettingsHubItem item:@"数据与安全" detail:@"管理密码、网址、同步密钥和备份" icon:@"lock.shield" open:^{
                 return [self editorForTitle:@"数据与安全" sections:@[@"入口与安全", @"数据管理"]];
             }],
             [WXSettingsHubItem item:@"运行诊断" detail:@"操作日志和扩展对接" icon:@"waveform.path.ecg" open:^{
@@ -1607,7 +1608,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if ([self.collapsed containsObject:@(real)]) return 0;
     switch (real) {
         case 0: return self.visibleSettingsSections.count ? 1 : 2;
-        case 1: return self.visibleSettingsSections.count ? 3 : 4;
+        case 1: return self.visibleSettingsSections.count ? 6 : 7;
         case 2: return [self.settingsTitle isEqualToString:@"记账指令"] ? 9 : 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
@@ -1784,6 +1785,19 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
                 if ([self.cfg.protectedActions[k] boolValue]) n++;
             }
             [self setDetail:[NSString stringWithFormat:@"已开启 %lu 项操作保护", (unsigned long)n] forCell:cell];
+        } else if (row == 3) {
+            cell.textLabel.text = @"客户页网址（#会员）";
+            [self setDetail:[WXSyncService currentMallURL] forCell:cell];
+        } else if (row == 4) {
+            cell.textLabel.text = @"同步接口地址";
+            [self setDetail:[WXSyncService currentSyncAPIBaseURL] forCell:cell];
+        } else if (row == 5) {
+            cell.textLabel.text = @"同步密钥";
+            WXSyncService *sync = [WXSyncService sharedService];
+            NSString *keyDesc = sync.hasRepKey
+                ? (sync.repName.length ? [NSString stringWithFormat:@"已设置（%@）· 点击更换", sync.repName] : @"已设置 · 点击更换")
+                : @"未设置 · 点击设置";
+            [self setDetail:keyDesc forCell:cell];
         } else {
             cell.textLabel.text = @"板块排序";
             [self setDetail:@"调整后台各板块的上下顺序" forCell:cell];
@@ -2279,7 +2293,10 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
     if (sec == 1 && row == 1) [self editPassword];
     else if (sec == 1 && row == 2) [self editPasswordProtection];
-    else if (sec == 1 && row == 3) [self openSectionOrderEditor];
+    else if (sec == 1 && row == 3) [self editCustomMallURL];
+    else if (sec == 1 && row == 4) [self editCustomSyncAPIURL];
+    else if (sec == 1 && row == 5) [self editSyncRepKey];
+    else if (sec == 1 && row == 6) [self openSectionOrderEditor];
     else if (sec == 2 && row == 9) [self editReferralRate];
     else if (sec == 2 && (row == 0 || (row >= 3 && row <= 6))) [self editTextFieldAtIndex:row];
     else if (sec == 3) {
@@ -2422,6 +2439,64 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:form];
         [self presentViewController:nav animated:YES completion:nil];
     }
+}
+
+- (void)editCustomMallURL {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客户页网址（#会员）"
+        message:@"#会员 发送的专链及认领码链接将使用此网址；留空则恢复默认。\n若未单独设置同步接口地址，接口也会自动跟随此网址。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"如 https://zyibo.cn 或 https://member-gift-center-2026.pages.dev";
+        tf.text = [WXSyncService currentMallURL];
+        tf.keyboardType = UIKeyboardTypeURL;
+        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [WXSyncService setCustomMallURL:alert.textFields.firstObject.text];
+        [weakSelf.tableView reloadData];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)editCustomSyncAPIURL {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"同步接口地址"
+        message:@"数据同步与获取专链使用的后端地址（通常为 客户页网址 + /api/v1）；留空则自动跟随客户页网址。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"如 https://zyibo.cn/api/v1";
+        tf.text = [WXSyncService currentSyncAPIBaseURL];
+        tf.keyboardType = UIKeyboardTypeURL;
+        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [WXSyncService setCustomSyncAPIBaseURL:alert.textFields.firstObject.text];
+        [weakSelf.tableView reloadData];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)editSyncRepKey {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置同步密钥"
+        message:@"请输入商城后端给本机分配的同步密钥，只保存在本机钥匙串中，不会上传或记录。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"同步密钥";
+        tf.secureTextEntry = YES;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *key = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (key.length == 0) return;
+        [[WXSyncService sharedService] setRepKey:key];
+        [weakSelf.tableView reloadData];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark - 密码保护范围 / 客户管理 / 模板恢复 / 日志清除

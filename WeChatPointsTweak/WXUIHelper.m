@@ -35,7 +35,7 @@
     NSMutableString *memberText = [NSMutableString stringWithFormat:@"客户：%@\n", name];
     if (code.length) {
         [memberText appendFormat:@"\n会员商城：%@?code=%@\n认领码：%@（10 分钟内有效，在商城输入此码绑定）",
-         kWXMemberMallURL, code, code];
+         [WXSyncService currentMallURL], code, code];
         // 只传码的 SHA-256 哈希，绝不传明文码；推送失败不影响弹窗，进 outbox 下次补推。
         NSString *codeHash = [WXSyncService sha256HexString:code];
         NSDate *codeExpiresAt = [store claimCodeExpiresAtForWxid:customer];
@@ -48,7 +48,7 @@
             [store appendOpLog:@"认领码补发" detail:[NSString stringWithFormat:@"%@ · 已生成新码", customer]];
         }
     } else {
-        [memberText appendFormat:@"\n会员商城：%@\n认领码生成失败，请稍后重试。", kWXMemberMallURL];
+        [memberText appendFormat:@"\n会员商城：%@\n认领码生成失败，请稍后重试。", [WXSyncService currentMallURL]];
     }
     NSString *title = regenerate ? [NSString stringWithFormat:@"补发认领码 · %@", name]
         : [NSString stringWithFormat:@"新客户入会 · %@", name];

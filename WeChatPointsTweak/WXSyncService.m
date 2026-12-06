@@ -102,12 +102,66 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
     return inst;
 }
 
+static NSString * const kWXCustomMallURLDefaultsKey = @"WXCustomMemberMallURL";
+static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
+
++ (NSString *)normalizedURL:(NSString *)raw withTrailingSlash:(BOOL)trailingSlash {
+    if (![raw isKindOfClass:[NSString class]]) return @"";
+    NSString *s = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (s.length == 0) return @"";
+    if (![s hasPrefix:@"http://"] && ![s hasPrefix:@"https://"]) {
+        s = [@"https://" stringByAppendingString:s];
+    }
+    while (s.length > 0 && [s hasSuffix:@"/"]) s = [s substringToIndex:s.length - 1];
+    if (s.length == 0) return @"";
+    return trailingSlash ? [s stringByAppendingString:@"/"] : s;
+}
+
++ (NSString *)currentMallURL {
+    NSString *custom = [[NSUserDefaults standardUserDefaults] stringForKey:kWXCustomMallURLDefaultsKey];
+    NSString *norm = [self normalizedURL:custom withTrailingSlash:YES];
+    if (norm.length > 0) return norm;
+    return [self normalizedURL:kWXMemberMallURL withTrailingSlash:YES];
+}
+
++ (void)setCustomMallURL:(NSString *)url {
+    NSString *norm = [self normalizedURL:url withTrailingSlash:YES];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if (norm.length > 0) {
+        [ud setObject:norm forKey:kWXCustomMallURLDefaultsKey];
+    } else {
+        [ud removeObjectForKey:kWXCustomMallURLDefaultsKey];
+    }
+    [ud synchronize];
+    [self sharedService].baseURL = [self currentSyncAPIBaseURL];
+}
+
++ (NSString *)currentSyncAPIBaseURL {
+    NSString *customAPI = [[NSUserDefaults standardUserDefaults] stringForKey:kWXCustomSyncAPIDefaultsKey];
+    NSString *normAPI = [self normalizedURL:customAPI withTrailingSlash:NO];
+    if (normAPI.length > 0) return normAPI;
+    NSString *customMall = [[NSUserDefaults standardUserDefaults] stringForKey:kWXCustomMallURLDefaultsKey];
+    NSString *normMall = [self normalizedURL:customMall withTrailingSlash:NO];
+    if (normMall.length > 0) return [normMall stringByAppendingString:@"/api/v1"];
+    return [self normalizedURL:kWXSyncAPIBaseURL withTrailingSlash:NO];
+}
+
++ (void)setCustomSyncAPIBaseURL:(NSString *)url {
+    NSString *norm = [self normalizedURL:url withTrailingSlash:NO];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if (norm.length > 0) {
+        [ud setObject:norm forKey:kWXCustomSyncAPIDefaultsKey];
+    } else {
+        [ud removeObjectForKey:kWXCustomSyncAPIDefaultsKey];
+    }
+    [ud synchronize];
+    [self sharedService].baseURL = [self currentSyncAPIBaseURL];
+}
+
 - (instancetype)init {
     if (self = [super init]) {
         _queue = dispatch_queue_create("com.wechat.membercenter.sync", DISPATCH_QUEUE_SERIAL);
-        NSString *mall = kWXSyncAPIBaseURL ?: @"";
-        while (mall.length > 0 && [mall hasSuffix:@"/"]) mall = [mall substringToIndex:mall.length - 1];
-        _baseURL = mall;
+        _baseURL = [[self class] currentSyncAPIBaseURL];
     }
     return self;
 }
@@ -908,7 +962,7 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
 
 - (NSString *)memberLinkURLForToken:(NSString *)token {
     if (token.length == 0) return nil;
-    NSString *mall = kWXMemberMallURL ?: @"";
+    NSString *mall = [[self class] currentMallURL] ?: @"";
     while (mall.length > 0 && [mall hasSuffix:@"/"]) mall = [mall substringToIndex:mall.length - 1];
     return [NSString stringWithFormat:@"%@/?t=%@", mall, token];
 }

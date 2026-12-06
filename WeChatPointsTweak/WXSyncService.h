@@ -52,6 +52,14 @@ FOUNDATION_EXPORT const NSTimeInterval WXSyncOutboxMaxAgeSeconds;
 /// 后端基地址，默认 kWXSyncAPIBaseURL。
 @property (nonatomic, copy) NSString *baseURL;
 
+/// 当前生效的客户页网址（支持用户在「数据与安全」中自定义覆盖，默认 kWXMemberMallURL）。
++ (NSString *)currentMallURL;
++ (void)setCustomMallURL:(NSString *)url;
+
+/// 当前生效的同步接口地址（支持用户在「数据与安全」中自定义覆盖，默认跟随客户页网址 + /api/v1）。
++ (NSString *)currentSyncAPIBaseURL;
++ (void)setCustomSyncAPIBaseURL:(NSString *)url;
+
 /// 本机客服/手机标识：默认 identifierForVendor，多手机各不相同，
 /// 后端按 rep_id 区分来源；同一客户在多部手机记账时后端按 wxid 合并。
 /// 可由调用方覆盖（存在 sync_state.plist，非密钥，可明文存）。
