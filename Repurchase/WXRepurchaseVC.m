@@ -1144,6 +1144,8 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
     return [UIMenu menuWithTitle:@"选择要打开的 AI 网页" children:actions];
 }
 
+static void WXRepOpenURLInSafari(NSString *urlStr);
+
 - (void)copyPromptAndOpenURL:(NSString *)urlStr siteName:(NSString *)siteName {
     NSString *prompt = self.editedDrafts[@1] ?: (self.shownScripts.count > 1 ? self.shownScripts[1] : WXRepBuildWebPrompt(self.customer, nil));
     if (prompt.length) [UIPasteboard generalPasteboard].string = prompt;
