@@ -1298,23 +1298,6 @@ static NSString *WXRepQueueAction(WXRepState state) {
                                                                 message:@"只影响复购管家的显示，不改积分插件数据"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.text = self.customer.name; }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"已跟进（7 天后提醒）" style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-        NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-        NSString *result = [ac.textFields[0].text stringByTrimmingCharactersInSet:spaces];
-        if (!result.length) result = @"已跟进";
-        NSDate *next7 = [[WXRepCommon businessCalendar] dateByAddingUnit:NSCalendarUnitDay value:7 toDate:[NSDate date] options:0];
-        if (![WXRepCommon saveFollowUpForWxid:self.customer.wxid name:self.customer.name
-            result:result note:ac.textFields[1].text nextDate:next7]) {
-            WXRepToast(@"跟进记录保存失败，请重试");
-            return;
-        }
-        [WXRepurchaseEngine invalidate];
-        [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
-        WXRepToast(@"已记录跟进，7 天后再提醒");
-        [self closeSelf];
-        WXRepRestoreHostKeyWindow();
-    }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *a) {
         NSString *n = ac.textFields.firstObject.text;
@@ -1447,23 +1430,6 @@ static NSString *WXRepQueueAction(WXRepState state) {
         double cur = [WXRepCommon manualCycleForWxid:self.customer.wxid];
         tf.text = cur > 0 ? [NSString stringWithFormat:@"%.0f", cur] : @"";
     }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"已跟进（7 天后提醒）" style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-        NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-        NSString *result = [ac.textFields[0].text stringByTrimmingCharactersInSet:spaces];
-        if (!result.length) result = @"已跟进";
-        NSDate *next7 = [[WXRepCommon businessCalendar] dateByAddingUnit:NSCalendarUnitDay value:7 toDate:[NSDate date] options:0];
-        if (![WXRepCommon saveFollowUpForWxid:self.customer.wxid name:self.customer.name
-            result:result note:ac.textFields[1].text nextDate:next7]) {
-            WXRepToast(@"跟进记录保存失败，请重试");
-            return;
-        }
-        [WXRepurchaseEngine invalidate];
-        [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
-        WXRepToast(@"已记录跟进，7 天后再提醒");
-        [self closeSelf];
-        WXRepRestoreHostKeyWindow();
-    }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *a) {
         NSString *raw = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
@@ -1875,23 +1841,6 @@ static NSString *WXRepQueueAction(WXRepState state) {
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.placeholder = @"输入一条你自己的话术";
     }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"已跟进（7 天后提醒）" style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-        NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-        NSString *result = [ac.textFields[0].text stringByTrimmingCharactersInSet:spaces];
-        if (!result.length) result = @"已跟进";
-        NSDate *next7 = [[WXRepCommon businessCalendar] dateByAddingUnit:NSCalendarUnitDay value:7 toDate:[NSDate date] options:0];
-        if (![WXRepCommon saveFollowUpForWxid:self.customer.wxid name:self.customer.name
-            result:result note:ac.textFields[1].text nextDate:next7]) {
-            WXRepToast(@"跟进记录保存失败，请重试");
-            return;
-        }
-        [WXRepurchaseEngine invalidate];
-        [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
-        WXRepToast(@"已记录跟进，7 天后再提醒");
-        [self closeSelf];
-        WXRepRestoreHostKeyWindow();
-    }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) {
         NSString *v = [ac.textFields.firstObject.text
@@ -3096,23 +3045,6 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         tf.keyboardType = isInt ? UIKeyboardTypeNumberPad : UIKeyboardTypeDecimalPad;
         tf.text = [NSString stringWithFormat:@"%g", cur];
     }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"已跟进（7 天后提醒）" style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-        NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-        NSString *result = [ac.textFields[0].text stringByTrimmingCharactersInSet:spaces];
-        if (!result.length) result = @"已跟进";
-        NSDate *next7 = [[WXRepCommon businessCalendar] dateByAddingUnit:NSCalendarUnitDay value:7 toDate:[NSDate date] options:0];
-        if (![WXRepCommon saveFollowUpForWxid:self.customer.wxid name:self.customer.name
-            result:result note:ac.textFields[1].text nextDate:next7]) {
-            WXRepToast(@"跟进记录保存失败，请重试");
-            return;
-        }
-        [WXRepurchaseEngine invalidate];
-        [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
-        WXRepToast(@"已记录跟进，7 天后再提醒");
-        [self closeSelf];
-        WXRepRestoreHostKeyWindow();
-    }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         NSString *raw = [ac.textFields.firstObject.text
                          stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -3192,24 +3124,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             tf.placeholder = savedKey.length ? @"同服务地址留空可沿用原 Key" : @"备用通道 Key";
             tf.secureTextEntry = YES;
         }];
-        [ac addAction:[UIAlertAction actionWithTitle:@"已跟进（7 天后提醒）" style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-        NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-        NSString *result = [ac.textFields[0].text stringByTrimmingCharactersInSet:spaces];
-        if (!result.length) result = @"已跟进";
-        NSDate *next7 = [[WXRepCommon businessCalendar] dateByAddingUnit:NSCalendarUnitDay value:7 toDate:[NSDate date] options:0];
-        if (![WXRepCommon saveFollowUpForWxid:self.customer.wxid name:self.customer.name
-            result:result note:ac.textFields[1].text nextDate:next7]) {
-            WXRepToast(@"跟进记录保存失败，请重试");
-            return;
-        }
-        [WXRepurchaseEngine invalidate];
-        [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
-        WXRepToast(@"已记录跟进，7 天后再提醒");
-        [self closeSelf];
-        WXRepRestoreHostKeyWindow();
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
+        [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *a) {
             NSString *v = ac.textFields.firstObject.text ?: @"";
             NSString *key = [WXRepAIService keyForEndpoint:v entered:ac.textFields[1].text
