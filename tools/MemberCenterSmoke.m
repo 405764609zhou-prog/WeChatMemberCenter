@@ -483,15 +483,16 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             UIViewController *form = navigation.topViewController;
             [form loadViewIfNeeded];
             UITextView *source = (UITextView *)FirstViewOfClass(form.view, UITextView.class);
-            [self check:source && !source.text.length && !form.navigationItem.rightBarButtonItem.enabled
+            NSArray *fields = [form valueForKey:@"fields"];
+            [self check:source && !source.text.length && fields.count == 4
                 message:@"Address input did not start empty"];
+            NSString *beforeAddr = [fields[3] text] ?: @"";
             source.text = @"拿货 #加10\n兑换 #兑换10";
             [source.delegate textViewDidChange:source];
-            [self check:!form.navigationItem.rightBarButtonItem.enabled message:@"Command text was accepted as an address"];
+            [self check:[[fields[3] text] isEqualToString:beforeAddr] message:@"Command text was accepted as an address"];
             // 先测“地址 + 手机号 + 姓名”新格式（顺丰粘贴场景）
             source.text = @"浙江省嘉兴市海宁市长安镇工业园区创业路258号7号楼2楼15167365130杨兵";
             [source.delegate textViewDidChange:source];
-            NSArray *fields = [form valueForKey:@"fields"];
             [self check:[[fields[0] text] isEqualToString:@"杨兵"] &&
                 [[fields[1] text] isEqualToString:@"15167365130"] &&
                 [[fields[2] text] isEqualToString:@"浙江"]
@@ -619,7 +620,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                     message:@"Follow-up status pill was not centered and fully rounded"];
                 [self check:aiBox && !aiBox.hidden && CGRectGetHeight(aiBox.frame) >= 72 &&
                     fabs(CGRectGetWidth(aiBox.frame) - CGRectGetWidth(localBox.frame)) < 1 &&
-                    [[aiDraft titleForState:UIControlStateNormal] containsString:@"当前客户"]
+                    [[aiDraft titleForState:UIControlStateNormal] containsString:@"【客户档案】"]
                     message:@"Web AI prompt box did not auto-populate the customer context prompt"];
                 [self savePreview:@"03-follow-up"];
                 UIView *panel = FirstViewOfClass(host.view, NSClassFromString(@"WXRepDetailPanel"));
