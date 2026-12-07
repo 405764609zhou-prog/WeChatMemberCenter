@@ -2763,8 +2763,8 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         [self reloadLogs];
         [self.tableView reloadData];
         BOOL eventsOK = [result[@"eventsOK"] boolValue] && [result[@"mergesOK"] boolValue];
-        BOOL pullOK = [result[@"pullOK"] boolValue];
-        NSUInteger pulled = [result[@"pulledCount"] unsignedIntegerValue];
+        BOOL pullOK = eventsOK && !error && result[@"pulledApplied"] != nil;
+        NSUInteger pulled = [result[@"pulledApplied"] unsignedIntegerValue];
         NSString *msg = [NSString stringWithFormat:@"上传%@ · 拉取%@（本次新增入账 %lu 笔）%@",
             eventsOK ? @"成功" : @"失败",
             pullOK ? @"成功" : @"失败",

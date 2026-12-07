@@ -234,8 +234,8 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     __weak typeof(self) weakSelf = self;
-    [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:20.0 completion:^(NSUInteger applied, NSError *error) {
-        if (applied > 0) [weakSelf reloadCustomer];
+    [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:20.0 completion:^(NSDictionary *result, NSError *error) {
+        if ([result[@"applied"] unsignedIntegerValue] > 0) [weakSelf reloadCustomer];
     }];
 }
 

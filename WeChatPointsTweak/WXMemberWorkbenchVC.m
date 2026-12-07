@@ -430,10 +430,10 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     __weak typeof(self) weakSelf = self;
-    [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSUInteger applied, NSError *error) {
+    [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSDictionary *result, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        if (applied > 0) [self refreshLedger];
+        if ([result[@"applied"] unsignedIntegerValue] > 0) [self refreshLedger];
         [self refreshSyncStatus];
     }];
 }
@@ -441,10 +441,10 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 - (void)appDidBecomeActive:(NSNotification *)notification {
     if (!self.viewIfLoaded.window || self.navigationController.topViewController != self) return;
     __weak typeof(self) weakSelf = self;
-    [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSUInteger applied, NSError *error) {
+    [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSDictionary *result, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        if (applied > 0) [self refreshLedger];
+        if ([result[@"applied"] unsignedIntegerValue] > 0) [self refreshLedger];
         [self refreshSyncStatus];
     }];
 }
@@ -620,8 +620,8 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
         [self refreshPendingClaimRow];
         if (!self.viewIfLoaded.window) return;
         BOOL eventsOK = [result[@"eventsOK"] boolValue] && [result[@"mergesOK"] boolValue];
-        BOOL pullOK = [result[@"pullOK"] boolValue];
-        NSUInteger pulledCount = [result[@"pulledCount"] unsignedIntegerValue];
+        BOOL pullOK = eventsOK && !error && result[@"pulledApplied"] != nil;
+        NSUInteger pulledCount = [result[@"pulledApplied"] unsignedIntegerValue];
         NSUInteger codesPending = [result[@"claimCodesPending"] unsignedIntegerValue];
         NSUInteger linksPending = [result[@"linksPending"] unsignedIntegerValue];
         NSUInteger overLimitDropped = [result[@"eventsOverLimitDropped"] unsignedIntegerValue];

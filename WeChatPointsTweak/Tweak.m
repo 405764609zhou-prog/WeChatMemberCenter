@@ -879,8 +879,8 @@ static void WXHandleCustomerCommand(NSString *content, NSString *customerWxid) {
     };
     dispatch_async(dispatch_get_main_queue(), ^{
         [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:5.0
-                                                                   completion:^(NSUInteger applied, NSError *error) {
-            presentReply(applied);
+                                                                   completion:^(NSDictionary *result, NSError *error) {
+            presentReply([result[@"applied"] unsignedIntegerValue]);
         }];
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -1321,6 +1321,7 @@ __attribute__((constructor)) static void WXInit(void) {
     [WXPluginRegister registerIfPossible]; // 注册进「我」→「插件」列表（框架存在时）
 
     // 设置关闭后若用户新开启了「输入即处理」，无需重启微信即热安装输入 hook
+    extern NSString * const kWXSettingsPanelDidClose;
     [[NSNotificationCenter defaultCenter]
      addObserverForName:kWXSettingsPanelDidClose
                  object:nil
