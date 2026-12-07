@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 
 FOUNDATION_EXPORT NSString * const WXMemberCustomerDidMergeNotification;
+FOUNDATION_EXPORT NSString * const WXPointsDidPullCloudNotification;
 
 /// 延迟写盘（备注/标签/查询权限等 300ms 合并写盘）重试一次后仍失败时发出，主线程。
 /// Tweak.m 监听后弹窗提示。不要用它做记账判断——主记账路径是同步写盘，不走这里。
@@ -22,6 +23,8 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 @property (nonatomic, copy)   NSString *kind;
 @property (nonatomic, copy) NSString *recordID;
 @property (nonatomic, assign) BOOL reversed;
+@property (nonatomic, assign) BOOL fromCloud;
+@property (nonatomic, copy) NSString *cloudRep;
 @property (nonatomic, assign) NSUInteger referralCount;
 @property (nonatomic, assign) NSUInteger referralRate;
 @end
@@ -133,8 +136,12 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 - (NSArray<NSString *> *)pendingClaimCodeWxids;
 
 /// 本地全部账本记录转成的同步事件（含已撤销流水的反向补偿事件 kind=@"reverse"，
-/// 供全量重推用；不含认领码与专链）。已归档到 CSV 的溢出流水不在其中。
+/// 供全量重推用；不含认领码、专链及云端拉取的 fromCloud 记录）。已归档到 CSV 的溢出流水不在其中。
 - (NSArray<NSDictionary *> *)allSyncEvents;
+
+/// 幂等应用从云端拉取到的事件（商城兑换扣分、周榜奖励、荣誉奖励、后台调账），返回本次实际新增入账条数。
+- (NSUInteger)applyCloudEvents:(NSArray<NSDictionary *> *)events;
+- (BOOL)hasSeenCloudRecordID:(NSString *)recordID;
 
 /// 把一个客户的全部数据（积分/米数/流水/备注/标签/权限）合并进另一个客户，删除源客户。
 /// 用于修复"同一人被记成两条（占位客户 + 真实客户）"的问题。返回是否成功。

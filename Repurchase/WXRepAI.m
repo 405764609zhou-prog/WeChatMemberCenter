@@ -11,6 +11,13 @@ static NSString *const WXRepDeepSeekURL = @"https://api.deepseek.com/v1";
 static NSString *const WXRepDeepSeekModel = @"deepseek-chat";
 static NSString *const WXRepDraftCacheKey = @"aiDraftCache";
 static NSString *WXRepAILastError = nil;
+static NSString * const kWXRepAIErrorLock = @"WXRepAIErrorLock";
+
+static void WXRepAISetLastError(NSString *err) {
+    @synchronized (kWXRepAIErrorLock) {
+        WXRepAILastError = [err copy];
+    }
+}
 
 #pragma mark - 小工具
 
@@ -37,7 +44,7 @@ static NSString *WXRepAIDesensitizeNote(NSString *note) {
         @"(?:地址|住址|送货地址|收货地址|收件地址)[:：\\s]*[^，。；,;\\n]{1,40}",
         @"[\\u4e00-\\u9fa5]{2,4}(?:省|市)[\\u4e00-\\u9fa5\\d]{0,12}(?:区|县|市|路|街|号|镇|村)",
         @"(?:微信|微|wx|WX|wxid|微信号)[:：\\s]*[A-Za-z0-9_-]{4,}",
-        @"\\b[A-Za-z][A-Za-z0-9_-]{5,19}\\b",
+        @"\\bwxid_[A-Za-z0-9_-]{4,}\\b",
         @"\\d{7,}",
     ];
     for (NSString *pattern in patterns) {
@@ -420,7 +427,7 @@ static NSInteger WXRepAIProvider(NSDictionary *settings) {
 + (void)activateDeepSeekWithKey:(NSString *)key completion:(void (^)(BOOL, NSString *))completion {
     [self testConnectionWithBaseURL:WXRepDeepSeekURL key:key model:WXRepDeepSeekModel
         completion:^(BOOL ok, NSString *message) {
-        if (!ok) { completion(NO, message); return; }
+        if (!ok) { if (completion) completion(NO, message); return; }
         BOOL saved = NO;
         @synchronized ([WXRepCommon class]) {
             NSMutableDictionary *store = [WXRepCommon readOwnStore];
@@ -443,7 +450,7 @@ static NSInteger WXRepAIProvider(NSDictionary *settings) {
             store[@"ai"] = settings;
             saved = [WXRepCommon writeOwnStore:store];
         }
-        completion(saved, saved ? message : @"连接成功，但未能保存设置");
+        if (completion) completion(saved, saved ? message : @"连接成功，但未能保存设置");
     }];
 }
 
@@ -609,7 +616,9 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
 }
 
 + (NSString *)lastErrorMessage {
-    return WXRepAILastError ?: @"";
+    @synchronized (kWXRepAIErrorLock) {
+        return WXRepAILastError ?: @"";
+    }
 }
 
 #pragma mark - 远程生成只使用本地计算的业务摘要（不传聊天记录）
@@ -754,6 +763,7 @@ static NSArray<NSString *> *WXRepAIVariationAngles(void) {
             timeout:(NSTimeInterval)timeout
          completion:(void (^)(id json, NSString *err))completion {
     void (^reply)(id, NSString *) = ^(id json, NSString *error) {
+        if (!completion) return;
         if ([NSThread isMainThread]) completion(json, error);
         else dispatch_async(dispatch_get_main_queue(), ^{ completion(json, error); });
     };
@@ -792,7 +802,20 @@ static NSArray<NSString *> *WXRepAIVariationAngles(void) {
         NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
         if (!http) { reply(nil, @"服务商未返回 HTTP 响应"); return; }
         if (http.statusCode < 200 || http.statusCode >= 300) {
-            reply(nil, [NSString stringWithFormat:@"HTTP %ld", (long)http.statusCode]);
+            NSString *detail = @"";
+            if (data.length) {
+                id errJson = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+                if ([errJson isKindOfClass:[NSDictionary class]]) {
+                    id errObj = errJson[@"error"];
+                    NSString *m = [errObj isKindOfClass:[NSDictionary class]] ? errObj[@"message"] : errJson[@"message"];
+                    if ([m isKindOfClass:[NSString class]]) detail = WXRepAITrim(m);
+                }
+            }
+            if (detail.length > 140) detail = [[detail substringToIndex:140] stringByAppendingString:@"…"];
+            NSString *codeStr = detail.length
+                ? [NSString stringWithFormat:@"HTTP %ld|%@", (long)http.statusCode, detail]
+                : [NSString stringWithFormat:@"HTTP %ld", (long)http.statusCode];
+            reply(nil, codeStr);
             return;
         }
         id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
@@ -813,7 +836,17 @@ static NSString *WXRepAIHttpMessage(NSInteger code) {
 }
 
 static NSString *WXRepAIConnectionError(NSString *error) {
-    if ([error hasPrefix:@"HTTP "]) return WXRepAIHttpMessage([[error substringFromIndex:5] integerValue]);
+    if ([error hasPrefix:@"HTTP "]) {
+        NSString *rest = [error substringFromIndex:5];
+        NSRange sep = [rest rangeOfString:@"|"];
+        if (sep.location != NSNotFound) {
+            NSInteger code = [[rest substringToIndex:sep.location] integerValue];
+            NSString *detail = [rest substringFromIndex:sep.location + 1];
+            NSString *base = WXRepAIHttpMessage(code);
+            return detail.length ? [NSString stringWithFormat:@"%@\n详情：%@", base, detail] : base;
+        }
+        return WXRepAIHttpMessage([rest integerValue]);
+    }
     return error ?: @"";
 }
 
@@ -836,8 +869,12 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
            completion:(void (^)(NSString *text, NSString *err))completion {
     NSURLComponents *endpoint = WXRepAICompatibleEndpoint(baseURL, NO);
     NSString *selected = WXRepAIModel(model, endpoint);
-    if (!endpoint) { completion(nil, @"接口地址无效，远程服务请使用 HTTPS"); return; }
-    if (!selected.length) { completion(nil, @"请填写模型名称或接入点 ID"); return; }
+    if (!endpoint) { if (completion) completion(nil, @"接口地址无效，远程服务请使用 HTTPS"); return; }
+    if (!selected.length) { if (completion) completion(nil, @"请填写模型名称或接入点 ID"); return; }
+    if ([selected isEqualToString:@"ep-请替换为你的接入点ID"]) {
+        if (completion) completion(nil, @"请先将 Model 替换为火山方舟推理接入点 ID（ep-xxxx）");
+        return;
+    }
     NSMutableArray *messages = [NSMutableArray array];
     if (WXRepAITrim(systemPrompt).length) {
         [messages addObject:@{@"role": @"system", @"content": systemPrompt}];
@@ -848,10 +885,11 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
         @"messages": messages,
         @"temperature": WXRepAITrim(systemPrompt).length ? @0.92 : @0.2,
         @"stream": @NO,
-        @"max_tokens": @280
+        @"max_tokens": @800
     } mutableCopy];
     [self requestJSON:endpoint.URL method:@"POST" secret:key body:body timeout:18.0
            completion:^(id result, NSString *error) {
+        if (!completion) return;
         if (error) { completion(nil, error); return; }
         NSDictionary *json = WXRepAIDict(result);
         NSArray *choices = [json[@"choices"] isKindOfClass:[NSArray class]] ? json[@"choices"] : nil;
@@ -916,6 +954,7 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
                   useCache:(BOOL)useCache
                 completion:(void (^)(NSString *text, NSString *source))completion {
     void (^reply)(NSString *, NSString *) = ^(NSString *text, NSString *source) {
+        if (!completion) return;
         if ([NSThread isMainThread]) completion(text, source);
         else dispatch_async(dispatch_get_main_queue(), ^{ completion(text, source); });
     };
@@ -955,27 +994,28 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
         return WXRepAITrim(text).length > 0;
     };
     void (^fallback)(NSString *) = ^(NSString *errMsg) {
-        WXRepAILastError = WXRepAIConnectionError(errMsg);
+        WXRepAISetLastError(WXRepAIConnectionError(errMsg));
         NSString *cached = useCache ? [self readCacheForKey:cacheKey context:context] : nil;
         BOOL valid = isDraft(cached);
         reply(valid ? cached : nil, valid ? @"缓存（24h）" : @"本地模板");
     };
     if (useCache) {
-        WXRepAILastError = nil;
+        WXRepAISetLastError(nil);
         NSString *cached = [self readCacheForKey:cacheKey context:context];
         if (isDraft(cached)) { reply(cached, @"缓存（24h）"); return; }
     }
 
     void (^accept)(NSString *, NSString *) = ^(NSString *text, NSString *source) {
-        WXRepAILastError = nil;
+        WXRepAISetLastError(nil);
         [self writeCache:text key:cacheKey context:context];
         reply(text, source);
     };
     [self openAIRequest:primaryURL key:primaryKey model:primaryModel systemPrompt:systemPrompt prompt:prompt
              completion:^(NSString *text, NSString *error) {
         if (isDraft(text)) { accept(text, @"AI 主通道"); return; }
-        BOOL isNonRetryable = error && ([error containsString:@"401"] || [error containsString:@"403"] || [error containsString:@"404"]);
-        if (isNonRetryable || !backupURL.length || !backupKey.length) { fallback(error); return; }
+        BOOL hasDistinctBackup = backupURL.length && backupKey.length &&
+            (![backupURL isEqualToString:primaryURL] || ![backupKey isEqualToString:primaryKey] || ![backupModel isEqualToString:primaryModel]);
+        if (!hasDistinctBackup) { fallback(error); return; }
         [self openAIRequest:backupURL key:backupKey model:backupModel systemPrompt:systemPrompt prompt:prompt
                  completion:^(NSString *alternate, NSString *backupError) {
             if (isDraft(alternate)) accept(alternate, @"AI 备用通道");
@@ -991,6 +1031,7 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
                        completion:(void (^)(BOOL ok, NSString *message))completion {
     [self openAIRequest:url key:key model:model systemPrompt:nil prompt:@"请只回复 OK 两个字符"
              completion:^(NSString *text, NSString *error) {
+        if (!completion) return;
         BOOL ok = text.length > 0;
         NSString *message = ok ? @"连接成功，API Key 与模型可用" : WXRepAIConnectionError(error);
         if ([NSThread isMainThread]) completion(ok, message);
@@ -1003,6 +1044,7 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
     NSURL *endpoint = WXRepAICompatibleEndpoint(url, YES).URL;
     [self requestJSON:endpoint method:@"GET" secret:key body:nil timeout:18.0
            completion:^(id result, NSString *error) {
+        if (!completion) return;
         if (error) { completion(nil, WXRepAIConnectionError(error)); return; }
         id list = [result isKindOfClass:[NSArray class]] ? result : WXRepAIDict(result)[@"data"];
         if (![list isKindOfClass:[NSArray class]]) { completion(nil, @"没有解析到模型列表"); return; }

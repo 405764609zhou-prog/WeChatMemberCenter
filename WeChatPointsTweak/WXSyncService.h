@@ -36,6 +36,9 @@ FOUNDATION_EXPORT NSString * const WXSyncHTTPStatusUserInfoKey;
 /// L6：事件超过 2000 条或有 30 天未发出的旧事件时，先归档再继续同步。
 FOUNDATION_EXPORT NSString * const WXSyncOutboxArchivedNotification;
 
+/// 从服务端拉取商城兑换、周榜/荣誉奖励与后台调账并合并到本地账本后发出（主线程），userInfo @{@"applied": @(条数)}。
+FOUNDATION_EXPORT NSString * const WXSyncDidCompletePullNotification;
+
 /// 同步一批最多发多少条事件（M2；syncNow 与全量重推都按此分批）。
 FOUNDATION_EXPORT const NSUInteger WXSyncBatchSize;
 
@@ -156,12 +159,33 @@ FOUNDATION_EXPORT const NSTimeInterval WXSyncOutboxMaxAgeSeconds;
 - (void)resyncAllEvents:(NSArray<NSDictionary *> *)events
              completion:(void (^)(NSDictionary *result, NSError *error))completion;
 
+/// 双向同步（Pull）：从云端拉取商城兑换扣分、周榜奖励、荣誉奖励与后台调账，幂等合入本地账本。
+- (void)pullCloudEventsWithCompletion:(void (^)(NSDictionary *result, NSError *error))completion;
+
+/// 节流拉取：距上次成功拉取不少于 minInterval 秒时触发一次云端拉取，适合前台唤醒/#查询/工作台打开时调用。
+- (void)pullCloudEventsIfNeededWithMinInterval:(NSTimeInterval)seconds
+                                    completion:(void (^)(NSDictionary *result, NSError *error))completion;
+
+/// 完整双向同步：先推送本地积压事件，再拉取云端增量事件。
+- (void)bidirectionalSyncWithCompletion:(void (^)(NSDictionary *result, NSError *error))completion;
+
+/// 重置当前通道的云端拉取游标（清空数据或恢复备份后调用，以便重新拉取云端变更）。
+- (void)resetPullCursor;
+
+/// 清空本地出站待推队列（清空账本后调用）。
+- (void)clearOutbox;
+
+/// 清理指定客户在出站队列中的认领码/专链/合并/未发事件（删除客户后调用）。
+- (void)purgeOutboxForWxid:(NSString *)wxid;
+
 #pragma mark - 本机状态（同步读，供工作台展示）
 
 /// outbox 积压条数（事件 + 待推认领码 + 待推专链 + 待推合并）。
 - (NSUInteger)pendingCount;
-/// 上次成功同步时间，未成功过返回 nil。
+/// 上次成功推送同步时间，未成功过返回 nil。
 - (NSDate *)lastSyncAt;
+/// 上次成功从云端拉取的时间，未成功拉取过返回 nil。
+- (NSDate *)lastPullAt;
 
 /// L-N3：累计被丢弃的超限事件条数（未确认清零前一直保留）。
 - (NSUInteger)overLimitDroppedCount;

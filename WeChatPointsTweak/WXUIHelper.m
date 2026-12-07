@@ -117,7 +117,7 @@
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"复制查询结果" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":copyText}]
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":copyText ?: @""}]
             options:@{UIPasteboardOptionLocalOnly:@YES}];
         [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
     }]];

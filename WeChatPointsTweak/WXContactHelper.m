@@ -17,10 +17,12 @@
 
 @implementation WXContactHelper
 
-/// 安全地给对象发消息（无返回值），带异常保护
+/// 安全地给对象发消息（仅限返回对象的方法），带异常保护
 static id WXSafeCall(id obj, SEL sel) {
     if (!obj || !sel) return nil;
     if (![obj respondsToSelector:sel]) return nil;
+    NSMethodSignature *sig = [obj methodSignatureForSelector:sel];
+    if (!sig || sig.methodReturnType[0] != '@') return nil;
     id result = nil;
     @try {
 #pragma clang diagnostic push
@@ -67,9 +69,11 @@ static NSString *WXFallbackName(NSString *wxid) {
     return [wxid substringFromIndex:wxid.length - 8];
 }
 
-/// 带一个参数的消息发送（异常保护 + ARC 泄漏警告抑制）
+/// 带一个参数的消息发送（仅限返回对象的方法，异常保护 + ARC 泄漏警告抑制）
 static id WXCall1(id obj, SEL sel, id arg) {
     if (!obj || !sel || ![obj respondsToSelector:sel]) return nil;
+    NSMethodSignature *sig = [obj methodSignatureForSelector:sel];
+    if (!sig || sig.methodReturnType[0] != '@') return nil;
     id r = nil;
     @try {
 #pragma clang diagnostic push
@@ -83,6 +87,11 @@ static id WXCall1(id obj, SEL sel, id arg) {
 /// 校验取到的联系人对象，确实是 wxid 对应的那个人。
 /// 微信在查不到客户时会把"当前登录用户自己"返回出来——那样客户通知的称呼
 /// 就会变成老板自己的名字（周一波先生）。对象自带的账号字段必须与传入 wxid 一致。
+static NSString *WXShortWxidForLog(NSString *wxid) {
+    if (!wxid.length) return @"-";
+    return wxid.length > 6 ? [@"…" stringByAppendingString:[wxid substringFromIndex:wxid.length - 6]] : wxid;
+}
+
 static BOOL WXContactMatchesWxid(id contact, NSString *wxid) {
     if (!contact || wxid.length == 0) return NO;
     NSArray *idKeys = @[@"m_nsUsrName", @"m_nsUserName", @"userName", @"m_nsToUsr"];
@@ -91,7 +100,7 @@ static BOOL WXContactMatchesWxid(id contact, NSString *wxid) {
         if (v.length > 0) {
             // 读到了对象自带账号：必须与要查的客户一致，否则就是查错了人（查到自己）
             BOOL ok = [v isEqualToString:wxid];
-            if (!ok) NSLog(@"[WeChatPoints] contact reject: %@=%@ != want %@", k, v, wxid);
+            if (!ok) NSLog(@"[WeChatPoints] contact reject: %@ mismatched (want %@)", k, WXShortWxidForLog(wxid));
             return ok;
         }
     }
@@ -310,7 +319,7 @@ static NSArray *WXChatObjectsForWxid(NSString *wxid) {
             // v0.12.2 最后兜底：直接取当前聊天页顶部显示的标题（老板肉眼看到的客户名，
             // 如"顾舍布艺（柯桥客服6号）"）。仅当该会话对象确实是此 wxid 时才采信，
             // 绝不把别的会话/自己的名字安到客户头上。
-            if (chatName.length == 0) {
+            if (chatName.length == 0 && objs.count > 0 && [NSThread isMainThread]) {
                 UIViewController *vc = [WXUIHelper topViewController];
                 NSString *title = nil;
                 if (vc.navigationItem.title.length > 0) title = vc.navigationItem.title;
@@ -338,8 +347,8 @@ static NSArray *WXChatObjectsForWxid(NSString *wxid) {
                      : nick.length > 0 ? nick
                      : chatName ?: @"";
 
-    NSLog(@"[WeChatPoints] contact name for %@ -> %@ (remark=%@, nick=%@, chat=%@)",
-          wxid, result, remark ?: @"-", nick ?: @"-", chatName ?: @"-");
+    NSLog(@"[WeChatPoints] contact resolved %@ -> hasName=%d (remark=%d, nick=%d, chat=%d)",
+          WXShortWxidForLog(wxid), result.length > 0, remark.length > 0, nick.length > 0, chatName.length > 0);
     return result;
 }
 
@@ -360,7 +369,7 @@ static NSArray *WXChatObjectsForWxid(NSString *wxid) {
             if (g == 1 || g == 2) { gender = g; break; }
         }
     }
-    NSLog(@"[WeChatPoints] gender for %@ -> %ld", wxid, (long)gender);
+    NSLog(@"[WeChatPoints] gender for %@ -> %ld", WXShortWxidForLog(wxid), (long)gender);
     return gender;
 }
 

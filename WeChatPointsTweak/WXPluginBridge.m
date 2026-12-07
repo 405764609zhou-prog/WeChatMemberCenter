@@ -133,17 +133,18 @@ static NSString *gBridgeLastBroadcast = nil;
             NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:
                                [dir stringByAppendingPathComponent:f]];
             if (!d) continue;
-            NSString *identifier = d[@"id"] ?: [f stringByDeletingPathExtension];
+            NSString *rawId = d[@"id"];
+            NSString *identifier = ([rawId isKindOfClass:[NSString class]] && rawId.length > 0) ? rawId : [f stringByDeletingPathExtension];
             BOOL exists = NO;
             for (NSDictionary *e in self.entries) {
                 if ([e[@"id"] isEqualToString:identifier]) { exists = YES; break; }
             }
             if (exists) continue;
-            NSString *name = d[@"title"] ?: identifier;
-            NSString *ver  = d[@"version"] ?: @"未知版本";
-            NSString *entryTitle = d[@"entryTitle"] ?: name;
-            NSString *entryDetail = d[@"entryDetail"]
-                ?: [NSString stringWithFormat:@"%@ · %@ · 文件登记", name, ver];
+            NSString *name = [d[@"title"] isKindOfClass:[NSString class]] ? d[@"title"] : identifier;
+            NSString *ver  = [d[@"version"] isKindOfClass:[NSString class]] ? d[@"version"] : @"未知版本";
+            NSString *entryTitle = [d[@"entryTitle"] isKindOfClass:[NSString class]] ? d[@"entryTitle"] : name;
+            NSString *entryDetail = [d[@"entryDetail"] isKindOfClass:[NSString class]] ? d[@"entryDetail"]
+                : [NSString stringWithFormat:@"%@ · %@ · 文件登记", name, ver];
             NSMutableDictionary *e = [NSMutableDictionary dictionary];
             e[@"id"] = identifier;
             e[@"title"] = entryTitle;
@@ -225,6 +226,8 @@ static NSString *gBridgeLastBroadcast = nil;
 
 static NSString *WXBridgeNowString(void) {
     NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"] ?: [NSTimeZone localTimeZone];
     [f setDateFormat:@"yyyy-MM-dd HH:mm:ss"];
     return [f stringFromDate:[NSDate date]] ?: @"";
 }
@@ -237,6 +240,7 @@ static NSString *WXBridgeNowString(void) {
     for (NSString *wxid in [store allWxidsSortedByPoints]) {
         NSMutableArray *records = [NSMutableArray array];
         for (WXPointsRecord *r in [store recordsForWxid:wxid limit:20]) {
+            if (r.reversed) continue;
             [records addObject:@{ @"date":   r.date ?: @"",
                                   @"delta":  @(r.delta),
                                   @"meters": @(r.meters),
@@ -313,10 +317,19 @@ static NSString *WXBridgeNowString(void) {
     NSDictionary *info = @{ @"content": content ?: @"",
                             @"wxid":    wxid ?: @"",
                             @"time":    WXBridgeNowString() };
-    [[NSNotificationCenter defaultCenter]
-     postNotificationName:WeChatPointsDidHandleCommandNotification
-                   object:nil
-                 userInfo:info];
+    if ([NSThread isMainThread]) {
+        [[NSNotificationCenter defaultCenter]
+         postNotificationName:WeChatPointsDidHandleCommandNotification
+                       object:nil
+                     userInfo:info];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter]
+             postNotificationName:WeChatPointsDidHandleCommandNotification
+                           object:nil
+                         userInfo:info];
+        });
+    }
 }
 
 @end

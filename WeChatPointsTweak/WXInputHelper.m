@@ -112,6 +112,14 @@ static UIWindow *WXKeyWindow(void) {
     NSString *cls = NSStringFromClass([tv class]);
     if ([cls rangeOfString:@"GrowTextView"].location != NSNotFound ||
         [cls rangeOfString:@"MMTextView"].location != NSNotFound) return YES;
+    // 排除插件自身编辑器/弹窗/表单里的输入框，避免输入 # 规则时误触发或改写文本框
+    for (UIResponder *r = tv; r; r = r.nextResponder) {
+        if ([r isKindOfClass:[UIAlertController class]] || [r isKindOfClass:[UITableViewCell class]]) return NO;
+        if ([r isKindOfClass:[UIViewController class]]) {
+            NSString *vcName = NSStringFromClass([r class]);
+            if ([vcName hasPrefix:@"WX"]) return NO;
+        }
+    }
     // 兜底：面积过小的（搜索框/备注框）不当主输入框；聊天框通常较宽
     if (tv.bounds.size.width < 150) return NO;
     return YES;

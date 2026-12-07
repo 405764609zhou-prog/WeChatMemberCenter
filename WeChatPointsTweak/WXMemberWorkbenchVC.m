@@ -303,15 +303,28 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 }
 @end
 
+static UILabel *WXWorkbenchSectionHeader(NSString *text) {
+    UILabel *label = [UILabel new];
+    label.text = text;
+    label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    label.adjustsFontForContentSizeCategory = YES;
+    label.textColor = [UIColor secondaryLabelColor];
+    label.layoutMargins = UIEdgeInsetsMake(0, 6, 0, 6);
+    return label;
+}
+
 @interface WXMemberWorkbenchVC ()
 @property (nonatomic, strong) UILabel *customerCount;
 @property (nonatomic, strong) UILabel *purchaseTotal;
+@property (nonatomic, strong) UILabel *pointsTotal;
+@property (nonatomic, strong) UILabel *syncPillLabel;
 @property (nonatomic, strong) UIStackView *overviewMetrics;
 @property (nonatomic, strong) WXWorkbenchRow *followUp;
 @property (nonatomic, strong) WXWorkbenchRow *syncRow;
 @property (nonatomic, strong) WXWorkbenchRow *syncKeyRow;
 @property (nonatomic, strong) WXWorkbenchRow *resyncRow;
 @property (nonatomic, strong) WXWorkbenchRow *pendingClaimRow;
+@property (nonatomic, assign) BOOL syncBusy;
 @end
 
 @implementation WXMemberWorkbenchVC
@@ -330,19 +343,41 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     overview.layer.cornerRadius = 20;
     UILabel *overviewTitle = WXWorkbenchLabel(@"经营概览", UIFontTextStyleHeadline, [UIColor whiteColor]);
     overviewTitle.accessibilityTraits |= UIAccessibilityTraitHeader;
-    self.customerCount = WXWorkbenchLabel(@"", UIFontTextStyleTitle1, [UIColor whiteColor]);
-    self.purchaseTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle1, [UIColor whiteColor]);
+
+    UIView *syncPill = [UIView new];
+    syncPill.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.15];
+    syncPill.layer.cornerRadius = 10;
+    self.syncPillLabel = WXWorkbenchLabel(@"检查同步中", UIFontTextStyleCaption1, [UIColor whiteColor]);
+    [syncPill addSubview:self.syncPillLabel];
+    self.syncPillLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.syncPillLabel.leadingAnchor constraintEqualToAnchor:syncPill.leadingAnchor constant:10],
+        [self.syncPillLabel.trailingAnchor constraintEqualToAnchor:syncPill.trailingAnchor constant:-10],
+        [self.syncPillLabel.topAnchor constraintEqualToAnchor:syncPill.topAnchor constant:4],
+        [self.syncPillLabel.bottomAnchor constraintEqualToAnchor:syncPill.bottomAnchor constant:-4],
+    ]];
+    UIStackView *overviewTop = WXWorkbenchStack(@[overviewTitle, [UIView new], syncPill], UILayoutConstraintAxisHorizontal, 8);
+    overviewTop.alignment = UIStackViewAlignmentCenter;
+
+    self.customerCount = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.purchaseTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.pointsTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.customerCount.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
+    self.purchaseTotal.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
+    self.pointsTotal.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
     UIColor *muted = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
-    UIStackView *members = WXWorkbenchStack(@[self.customerCount, WXWorkbenchLabel(@"会员人数", UIFontTextStyleFootnote, muted)],
+    UIStackView *members = WXWorkbenchStack(@[self.customerCount, WXWorkbenchLabel(@"会员人数", UIFontTextStyleCaption1, muted)],
                                            UILayoutConstraintAxisVertical, 4);
-    UIStackView *purchase = WXWorkbenchStack(@[self.purchaseTotal, WXWorkbenchLabel(@"累计采购（米）", UIFontTextStyleFootnote, muted)],
+    UIStackView *purchase = WXWorkbenchStack(@[self.purchaseTotal, WXWorkbenchLabel(@"累计采购（米）", UIFontTextStyleCaption1, muted)],
                                             UILayoutConstraintAxisVertical, 4);
-    UIStackView *metrics = WXWorkbenchStack(@[members, purchase], UILayoutConstraintAxisHorizontal, 12);
+    UIStackView *points = WXWorkbenchStack(@[self.pointsTotal, WXWorkbenchLabel(@"当前总积分", UIFontTextStyleCaption1, muted)],
+                                          UILayoutConstraintAxisVertical, 4);
+    UIStackView *metrics = WXWorkbenchStack(@[members, purchase, points], UILayoutConstraintAxisHorizontal, 10);
     self.overviewMetrics = metrics;
     [self updateOverviewLayout];
-    UIStackView *overviewContent = WXWorkbenchStack(@[overviewTitle, metrics], UILayoutConstraintAxisVertical, 20);
+    UIStackView *overviewContent = WXWorkbenchStack(@[overviewTop, metrics], UILayoutConstraintAxisVertical, 18);
     [overview addSubview:overviewContent];
-    WXWorkbenchPinView(overviewContent, overview, 20);
+    WXWorkbenchPinView(overviewContent, overview, 18);
 
     self.followUp = [[WXWorkbenchRow alloc] initWithTitle:@"今日跟进" summary:@"" symbol:@"list.bullet"];
     [self.followUp addTarget:self action:@selector(openFollowUp) forControlEvents:UIControlEventTouchUpInside];
@@ -352,7 +387,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     WXWorkbenchRow *shop = [[WXWorkbenchRow alloc] initWithTitle:@"商城每周榜单"
         summary:@"按周导出采购排名 CSV" symbol:@"chart.bar"];
     [shop addTarget:self action:@selector(openShopExport) forControlEvents:UIControlEventTouchUpInside];
-    self.syncRow = [[WXWorkbenchRow alloc] initWithTitle:@"同步状态 / 立即同步"
+    self.syncRow = [[WXWorkbenchRow alloc] initWithTitle:@"双向同步 / 立即同步"
         summary:@"正在读取…" symbol:@"arrow.triangle.2.circlepath"];
     [self.syncRow addTarget:self action:@selector(syncNowTapped) forControlEvents:UIControlEventTouchUpInside];
     self.syncKeyRow = [[WXWorkbenchRow alloc] initWithTitle:@"同步密钥"
@@ -365,15 +400,23 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
         summary:@"暂无待补发的认领码" symbol:@"envelope"];
     [self.pendingClaimRow addTarget:self action:@selector(pendingClaimTapped) forControlEvents:UIControlEventTouchUpInside];
     WXWorkbenchRow *settings = [[WXWorkbenchRow alloc] initWithTitle:@"会员设置"
-        summary:@"等级、通知、记账规则与备份" symbol:@"gearshape"];
+        summary:@"等级、通知、记账规则、云端网址与备份" symbol:@"gearshape"];
     [settings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *actions = WXWorkbenchStack(@[self.followUp, customers, shop, self.syncRow, self.syncKeyRow,
-        self.resyncRow, self.pendingClaimRow, settings],
-                                          UILayoutConstraintAxisVertical, 10);
+
+    UIStackView *dailyGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"日常业务"), self.followUp, customers, shop],
+                                               UILayoutConstraintAxisVertical, 10);
+    UIStackView *syncGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"多手机与云端双向同步"), self.syncRow, self.syncKeyRow, self.resyncRow, self.pendingClaimRow],
+                                              UILayoutConstraintAxisVertical, 10);
+    UIStackView *configGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"系统与规则"), settings],
+                                                UILayoutConstraintAxisVertical, 10);
+    UIStackView *actions = WXWorkbenchStack(@[dailyGroup, syncGroup, configGroup],
+                                            UILayoutConstraintAxisVertical, 18);
     WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, actions], UILayoutConstraintAxisVertical, 20), self.view);
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(followUpDidChange:) name:WXRepFollowChangedNotification object:nil];
     [center addObserver:self selector:@selector(outboxArchived:) name:WXSyncOutboxArchivedNotification object:nil];
+    [center addObserver:self selector:@selector(cloudPulled:) name:WXPointsDidPullCloudNotification object:nil];
+    [center addObserver:self selector:@selector(appDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -382,6 +425,35 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     [self refreshFollowUp];
     [self refreshSyncStatus];
     [self refreshPendingClaimRow];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    __weak typeof(self) weakSelf = self;
+    [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSUInteger applied, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        if (applied > 0) [self refreshLedger];
+        [self refreshSyncStatus];
+    }];
+}
+
+- (void)appDidBecomeActive:(NSNotification *)notification {
+    if (!self.viewIfLoaded.window || self.navigationController.topViewController != self) return;
+    __weak typeof(self) weakSelf = self;
+    [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSUInteger applied, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        if (applied > 0) [self refreshLedger];
+        [self refreshSyncStatus];
+    }];
+}
+
+- (void)cloudPulled:(NSNotification *)notification {
+    if (self.viewIfLoaded.window) {
+        [self refreshLedger];
+        [self refreshSyncStatus];
+    }
 }
 
 /// L6 归档提示：outbox 超限 / 过期事件被归档到本地文件时弹一次，告诉老板数据没丢、在哪。
@@ -397,9 +469,10 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-/// M10：待补发认领码行副标题（有几位客户待补发）。
+/// M10：待补发认领码行副标题（无待补发时自动隐藏，减少界面干扰）。
 - (void)refreshPendingClaimRow {
     NSArray *pending = [[WXPointsStore sharedStore] pendingClaimCodeWxids];
+    self.pendingClaimRow.hidden = (pending.count == 0);
     self.pendingClaimRow.summaryLabel.text = pending.count > 0
         ? [NSString stringWithFormat:@"%lu 位客户待补发，点击选择补发", (unsigned long)pending.count]
         : @"暂无待补发的认领码";
@@ -436,6 +509,8 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
                                                                numberStyle:NSNumberFormatterDecimalStyle];
     self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:statistics[@"totalMeters"] ?: @0
                                                                numberStyle:NSNumberFormatterDecimalStyle];
+    self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:statistics[@"totalPoints"] ?: @0
+                                                             numberStyle:NSNumberFormatterDecimalStyle];
 }
 
 - (void)refreshFollowUp {
@@ -496,8 +571,11 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
         NSString *keyNote = [[WXSyncService sharedService] hasRepKey] ? @"" : @"（未配置同步密钥）";
         NSString *overLimitNote = overLimitDropped > 0
             ? [NSString stringWithFormat:@" · 有 %lu 笔超限未同步", (unsigned long)overLimitDropped] : @"";
-        self.syncRow.summaryLabel.text = [NSString stringWithFormat:@"上次同步：%@ · 待同步 %lu 条%@%@",
+        self.syncRow.summaryLabel.text = [NSString stringWithFormat:@"上次推送：%@ · 待传 %lu 条%@%@",
             lastText, (unsigned long)pending, keyNote, overLimitNote];
+        self.syncPillLabel.text = ![[WXSyncService sharedService] hasRepKey]
+            ? @"未配密钥"
+            : (pending > 0 ? [NSString stringWithFormat:@"待上传 %lu 笔", (unsigned long)pending] : @"云端双向已连");
         // M-N7：显示当前密钥对应的 rep 名字（如“同步密钥：老板 rep-boss-01 已配置”），
         // 名字来自首次 /sync 成功响应里后端返回的 rep 信息（存 NSUserDefaults）；
         // 没有缓存时回退到原来的“已配置/未配置”。
@@ -529,40 +607,51 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 }
 
 - (void)runSyncNow {
-    self.syncRow.summaryLabel.text = @"正在同步…";
+    if (self.syncBusy) return;
+    self.syncBusy = YES;
+    self.syncRow.summaryLabel.text = @"正在双向同步（上传+拉取商城变更）…";
     __weak typeof(self) weakSelf = self;
-    // M11：用分项结算版——认领码失败不导致整次同步报失败，提示里区分
-    // “记账已同步，认领码待补推”。
-    [[WXSyncService sharedService] syncNowWithDetailedCompletion:^(NSDictionary *result, NSError *error) {
+    [[WXSyncService sharedService] bidirectionalSyncWithCompletion:^(NSDictionary *result, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
+        self.syncBusy = NO;
+        [self refreshLedger];
         [self refreshSyncStatus];
         [self refreshPendingClaimRow];
         if (!self.viewIfLoaded.window) return;
         BOOL eventsOK = [result[@"eventsOK"] boolValue] && [result[@"mergesOK"] boolValue];
+        BOOL pullOK = [result[@"pullOK"] boolValue];
+        NSUInteger pulledCount = [result[@"pulledCount"] unsignedIntegerValue];
         NSUInteger codesPending = [result[@"claimCodesPending"] unsignedIntegerValue];
         NSUInteger linksPending = [result[@"linksPending"] unsignedIntegerValue];
-        // L-N3：累计被丢弃的超限事件条数（含之前自动推送时丢的），提示后确认清零。
         NSUInteger overLimitDropped = [result[@"eventsOverLimitDropped"] unsignedIntegerValue];
-        NSString *title = eventsOK ? @"同步成功" : @"同步失败";
-        NSString *message;
+        BOOL allOK = eventsOK && pullOK;
+        NSString *title = allOK ? @"双向同步完成" : (eventsOK ? @"上传完成，拉取异常" : @"同步失败");
+        NSMutableArray *parts = [NSMutableArray array];
         if (eventsOK) {
             NSMutableArray *pendingParts = [NSMutableArray array];
             if (codesPending > 0) [pendingParts addObject:[NSString stringWithFormat:@"认领码 %lu 条待补推", (unsigned long)codesPending]];
             if (linksPending > 0) [pendingParts addObject:[NSString stringWithFormat:@"专链 %lu 条待补推", (unsigned long)linksPending]];
-            message = pendingParts.count > 0
-                ? [NSString stringWithFormat:@"记账已同步，%@，下次同步时自动补推。", [pendingParts componentsJoinedByString:@"、"]]
-                : @"待同步数据已全部推送到商城后端。";
+            if (pendingParts.count > 0) {
+                [parts addObject:[NSString stringWithFormat:@"本地记账已上传，%@。", [pendingParts componentsJoinedByString:@"、"]]];
+            } else {
+                [parts addObject:@"本地待传记账已全部推送到商城后端。"];
+            }
         } else {
-            message = [NSString stringWithFormat:@"同步失败，请检查网络后重试。(%@)",
-                       error.localizedDescription ?: @"未知错误"];
+            [parts addObject:[NSString stringWithFormat:@"本地记账推送失败：%@", error.localizedDescription ?: @"请检查网络"]];
+        }
+        if (pullOK) {
+            [parts addObject:pulledCount > 0
+                ? [NSString stringWithFormat:@"已从云端拉取并应用 %lu 笔变更（商城兑换/奖励/调账）。", (unsigned long)pulledCount]
+                : @"云端暂无新的兑换或奖励变更。"];
+        } else {
+            [parts addObject:[NSString stringWithFormat:@"云端变更拉取失败：%@", error.localizedDescription ?: @"请稍后重试"]];
         }
         if (overLimitDropped > 0) {
-            message = [message stringByAppendingFormat:@" 另有 %lu 笔超限未同步，请分两笔记。",
-                       (unsigned long)overLimitDropped];
+            [parts addObject:[NSString stringWithFormat:@"另有 %lu 笔超限未同步，请分两笔记。", (unsigned long)overLimitDropped]];
         }
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-            message:message preferredStyle:UIAlertControllerStyleAlert];
+            message:[parts componentsJoinedByString:@"\n"] preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
         if (overLimitDropped > 0) [[WXSyncService sharedService] clearOverLimitDroppedCount];
@@ -583,27 +672,34 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 }
 
 - (void)runResync {
-    self.resyncRow.summaryLabel.text = @"正在全量重推…";
-    NSArray *events = [[WXPointsStore sharedStore] allSyncEvents];
+    if (self.syncBusy) return;
+    self.syncBusy = YES;
+    self.resyncRow.summaryLabel.text = @"正在整理并全量重推…";
     __weak typeof(self) weakSelf = self;
-    [[WXSyncService sharedService] resyncAllEvents:events completion:^(NSDictionary *result, NSError *error) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        [self refreshSyncStatus];
-        [self refreshPendingClaimRow];
-        self.resyncRow.summaryLabel.text = @"把本地全部账本记录重新推给后端";
-        if (!self.viewIfLoaded.window) return;
-        NSUInteger pushed = [result[@"pushed"] unsignedIntegerValue];
-        NSUInteger failed = [result[@"failed"] unsignedIntegerValue];
-        NSUInteger total = [result[@"total"] unsignedIntegerValue];
-        NSString *title = error ? @"全量重推未完成" : @"全量重推完成";
-        NSString *message = [NSString stringWithFormat:@"共 %lu 条记录，成功 %lu 条，失败 %lu 条。失败的记录仍在本地账本里，可稍后再次重推。",
-            (unsigned long)total, (unsigned long)pushed, (unsigned long)failed];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-            message:message preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
-    }];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *events = [[WXPointsStore sharedStore] allSyncEvents];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[WXSyncService sharedService] resyncAllEvents:events completion:^(NSDictionary *result, NSError *error) {
+                __strong typeof(weakSelf) self = weakSelf;
+                if (!self) return;
+                self.syncBusy = NO;
+                [self refreshSyncStatus];
+                [self refreshPendingClaimRow];
+                self.resyncRow.summaryLabel.text = @"重新同步账本，更新商城积分和采购米数";
+                if (!self.viewIfLoaded.window) return;
+                NSUInteger pushed = [result[@"pushed"] unsignedIntegerValue];
+                NSUInteger failed = [result[@"failed"] unsignedIntegerValue];
+                NSUInteger total = [result[@"total"] unsignedIntegerValue];
+                NSString *title = error ? @"全量重推未完成" : @"全量重推完成";
+                NSString *message = [NSString stringWithFormat:@"共 %lu 条记录，成功 %lu 条，失败 %lu 条。失败的记录仍在本地账本里，可稍后再次重推。",
+                    (unsigned long)total, (unsigned long)pushed, (unsigned long)failed];
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                    message:message preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                [self presentViewController:alert animated:YES completion:nil];
+            }];
+        });
+    });
 }
 
 /// 待补发认领码（M10/M-N2）：列出待补发的客户，点一位就重新生成并显示认领码

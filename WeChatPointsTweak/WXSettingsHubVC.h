@@ -10,6 +10,13 @@
 @end
 
 @interface WXSettingsHubVC : UITableViewController
+@property (nonatomic, copy) NSString *headerTitle;
+@property (nonatomic, copy) NSString *headerSubtitle;
+@property (nonatomic, copy) NSString *headerIcon;
+@property (nonatomic, strong) UIColor *headerAccent;
+@property (nonatomic, copy) NSString *primaryHeaderTitle;
+@property (nonatomic, copy) NSString *supportHeaderTitle;
+@property (nonatomic, copy) NSString *supportFooterText;
 - (instancetype)initWithTitle:(NSString *)title primary:(NSArray<WXSettingsHubItem *> *)primary
                        support:(NSArray<WXSettingsHubItem *> *)support;
 @end

@@ -126,8 +126,55 @@ static void WXShowText(NSString *title, NSString *text) {
 static NSString *WXLastKey = nil;
 static NSTimeInterval WXLastTime = 0;
 
+static UIWindow *WXFindActiveWindow(void) {
+    Class passCls = NSClassFromString(@"WXRepPassWindow");
+    BOOL (^usable)(UIWindow *) = ^BOOL(UIWindow *w) {
+        if (!w || w.hidden || !w.rootViewController) return NO;
+        if (passCls && [w isKindOfClass:passCls]) return NO;
+        return YES;
+    };
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if (sc.activationState != UISceneActivationStateForegroundActive ||
+                ![sc isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                if (w.isKeyWindow && usable(w)) return w;
+            }
+            for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                if (usable(w)) return w;
+            }
+        }
+    }
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.isKeyWindow && usable(w)) return w;
+    }
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (usable(w)) return w;
+    }
+    return nil;
+}
+
+static BOOL WXHasCommandBoundary(NSString *text, NSString *cmd) {
+    if (![text hasPrefix:cmd]) return NO;
+    if (text.length == cmd.length) return YES;
+    unichar next = [text characterAtIndex:cmd.length];
+    return [[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:next];
+}
+
 static BOOL WXIsDuplicate(id wrap, NSString *content, NSString *from, NSString *to) {
     NSString *lid = WXStringValue(wrap, kWXFieldLocalID);
+    if (lid.length == 0) {
+        id num = WXSafeValue(wrap, @"m_uiMesLocalID");
+        if ([num respondsToSelector:@selector(longLongValue)] && [num longLongValue] > 0) {
+            lid = [NSString stringWithFormat:@"ui:%lld", [num longLongValue]];
+        }
+    }
+    if (lid.length == 0) {
+        id svr = WXSafeValue(wrap, @"m_n64MesSvrID");
+        if ([svr respondsToSelector:@selector(longLongValue)] && [svr longLongValue] > 0) {
+            lid = [NSString stringWithFormat:@"svr:%lld", [svr longLongValue]];
+        }
+    }
     NSString *key = lid.length > 0
         ? [NSString stringWithFormat:@"id:%@", lid]
         : [NSString stringWithFormat:@"c:%@|f:%@|t:%@", content, from, to];
@@ -265,9 +312,15 @@ static void WXFinishRecordNotice(NSString *wxid, NSString *raw, NSString *draft,
 /// 记账回执弹窗若正在展示，等它关掉再弹，最多等 10 秒（M-N2，原约 3 秒就丢弃）；
 /// 10 秒还没等到也不丢弃——记入待补发队列并写操作日志，工作台 / 客户页可补发（M10）。
 static void WXShowNewMemberPopup(NSString *wxid, NSUInteger retries) {
-    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *customer = [store resolvedWxidForWxid:wxid] ?: wxid;
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        if (customer.length > 0) {
+            [store markClaimCodePendingForWxid:customer];
+            [store appendOpLog:@"待补发认领码" detail:[NSString stringWithFormat:@"%@ 新客户入会时微信处于后台，已记入待补发队列", customer]];
+        }
+        return;
+    }
     UIViewController *visible = [WXUIHelper topViewController];
     if ([visible isKindOfClass:[UIAlertController class]]) {
         if (!retries) {
@@ -334,10 +387,17 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
             BOOL missingArea = !testMode && [kind isEqualToString:WXMemberPurchaseKind] &&
                 [store provinceForWxid:customer].length == 0 && [store cityForWxid:customer].length == 0;
             UIViewController *topVC = [WXUIHelper topViewController];
-            UIWindow *hostWin = topVC.view.window ?: UIApplication.sharedApplication.keyWindow;
+            UIWindow *hostWin = topVC.viewIfLoaded.window ?: WXFindActiveWindow();
             if (missingArea && hostWin) {
                 UIView *oldBanner = [hostWin viewWithTag:90581];
-                if (oldBanner) [oldBanner removeFromSuperview];
+                if (oldBanner) {
+                    if ([oldBanner isKindOfClass:[WXAddressPasteBanner class]] &&
+                        ((WXAddressPasteBanner *)oldBanner).onSkip) {
+                        ((WXAddressPasteBanner *)oldBanner).onSkip((WXAddressPasteBanner *)oldBanner);
+                    } else {
+                        [oldBanner removeFromSuperview];
+                    }
+                }
                 CGFloat topInset = hostWin.safeAreaInsets.top;
                 CGFloat w = hostWin.bounds.size.width - 24.0;
                 WXAddressPasteBanner *banner = [[WXAddressPasteBanner alloc] initWithFrame:CGRectMake(12.0, MAX(44.0, topInset) + 8.0, w, 90.0)];
@@ -486,7 +546,7 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
 
     // 备注
     NSString *aliasFull = [cfg fullCommand:cfg.aliasCommand];
-    if ([trim hasPrefix:aliasFull]) {
+    if (WXHasCommandBoundary(trim, aliasFull)) {
         NSString *alias = [[trim substringFromIndex:aliasFull.length]
                            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
         if (alias.length == 0) {
@@ -629,7 +689,7 @@ static BOOL WXIsCommandText(NSString *content) {
     for (NSString *q in cfg.exportCommands) {
         if ([trim isEqualToString:[cfg fullCommand:q]]) return YES;
     }
-    if ([trim hasPrefix:[cfg fullCommand:cfg.aliasCommand]]) return YES;
+    if (WXHasCommandBoundary(trim, [cfg fullCommand:cfg.aliasCommand])) return YES;
 
     return WXRecognizesAccountingCommand(trim, cfg);
 }
@@ -776,6 +836,16 @@ static void WXHandleCustomerCommand(NSString *content, NSString *customerWxid) {
         NSLog(@"[WeChatPoints] customer command ignored (not a query): %@", content);
         return;
     }
+    // 客户 3 秒内重复查询去重，避免双 hook 或重试触发多次弹窗
+    static NSMutableDictionary<NSString *, NSNumber *> *sLastQueryAt = nil;
+    static dispatch_once_t qOnce;
+    dispatch_once(&qOnce, ^{ sLastQueryAt = [NSMutableDictionary dictionary]; });
+    NSTimeInterval now = [NSDate date].timeIntervalSinceReferenceDate;
+    @synchronized (kWXTweakStateLock) {
+        NSNumber *prev = sLastQueryAt[customerWxid];
+        if (prev && (now - [prev doubleValue]) < 3.0) return;
+        sLastQueryAt[customerWxid] = @(now);
+    }
     // #查询安全模式：只在老板本机弹窗、一键复制后手动发，绝不自动发微信消息。
     NSString *cmdWord = @"查询";
     WXPointsStore *store = [WXPointsStore sharedStore];
@@ -792,14 +862,29 @@ static void WXHandleCustomerCommand(NSString *content, NSString *customerWxid) {
         });
         return;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    // 客户刚在商城兑换完可能立刻发 #查询，先轻量拉取一次云端最新事件（最多等 1.5 秒）再生成回复草稿
+    __block BOOL presented = NO;
+    void (^presentReply)(NSUInteger) = ^(NSUInteger pulledCount) {
+        if (presented) return;
+        presented = YES;
         if (![store queryAllowedForWxid:dataWxid]) return;
         NSString *summary = [store customerQueryReplyForWxid:dataWxid contactWxid:customerWxid];
         if (!summary.length) return;
-        NSString *status = [NSString stringWithFormat:@"收到客户的 %@，可复制后手动回复", [[WXSettings shared] fullCommand:cmdWord]];
+        NSString *status = pulledCount > 0
+            ? [NSString stringWithFormat:@"已同步商城最新 %lu 笔变更，可复制后手动回复", (unsigned long)pulledCount]
+            : [NSString stringWithFormat:@"收到客户的 %@，可复制后手动回复", [[WXSettings shared] fullCommand:cmdWord]];
         [store appendOpLog:@"客户查询" detail:[NSString stringWithFormat:@"%@ · %@", customerWxid, status]];
         if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive)
             WXShowCustomerQueryResult(dataWxid, summary, status);
+    };
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:5.0
+                                                                   completion:^(NSUInteger applied, NSError *error) {
+            presentReply(applied);
+        }];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        presentReply(0);
     });
 }
 
@@ -861,7 +946,7 @@ static BOOL WXInputIsCompleteRecord(NSString *text) {
     if (!isManage) for (NSString *q in cfg.exportCommands) {
         if ([trim isEqualToString:[cfg fullCommand:q]]) { isManage = YES; break; }
     }
-    if ([trim hasPrefix:[cfg fullCommand:cfg.aliasCommand]]) isManage = YES;
+    if (WXHasCommandBoundary(trim, [cfg fullCommand:cfg.aliasCommand])) isManage = YES;
     if (isManage) return NO;
 
     NSString *body = [[trim substringFromIndex:prefix.length]
@@ -1078,9 +1163,10 @@ static BOOL TryHook2(Class cls, NSString *selName) {
     Method m = class_getInstanceMethod(cls, sel);
     if (!m) return NO;
     IMP orig = method_getImplementation(m);
-    method_setImplementation(m, (IMP)WXHook2);
+    if (orig == (IMP)WXHook2) return NO;
     gOrig2_addMsg = orig;
     gOrig2_addMsgSEL = sel;
+    method_setImplementation(m, (IMP)WXHook2);
     NSLog(@"[WeChatPoints] hooked 2-arg: %@", selName);
     return YES;
 }
@@ -1090,8 +1176,9 @@ static BOOL TryHook1(Class cls, NSString *selName) {
     Method m = class_getInstanceMethod(cls, sel);
     if (!m) return NO;
     IMP orig = method_getImplementation(m);
-    method_setImplementation(m, (IMP)WXHook1);
+    if (orig == (IMP)WXHook1) return NO;
     gOrig1_addMsg = orig;
+    method_setImplementation(m, (IMP)WXHook1);
     NSLog(@"[WeChatPoints] hooked 1-arg: %@", selName);
     return YES;
 }
@@ -1138,10 +1225,11 @@ static BOOL TryHookSend(Class cls, NSString *selName, BOOL twoArgs) {
     Method m = class_getInstanceMethod(cls, sel);
     if (!m) return NO;
     IMP orig = method_getImplementation(m);
-    if (twoArgs) method_setImplementation(m, (IMP)WXSendHook2);
-    else method_setImplementation(m, (IMP)WXSendHook1);
+    if (orig == (IMP)WXSendHook1 || orig == (IMP)WXSendHook2) return NO;
     gOrigSend = orig;
     gOrigSendSEL = sel;
+    if (twoArgs) method_setImplementation(m, (IMP)WXSendHook2);
+    else method_setImplementation(m, (IMP)WXSendHook1);
     NSLog(@"[WeChatPoints] hooked SEND method %@ on %@ (2args=%d)", selName, NSStringFromClass(cls), twoArgs);
     return YES;
 }
@@ -1231,6 +1319,24 @@ __attribute__((constructor)) static void WXInit(void) {
     WXInstallSendHooks();
     WXInstallInputHook();                    // 输入即处理（方案C，主方案）
     [WXPluginRegister registerIfPossible]; // 注册进「我」→「插件」列表（框架存在时）
+
+    // 设置关闭后若用户新开启了「输入即处理」，无需重启微信即热安装输入 hook
+    [[NSNotificationCenter defaultCenter]
+     addObserverForName:kWXSettingsPanelDidClose
+                 object:nil
+                  queue:[NSOperationQueue mainQueue]
+             usingBlock:^(NSNotification *note) {
+                 WXInstallInputHook();
+             }];
+
+    // 回前台轻量检查云端兑换与奖励下发（带 30 秒节流）
+    [[NSNotificationCenter defaultCenter]
+     addObserverForName:UIApplicationDidBecomeActiveNotification
+                 object:nil
+                  queue:[NSOperationQueue mainQueue]
+             usingBlock:^(NSNotification *note) {
+                 [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:nil];
+             }];
 
     // 微信启动完成后重试：此时微信内部类都已加载
     [[NSNotificationCenter defaultCenter]

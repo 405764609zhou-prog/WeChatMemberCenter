@@ -9,6 +9,8 @@
 #import "../WeChatPointsTweak/WXInputHelper.h"
 #import "../WeChatPointsTweak/WXContactHelper.h"
 #import "../WeChatPointsTweak/WXUIHelper.h"
+#import "../WeChatPointsTweak/WXSyncService.h"
+#import "../WeChatPointsTweak/WXAppLock.h"
 #import "../Repurchase/WXRepurchaseCommon.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseBall.h"
@@ -1244,6 +1246,39 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:[[WXRepCommon customNameForWxid:m4New] isEqualToString:@"定制称呼王总"] &&
         ![WXRepCommon customNameForWxid:m4Old].length
         message:@"R2-M4: reconcileCustomerAliases dropped custom names"];
+
+    // R3: Bidirectional Cloud Pull (idempotent redeem/reward sync, orphan guard, non-reversible, excluded from push)
+    NSString *cloudWxid = @"fixture-r3-cloud-sync";
+    [store addDelta:100 meters:100 forWxid:cloudWxid note:@"云端测试初始化" raw:@"#下单100米"
+               kind:WXMemberPurchaseKind error:NULL];
+    NSUInteger redBefore = [store redemptionCountForWxid:cloudWxid];
+    NSArray *cloudBatch = @[
+        @{@"record_id": @"cloud-redeem-smoke-1", @"wxid": cloudWxid, @"delta": @(-25), @"meters": @0,
+          @"kind": @"redeem", @"note": @"商城兑换礼品", @"rep": @"mall", @"created_at": @1765000000},
+        @{@"record_id": @"cloud-orphan-neg-1", @"wxid": @"fixture-r3-nonexistent-orphan", @"delta": @(-15), @"meters": @0,
+          @"kind": @"redeem", @"note": @"孤立负分", @"rep": @"mall", @"created_at": @1765000001}
+    ];
+    NSUInteger applied1 = [store applyCloudEvents:cloudBatch];
+    NSUInteger applied2 = [store applyCloudEvents:cloudBatch];
+    BOOL seen1 = [store hasSeenCloudRecordID:@"cloud-redeem-smoke-1"];
+    BOOL orphanSkipped = ![store hasRecordID:@"cloud-orphan-neg-1"] && [store pointsForWxid:@"fixture-r3-nonexistent-orphan"] == 0;
+    BOOL ptsUpdated = ([store pointsForWxid:cloudWxid] == 75) && ([store redemptionCountForWxid:cloudWxid] == redBefore + 1);
+    NSError *revCloudErr = nil;
+    BOOL revCloudRefused = ![store reverseRecord:@"cloud-redeem-smoke-1" forWxid:cloudWxid error:&revCloudErr];
+    BOOL excludedFromPush = YES;
+    for (NSDictionary *ev in [store allSyncEvents]) {
+        if ([ev[@"record_id"] isEqualToString:@"cloud-redeem-smoke-1"]) { excludedFromPush = NO; break; }
+    }
+    [self check:applied1 == 1 && applied2 == 0 && seen1 && orphanSkipped && ptsUpdated && revCloudRefused && excludedFromPush
+        message:@"R3: Bidirectional cloud event pull idempotency or safety guard failed"];
+    [store deleteWxid:cloudWxid];
+
+    // R3-AppLock: backup code verification tolerates hyphens and spaces
+    WXAppLock *lock = [WXAppLock shared];
+    [lock setPassword:@"2468" hint:@"test" securityQuestion:@"" securityAnswer:@"" backupCode:@"ABCD-EFGH-2345"];
+    [self check:[lock verifyBackupCode:@"abcd efgh 2345"] && [lock verifyBackupCode:@"ABCDEFGH2345"]
+        message:@"R3: WXAppLock backup code normalization failed"];
+    [lock removePassword];
 }
 
 - (void)verifyR2SafeAreaHeaders:(UINavigationController *)navigation {

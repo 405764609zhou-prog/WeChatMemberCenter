@@ -85,11 +85,13 @@ static void WXRepRestoreHostKeyWindow(void) {
     });
 }
 
-/// 最上层可见窗口：面板浮在 Alert 级窗口，提示必须盖在它上面
+/// 最上层可见窗口：面板浮在 Alert 级窗口，提示必须盖在它上面（跳过系统键盘/特效窗）
 static UIWindow *WXRepTopWindow(void) {
     UIWindow *best = nil;
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
         if (w.hidden) continue;
+        NSString *cls = NSStringFromClass([w class]);
+        if ([cls hasPrefix:@"UIRemoteKeyboard"] || [cls hasPrefix:@"UITextEffects"]) continue;
         if (!best || w.windowLevel > best.windowLevel) best = w;
     }
     return best ?: WXRepForegroundWindow();
@@ -104,6 +106,7 @@ static void WXRepDismissWorkspaceBeforeChat(dispatch_block_t route) {
             [first isKindOfClass:WXRepurchaseMainVC.class] ||
             [page.view.accessibilityIdentifier isEqualToString:@"repurchase-settings-modal"];
         if (isPluginWorkspace) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"WXSettingsPanelDidClose" object:nil];
             [page dismissViewControllerAnimated:NO completion:route];
             return;
         }
@@ -1334,7 +1337,9 @@ static NSString *WXRepQueueAction(WXRepState state) {
         tf.placeholder = @"预约日期（可不填）";
         tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
         NSDate *scheduled = self.customer.scheduledFollowUp;
-        if (scheduled) tf.text = [formatter stringFromDate:scheduled];
+        if (scheduled && [[WXRepCommon dayKey:scheduled] compare:[WXRepCommon todayKey]] == NSOrderedDescending) {
+            tf.text = [formatter stringFromDate:scheduled];
+        }
     }];
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *a) {
@@ -1373,7 +1378,9 @@ static NSString *WXRepQueueAction(WXRepState state) {
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
     [ac addAction:[UIAlertAction actionWithTitle:@"手动指定进货周期（天）"
                                            style:UIAlertActionStyleDefault
-                                         handler:^(UIAlertAction *a) { [self askManualCycle]; }]];
+                                         handler:^(UIAlertAction *a) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self askManualCycle]; });
+    }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"延后 7 天再提醒"
                                            style:UIAlertActionStyleDefault
                                          handler:^(UIAlertAction *a) {
@@ -1397,8 +1404,9 @@ static NSString *WXRepQueueAction(WXRepState state) {
 }
 
 - (void)askManualCycle {
+    NSInteger minCycle = [WXRepCommon minCycleDays];
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"手动进货周期"
-                                                                message:@"填这个客户大约多少天进一次货，例如 30。填 0 恢复自动计算。"
+                                                                message:[NSString stringWithFormat:@"填这个客户大约多少天进一次货（%ld ～ 180 天），例如 30。填 0 恢复自动计算。", (long)minCycle]
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.keyboardType = UIKeyboardTypeNumberPad;
@@ -1407,7 +1415,13 @@ static NSString *WXRepQueueAction(WXRepState state) {
     }];
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *a) {
-        double v = [ac.textFields.firstObject.text doubleValue];
+        NSString *raw = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+        double v = raw.length ? [raw doubleValue] : 0;
+        if (v < 0 || (v > 0 && (v < (double)minCycle || v > 180.0))) {
+            WXRepToast([NSString stringWithFormat:@"周期需在 %ld ～ 180 天之间，或填 0 恢复自动", (long)minCycle]);
+            WXRepRestoreHostKeyWindow();
+            return;
+        }
         [WXRepCommon setManualCycle:v forWxid:self.customer.wxid];
         [self afterOverride:v > 0 ? @"周期已更新" : @"已恢复自动周期"];
         WXRepRestoreHostKeyWindow();
@@ -2152,16 +2166,37 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             WXRepToast(@"正在拉取模型列表…");
             [WXRepAIService fetchModelsWithBaseURL:u key:k completion:^(NSArray<NSString *> *models, NSString *err) {
                 if (err) { WXRepToast(err); return; }
-                UIAlertController *pick = [UIAlertController alertControllerWithTitle:@"选择模型"
-                    message:@"选中后填入 Model 字段" preferredStyle:UIAlertControllerStyleActionSheet];
-                for (NSString *mid in models) {
-                    [pick addAction:[UIAlertAction actionWithTitle:mid style:UIAlertActionStyleDefault
-                        handler:^(UIAlertAction *pa) { self.modelField.text = mid; }]];
+                NSArray<NSString *> *sorted = [models sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+                if (sorted.count <= 10) {
+                    UIAlertController *pick = [UIAlertController alertControllerWithTitle:@"选择模型"
+                        message:@"选中后填入 Model 字段" preferredStyle:UIAlertControllerStyleActionSheet];
+                    for (NSString *mid in sorted) {
+                        [pick addAction:[UIAlertAction actionWithTitle:mid style:UIAlertActionStyleDefault
+                            handler:^(UIAlertAction *pa) { self.modelField.text = mid; }]];
+                    }
+                    [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+                    pick.popoverPresentationController.sourceView = self.tableView;
+                    pick.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
+                    [self presentViewController:pick animated:YES completion:nil];
+                } else {
+                    UIAlertController *pick = [UIAlertController alertControllerWithTitle:@"已获取模型列表"
+                        message:[NSString stringWithFormat:@"共 %lu 个模型（展示前 10 个），若需其他模型请手动输入或复制名称。", (unsigned long)sorted.count]
+                        preferredStyle:UIAlertControllerStyleActionSheet];
+                    NSUInteger cap = MIN((NSUInteger)10, sorted.count);
+                    for (NSUInteger idx = 0; idx < cap; idx++) {
+                        NSString *mid = sorted[idx];
+                        [pick addAction:[UIAlertAction actionWithTitle:mid style:UIAlertActionStyleDefault
+                            handler:^(UIAlertAction *pa) { self.modelField.text = mid; }]];
+                    }
+                    [pick addAction:[UIAlertAction actionWithTitle:@"复制全部模型名" style:UIAlertActionStyleDefault handler:^(UIAlertAction *pa) {
+                        [UIPasteboard generalPasteboard].string = [sorted componentsJoinedByString:@"\n"];
+                        WXRepToast(@"已复制完整模型列表");
+                    }]];
+                    [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+                    pick.popoverPresentationController.sourceView = self.tableView;
+                    pick.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
+                    [self presentViewController:pick animated:YES completion:nil];
                 }
-                [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-                pick.popoverPresentationController.sourceView = self.tableView;
-                pick.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
-                [self presentViewController:pick animated:YES completion:nil];
             }];
         }
         return;
@@ -2183,13 +2218,28 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 
 - (void)saveModel {
+    NSCharacterSet *ws = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSString *baseURL = [self.urlField.text stringByTrimmingCharactersInSet:ws] ?: @"";
+    NSString *model = [self.modelField.text stringByTrimmingCharactersInSet:ws] ?: @"";
+    NSURL *parsed = [NSURL URLWithString:baseURL];
+    NSString *scheme = parsed.scheme.lowercaseString ?: @"";
+    NSString *host = parsed.host.lowercaseString ?: @"";
+    BOOL loopback = [@[@"localhost", @"127.0.0.1", @"::1", @"[::1]"] containsObject:host];
+    if (!host.length || (![scheme isEqualToString:@"https"] && !([scheme isEqualToString:@"http"] && loopback))) {
+        WXRepToast(@"请填写有效的 HTTPS 接口地址");
+        return;
+    }
+    if ([model isEqualToString:@"ep-请替换为你的接入点ID"]) {
+        WXRepToast(@"请先将 Model 替换为真实的接入点 ID（ep-xxxx）");
+        return;
+    }
     NSMutableArray *ms = [[WXRepAIService models] mutableCopy];
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
-    NSString *nm = [self.nameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *nm = [self.nameField.text stringByTrimmingCharactersInSet:ws];
     d[@"name"] = nm.length ? nm : @"未命名配置";
-    d[@"baseURL"] = [self.urlField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    d[@"baseURL"] = baseURL;
     d[@"key"] = [self resolvedKey];
-    d[@"model"] = [self.modelField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    d[@"model"] = model;
     if (self.editIndex < 0) {
         [ms addObject:d];
         if (ms.count == 1) {
@@ -2410,18 +2460,28 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     }
 }
 
-- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip { return ip.section == 0; }
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip {
+    return ip.section == 0 && [WXRepAIService models].count > 0;
+}
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style
     forRowAtIndexPath:(NSIndexPath *)ip {
     if (style != UITableViewCellEditingStyleDelete || ip.section != 0) return;
     NSMutableArray *ms = [[WXRepAIService models] mutableCopy];
     if (ip.row >= (NSInteger)ms.count) return;
+    NSInteger oldActive = [WXRepAIService activeModelIndex];
+    NSInteger oldBackup = [WXRepAIService backupModelIndex];
     [ms removeObjectAtIndex:ip.row];
     [WXRepAIService setModels:ms];
-    if ([WXRepAIService activeModelIndex] >= (NSInteger)ms.count)
+    if (!ms.count) {
         [WXRepAIService setActiveModelIndex:0];
-    if (!ms.count) [WXRepAIService setAiProvider:-1];
-    [WXRepAIService setBackupModelIndex:-1];
+        [WXRepAIService setBackupModelIndex:-1];
+        [WXRepAIService setAiProvider:-1];
+    } else {
+        if (oldActive == ip.row) [WXRepAIService setActiveModelIndex:0];
+        else if (oldActive > ip.row) [WXRepAIService setActiveModelIndex:oldActive - 1];
+        if (oldBackup == ip.row) [WXRepAIService setBackupModelIndex:-1];
+        else if (oldBackup > ip.row) [WXRepAIService setBackupModelIndex:oldBackup - 1];
+    }
     [t reloadData];
 }
 
@@ -2617,7 +2677,21 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             return [self editorWithTitle:@"快捷入口与诊断" sections:@[@3, @4] AIConnections:NO];
         }]
     ];
-    return [[WXSettingsHubVC alloc] initWithTitle:@"复购设置" primary:primary support:support];
+    WXSettingsHubVC *hub = [[WXSettingsHubVC alloc] initWithTitle:@"复购设置" primary:primary support:support];
+    NSDictionary *board = [WXRepurchaseEngine dashboardNumbers];
+    NSUInteger todayCount = [board[@"today"] unsignedIntegerValue];
+    NSUInteger totalCount = [board[@"total"] unsignedIntegerValue];
+    NSString *aiDesc = [WXRepAIService aiProvider] == 0 ? @"AI 已连接" : @"仅本地模板";
+    NSString *ballDesc = [WXRepCommon ballEnabled] ? @"悬浮球已开启" : @"悬浮球已隐藏";
+    hub.headerTitle = [NSString stringWithFormat:@"今日待跟进 %lu 位 · 共 %lu 位客户",
+                       (unsigned long)todayCount, (unsigned long)totalCount];
+    hub.headerSubtitle = [NSString stringWithFormat:@"%@ · %@ · 点击下方分组调整规则与话术", aiDesc, ballDesc];
+    hub.headerIcon = @"sparkles";
+    hub.headerAccent = [WXRepTheme accent];
+    hub.primaryHeaderTitle = @"跟进与话术配置";
+    hub.supportHeaderTitle = @"快捷入口与系统诊断";
+    hub.supportFooterText = @"复购规则只在本地计算；启用 AI 时仅发送脱敏采购摘要。";
+    return hub;
 }
 
 + (UIViewController *)editorWithTitle:(NSString *)title sections:(NSArray<NSNumber *> *)sections

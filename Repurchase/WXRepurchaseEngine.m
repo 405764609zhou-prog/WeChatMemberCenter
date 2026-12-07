@@ -189,6 +189,10 @@ static BOOL sSnapNamesHydrated = NO;
     NSDictionary *followed = [savedFollowed isKindOfClass:[NSDictionary class]] ? savedFollowed : @{};
     id savedSchedule = settings[@"nextFollowUp"];
     NSDictionary *schedules = [savedSchedule isKindOfClass:[NSDictionary class]] ? savedSchedule : @{};
+    id savedOverrides = settings[@"overrides"];
+    NSDictionary *overrides = [savedOverrides isKindOfClass:[NSDictionary class]] ? savedOverrides : @{};
+    NSString *todayKey = [WXRepCommon todayKey];
+    NSDate *todayDate = [WXRepCommon dateFromDayKey:todayKey];
 
     NSInteger advance = [WXRepCommon advanceDays];
     NSInteger visit   = [WXRepCommon newVisitDays];
@@ -230,8 +234,9 @@ static BOOL sSnapNamesHydrated = NO;
             for (NSNumber *g in gaps) [gapTexts addObject:[NSString stringWithFormat:@"%ld", (long)g.integerValue]];
             c.gaps = gapTexts.count ? [gapTexts componentsJoinedByString:@" / "] : @"无";
 
+            NSDictionary *overrideDict = [overrides[wxid] isKindOfClass:[NSDictionary class]] ? overrides[wxid] : nil;
             double trusted = [self trustedCycleFromGaps:gaps minCycle:minCyc];
-            double manual  = [WXRepCommon manualCycleForWxid:wxid];
+            double manual  = [overrideDict[@"cycle"] isKindOfClass:[NSNumber class]] ? [overrideDict[@"cycle"] doubleValue] : 0;
             double cycle   = manual > 0 ? MIN(180.0, manual) : trusted;
             c.avgCycleDays = cycle;
             c.cycleTrusted = (cycle > 0);
@@ -248,7 +253,16 @@ static BOOL sSnapNamesHydrated = NO;
             c.state = WXRepStateActive;
             NSString *verdict = @"";
 
-            NSInteger muteLeft = [WXRepCommon muteDaysLeftForWxid:wxid];
+            NSInteger muteLeft = 0;
+            NSString *muteUntil = [overrideDict[@"muteUntil"] isKindOfClass:[NSString class]] ? overrideDict[@"muteUntil"] : nil;
+            if (muteUntil.length > 0) {
+                if ([muteUntil isEqualToString:@"forever"]) {
+                    muteLeft = -1;
+                } else if ([muteUntil compare:todayKey] == NSOrderedDescending && todayDate) {
+                    NSDate *untilDate = [WXRepCommon dateFromDayKey:muteUntil];
+                    if (untilDate) muteLeft = [WXRepCommon calendarDaysFrom:todayDate to:untilDate];
+                }
+            }
             if (muteLeft != 0) {
                 verdict = muteLeft < 0 ? @"手动设为永不提醒 → 不提醒"
                                        : [NSString stringWithFormat:@"手动延后中（还剩 %ld 天）→ 不提醒", (long)muteLeft];
@@ -350,7 +364,7 @@ static BOOL sSnapNamesHydrated = NO;
             if (!dueAsScheduled && lastFollowed && c.state != WXRepStateActive) {
                 NSInteger sinceFollowed = [WXRepCommon calendarDaysFrom:lastFollowed to:now];
                 BOOL newCustomerAlreadyVisited = c.state == WXRepStateNewVisit && c.lastPurchase
-                    && [lastFollowed compare:c.lastPurchase] != NSOrderedAscending;
+                    && [lastFollowed compare:c.lastPurchase] == NSOrderedDescending;
                 if (newCustomerAlreadyVisited || sinceFollowed < 3) {
                     [recentlyHandled addObject:wxid];
                     [why addObject:newCustomerAlreadyVisited ? @"本次拿货后已回访" : @"近 3 天内已跟进，暂缓提醒"];

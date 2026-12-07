@@ -20,13 +20,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Select Xcode toolchain
+        shell: bash
+        run: |
+          if [[ -d /Applications/Xcode_16.4.app/Contents/Developer ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+
       - name: Run static checks and ranking tests
         shell: bash
         run: |
           python3 tools/selfcheck.py
-          if command -v node >/dev/null 2>&1; then
-            node tools/test-weekly-ranking.js
-          fi
+          node --version
+          node tools/test-weekly-ranking.js
 
       - name: Build and verify the unified library
         shell: bash
@@ -81,7 +87,7 @@ jobs:
             fi
 
             exported_symbols="$(xcrun nm -gU "$library_path")"
-            for class_name in WXMemberWorkbenchVC WXMemberCustomerVC WXSettingsHubVC WXRepurchaseMainVC WXPointsStore; do
+            for class_name in WXMemberWorkbenchVC WXMemberCustomerVC WXSettingsHubVC WXRepurchaseMainVC WXPointsStore WXSyncService WXAppLock; do
               grep -Fq "_OBJC_CLASS_\$_$class_name" <<< "$exported_symbols"
             done
 

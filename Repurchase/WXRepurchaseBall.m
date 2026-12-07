@@ -30,9 +30,10 @@ NSString * const WXRepBallSettingsNotification  = @"WXRepBallSettingsNotificatio
 NSString * const WXRepBallWorkbenchNotification = @"WXRepBallWorkbenchNotification";
 NSString * const WXRepFollowChangedNotification = @"WXRepFollowChangedNotification";
 
-static NSString * const kDockSide = @"rep.ball.dockSide";   // 0 左 1 右
-static NSString * const kDockY    = @"rep.ball.dockY";
-static CGFloat    const kBallSize = 56.0;
+static NSString * const kDockSide   = @"rep.ball.dockSide";   // 0 左 1 右
+static NSString * const kDockY      = @"rep.ball.dockY";
+static NSString * const kDockYRatio = @"rep.ball.dockYRatio";
+static CGFloat    const kBallSize   = 56.0;
 
 // v1.1.5 缩边：只露一条细边（约 12pt），自动收起延时 3 秒（用户反馈 5 秒太长）。
 // 注意：收起只改 center，把球心移到屏幕外，让球的一部分留在屏内可见可点。
@@ -360,11 +361,17 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     CGRect bounds = (self.rootView && self.rootView.bounds.size.width >= 100 && self.rootView.bounds.size.height >= 100)
                     ? self.rootView.bounds : [UIScreen mainScreen].bounds;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSInteger side = [ud objectForKey:kDockSide] ? [ud integerForKey:kDockSide] : 1;
-    CGFloat y = [ud objectForKey:kDockY] ? [ud doubleForKey:kDockY]
-                                         : bounds.size.height * 0.62;
-    CGFloat w = bounds.size.width;
     CGFloat h = bounds.size.height;
+    NSInteger side = [ud objectForKey:kDockSide] ? [ud integerForKey:kDockSide] : 1;
+    CGFloat y = 0;
+    if ([ud objectForKey:kDockYRatio]) {
+        y = h * [ud doubleForKey:kDockYRatio];
+    } else if ([ud objectForKey:kDockY]) {
+        y = [ud doubleForKey:kDockY];
+    } else {
+        y = h * 0.62;
+    }
+    CGFloat w = bounds.size.width;
     y = MIN(MAX(y, kBallSize / 2 + 24), h - kBallSize / 2 - 24);
     CGFloat x = (side == 0) ? (kBallSize / 2 + 2) : (w - kBallSize / 2 - 2);
     return CGPointMake(x, y);
@@ -496,6 +503,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 
 - (void)dockAnimated {
     CGFloat w = self.rootView.bounds.size.width;
+    CGFloat h = self.rootView.bounds.size.height;
     NSInteger side = (self.ball.center.x < w / 2.0) ? 0 : 1;
     CGFloat x = (side == 0) ? (kBallSize / 2 + 2) : (w - kBallSize / 2 - 2);
     CGFloat y = self.ball.center.y;
@@ -505,6 +513,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud setInteger:side forKey:kDockSide];
     [ud setDouble:y forKey:kDockY];
+    if (h > 0) [ud setDouble:(y / h) forKey:kDockYRatio];
     // v1.1.4 贴边后重新开始「不用时缩边」计时
     [self scheduleCollapse];
 }
@@ -622,12 +631,14 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 }
 
 - (void)onDoubleTap {
+    if (self.collapsed) [self expandBall];
     [self cancelCollapse];
     [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallSettingsNotification object:nil];
     [self rescheduleAfterInteraction];
 }
 
 - (void)onTripleTap {
+    if (self.collapsed) [self expandBall];
     [self cancelCollapse];
     [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallWorkbenchNotification object:nil];
     [self rescheduleAfterInteraction];

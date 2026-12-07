@@ -62,6 +62,8 @@ static NSString *WXRepMainDataStamp(void) {
 
 #pragma mark - 日期
 
+static NSString * const kWXRepDateLock = @"WXRepDateLock";
+
 + (NSCalendar *)businessCalendar {
     static NSCalendar *cal;
     static dispatch_once_t once;
@@ -87,7 +89,9 @@ static NSString *WXRepMainDataStamp(void) {
 
 + (NSDate *)parseDate:(NSString *)s {
     if (![s isKindOfClass:[NSString class]] || s.length == 0) return nil;
-    return [[self dateFormatter] dateFromString:s];
+    @synchronized (kWXRepDateLock) {
+        return [[self dateFormatter] dateFromString:s];
+    }
 }
 
 + (NSString *)dayKey:(NSDate *)d {
@@ -101,7 +105,9 @@ static NSString *WXRepMainDataStamp(void) {
         f.timeZone = [self businessCalendar].timeZone;
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     });
-    return [f stringFromDate:d];
+    @synchronized (kWXRepDateLock) {
+        return [f stringFromDate:d];
+    }
 }
 
 /// yyyyMMdd -> 当天 00:00（业务时区 Asia/Shanghai）。采购日统一用它表示，避免时分秒抖动。
@@ -117,7 +123,9 @@ static NSString *WXRepMainDataStamp(void) {
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
         f.lenient = NO;
     });
-    return [f dateFromString:k];
+    @synchronized (kWXRepDateLock) {
+        return [f dateFromString:k];
+    }
 }
 
 + (NSString *)todayKey { return [self dayKey:[NSDate date]]; }
@@ -133,7 +141,9 @@ static NSString *WXRepMainDataStamp(void) {
         f.timeZone = [self businessCalendar].timeZone;
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     });
-    return [f stringFromDate:d];
+    @synchronized (kWXRepDateLock) {
+        return [f stringFromDate:d];
+    }
 }
 
 + (NSString *)shortDate:(NSDate *)d {
@@ -147,17 +157,21 @@ static NSString *WXRepMainDataStamp(void) {
         f.timeZone = [self businessCalendar].timeZone;
         f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     });
-    return [f stringFromDate:d];
+    @synchronized (kWXRepDateLock) {
+        return [f stringFromDate:d];
+    }
 }
 
 /// 自然日差：昨天 23:50 到今天 00:10 也算 1 天，绝不受时分秒影响
 + (NSInteger)calendarDaysFrom:(NSDate *)from to:(NSDate *)to {
     if (!from || !to) return 0;
-    NSCalendar *cal = [self businessCalendar];
-    NSDate *a = [cal startOfDayForDate:from];
-    NSDate *b = [cal startOfDayForDate:to];
-    NSDateComponents *c = [cal components:NSCalendarUnitDay fromDate:a toDate:b options:0];
-    return c.day < 0 ? 0 : c.day;
+    @synchronized (kWXRepDateLock) {
+        NSCalendar *cal = [self businessCalendar];
+        NSDate *a = [cal startOfDayForDate:from];
+        NSDate *b = [cal startOfDayForDate:to];
+        NSDateComponents *c = [cal components:NSCalendarUnitDay fromDate:a toDate:b options:0];
+        return c.day < 0 ? 0 : c.day;
+    }
 }
 
 #pragma mark - 只读主数据（唯一入口，带缓存）
@@ -495,6 +509,9 @@ static double WXRepNumSetting(NSString *key, double def) {
                     }
                 } else if (!newValue) {
                     rows[newId] = oldValue;
+                } else if ([key isEqualToString:@"nextFollowUp"] &&
+                           [oldValue isKindOfClass:[NSString class]] && [newValue isKindOfClass:[NSString class]]) {
+                    if ([oldValue compare:newValue] == NSOrderedAscending) rows[newId] = oldValue;
                 } else if ([key isEqualToString:@"followed"] &&
                            [oldValue isKindOfClass:[NSString class]] && [newValue isKindOfClass:[NSString class]]) {
                     if ([oldValue compare:newValue] == NSOrderedDescending) rows[newId] = oldValue;
@@ -508,6 +525,20 @@ static double WXRepNumSetting(NSString *key, double def) {
                 changed = YES;
             }
             store[key] = rows;
+        }
+        if ([store[@"aiDraftCache"] isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *cache = [store[@"aiDraftCache"] mutableCopy];
+            for (NSString *ck in [cache allKeys]) {
+                for (NSString *oldId in aliases) {
+                    if ([ck hasPrefix:[oldId stringByAppendingString:@"/"]] ||
+                        [ck hasPrefix:[oldId stringByAppendingString:@"|"]]) {
+                        [cache removeObjectForKey:ck];
+                        changed = YES;
+                        break;
+                    }
+                }
+            }
+            store[@"aiDraftCache"] = cache;
         }
         if ([store[@"history"] isKindOfClass:[NSArray class]]) {
             NSMutableArray *history = [store[@"history"] mutableCopy];

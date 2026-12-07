@@ -2,12 +2,10 @@
 //  WXSyncService.m
 //  WeChatPoints
 //
-//  会员账本 -> 商城后端的出站同步。只推事件，不拉取，不改本地账本。
-//  网络写法照 WXRepAI.m 的 requestJSON：ephemeral NSURLSession、HTTPS、
-//  超时 30 秒、不存 cookie/凭证、重定向只允许同源同方法。
-//  密钥只进 Keychain，绝不写 plist、绝不记日志。
-//  认领码只传 SHA-256 哈希；专链 token 只传 SHA-256 哈希或由后端生成，
-//  token 明文只存本机客户记录、不进日志。
+//  会员账本 <-> 商城后端的双向同步服务：
+//  1. 出站推送：本地记账 / 撤销 / 认领码 / 专链 / 合并 先入 outbox 再异步推送；
+//  2. 入站拉取：GET {baseURL}/sync/pull 拉取商城兑换、周榜/荣誉奖励、后台调账，幂等合入本地账本。
+//  网络使用复用型 ephemeral NSURLSession，仅允许 HTTPS 与同源同方法重定向；密钥仅存 iOS Keychain。
 //
 
 #import "WXSyncService.h"
@@ -21,12 +19,13 @@ NSString * const WXSyncServiceErrorDomain = @"WXSyncService";
 NSString * const WXSyncKeychainService = @"com.wechat.membercenter.synckey";
 NSString * const WXSyncHTTPStatusUserInfoKey = @"WXSyncHTTPStatus";
 NSString * const WXSyncOutboxArchivedNotification = @"WXSyncOutboxArchivedNotification";
+NSString * const WXSyncDidCompletePullNotification = @"WXSyncDidCompletePullNotification";
 const NSUInteger WXSyncBatchSize = 100;
 const NSUInteger WXSyncOutboxMaxEvents = 2000;
 const NSTimeInterval WXSyncOutboxMaxAgeSeconds = 30 * 24 * 3600;
 
 static NSString * const kWXSyncKeychainAccount = @"repKey";
-static NSTimeInterval const kWXSyncTimeout = 30.0; // 国内手机连 workers.dev 偏慢，15 秒不够，改 30 秒；同步是后台推，不堵记账。
+static NSTimeInterval const kWXSyncTimeout = 30.0;
 static NSString * const kWXSyncOutboxFileName = @"sync_outbox.plist";
 static NSString * const kWXSyncStateFileName = @"sync_state.plist";
 static NSString * const kWXSyncRepIDDefaultsKey = @"WXSyncRepID";
@@ -35,7 +34,6 @@ static NSString * const kWXSyncRepRoleDefaultsKey = @"WXSyncRepRole";
 static NSString * const kWXSyncLastArchiveCountDefaultsKey = @"WXSyncLastArchiveCount";
 static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchivePath";
 
-/// 只允许同源同方法的重定向（照 WXRepAI 的 WXRepAIRedirectPolicy）。
 @interface WXSyncRedirectPolicy : NSObject <NSURLSessionTaskDelegate>
 @end
 
@@ -58,17 +56,22 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
 @end
 
 @interface WXSyncService ()
-@property (nonatomic, strong) dispatch_queue_t queue;  // 串行：outbox/state 文件 IO 与重试状态
+@property (nonatomic, strong) dispatch_queue_t queue;
+@property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, assign) BOOL syncInFlight;
+@property (nonatomic, strong) NSMutableArray<void (^)(NSDictionary *, NSError *)> *syncWaiters;
+@property (nonatomic, assign) BOOL pullInFlight;
+@property (nonatomic, strong) NSMutableArray<void (^)(NSDictionary *, NSError *)> *pullWaiters;
+@property (nonatomic, assign) NSTimeInterval lastPullAttemptAt;
 
-// 私有方法前置声明（定义在后面的方法也会在前面被调用，避免编译警告）。
 - (NSMutableDictionary *)loadOutbox_unlocked;
 - (void)saveOutbox_unlocked:(NSDictionary *)outbox;
 - (void)enqueueEvents_unlocked:(NSArray<NSDictionary *> *)events;
 - (void)enqueueClaimCode_unlocked:(NSDictionary *)entry;
 - (void)enqueueLink_unlocked:(NSDictionary *)entry;
 - (void)enqueueMerge_unlocked:(NSDictionary *)entry;
-- (void)removeEventsWithRecordIDs_unlocked:(NSSet<NSString *> *)recordIDs;
-- (void)removeAcceptedEvents_unlocked:(NSArray<NSDictionary *> *)batch failedIDs:(NSSet<NSString *> *)failedIDs;
+- (void)removeAcceptedEvents_unlocked:(NSArray<NSDictionary *> *)batch failedTuples:(NSSet<NSString *> *)failedTuples;
+- (NSUInteger)removePermanentFailedEvents_unlocked:(NSArray<NSDictionary *> *)batch permanentTuples:(NSSet<NSString *> *)permanentTuples;
 - (void)removeClaimCodesForWxids_unlocked:(NSSet<NSString *> *)wxids;
 - (void)removeLinksForWxids_unlocked:(NSSet<NSString *> *)wxids;
 - (void)removeMerges_unlocked:(NSArray<NSDictionary *> *)merges;
@@ -79,9 +82,11 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
 - (void)markSyncedNowIfEventsClear;
 - (NSString *)repID_unlocked;
 - (void)cacheRepInfoFromResult:(NSDictionary *)result;
+- (void)clearCachedRepInfo;
+- (NSError *)errorWithCode:(NSInteger)code message:(NSString *)message;
 - (NSError *)errorWithCode:(NSInteger)code message:(NSString *)message status:(NSInteger)status;
-- (NSSet<NSString *> *)recordIDsInEvents:(NSArray<NSDictionary *> *)events;
-- (NSSet<NSString *> *)failedRecordIDsInResult:(NSDictionary *)result batch:(NSArray<NSDictionary *> *)batch;
+- (NSSet<NSString *> *)failedTupleKeysInResult:(NSDictionary *)result batch:(NSArray<NSDictionary *> *)batch;
+- (NSSet<NSString *> *)permanentFailedTupleKeysInResult:(NSDictionary *)result batch:(NSArray<NSDictionary *> *)batch;
 - (void)sendEventBatches:(NSArray<NSArray<NSDictionary *> *> *)batches
                    repID:(NSString *)repID
     removeAcceptedFromOutbox:(BOOL)removeFromOutbox
@@ -91,6 +96,11 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
 - (void)pushMemberLinkForWxid:(NSString *)wxid
                       attempt:(NSInteger)attempt
                    completion:(void (^)(NSDictionary *result, NSError *error))completion;
+- (void)requestMethod:(NSString *)method
+                 path:(NSString *)path
+                 body:(NSDictionary *)body
+              attempt:(NSInteger)attempt
+           completion:(void (^)(NSDictionary *result, NSError *error))completion;
 @end
 
 @implementation WXSyncService
@@ -162,8 +172,22 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     if (self = [super init]) {
         _queue = dispatch_queue_create("com.wechat.membercenter.sync", DISPATCH_QUEUE_SERIAL);
         _baseURL = [[self class] currentSyncAPIBaseURL];
+        _syncWaiters = [NSMutableArray array];
+        _pullWaiters = [NSMutableArray array];
+        NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        config.timeoutIntervalForRequest = kWXSyncTimeout;
+        config.timeoutIntervalForResource = kWXSyncTimeout * 2.0;
+        config.HTTPCookieStorage = nil;
+        config.URLCredentialStorage = nil;
+        _session = [NSURLSession sessionWithConfiguration:config
+                                                 delegate:[WXSyncRedirectPolicy new]
+                                            delegateQueue:nil];
     }
     return self;
+}
+
+- (void)dealloc {
+    [_session finishTasksAndInvalidate];
 }
 
 #pragma mark - 工具
@@ -176,6 +200,10 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
     for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
     return hex;
+}
+
+static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
+    return [NSString stringWithFormat:@"%@\n%@", recordID ?: @"", kind.length ? kind : @""];
 }
 
 - (NSString *)syncDirectory {
@@ -193,77 +221,88 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     return [[self syncDirectory] stringByAppendingPathComponent:kWXSyncStateFileName];
 }
 
-/// 从一批事件里取 record_id 集合（去重用）。
-- (NSSet<NSString *> *)recordIDsInEvents:(NSArray<NSDictionary *> *)events {
-    NSMutableSet *ids = [NSMutableSet set];
-    for (NSDictionary *event in events) {
-        NSString *recordID = event[@"record_id"];
-        if ([recordID isKindOfClass:[NSString class]] && recordID.length > 0) [ids addObject:recordID];
-    }
-    return ids;
-}
-
-/// 后端 /sync 响应里的 failed 列表：可能是 record_id 字符串数组，
-/// 也可能是 @{@"record_id":...} 字典数组；另支持 accepted 数组反推。
-/// 无 failed/accepted 字段时返回空集合（整批已接受）。
-- (NSSet<NSString *> *)failedRecordIDsInResult:(NSDictionary *)result batch:(NSArray<NSDictionary *> *)batch {
+/// 按 (record_id, kind) 元组匹配 failed/accepted，防止多通道同 id 时误删。
+- (NSSet<NSString *> *)failedTupleKeysInResult:(NSDictionary *)result batch:(NSArray<NSDictionary *> *)batch {
     id failed = result[@"failed"];
+    NSMutableSet *tuples = [NSMutableSet set];
     if ([failed isKindOfClass:[NSArray class]]) {
-        NSMutableSet *ids = [NSMutableSet set];
+        NSMutableSet *bareIDs = [NSMutableSet set];
         for (id entry in (NSArray *)failed) {
             if ([entry isKindOfClass:[NSString class]] && [(NSString *)entry length] > 0) {
-                [ids addObject:entry];
+                [bareIDs addObject:entry];
             } else if ([entry isKindOfClass:[NSDictionary class]]) {
                 NSString *recordID = entry[@"record_id"];
-                if ([recordID isKindOfClass:[NSString class]] && recordID.length > 0) [ids addObject:recordID];
+                NSString *kind = [entry[@"kind"] isKindOfClass:[NSString class]] ? entry[@"kind"] : nil;
+                if ([recordID isKindOfClass:[NSString class]] && recordID.length > 0) {
+                    if (kind.length > 0) [tuples addObject:WXEventTupleKey(recordID, kind)];
+                    else [bareIDs addObject:recordID];
+                }
             }
         }
-        return ids;
+        if (bareIDs.count > 0) {
+            for (NSDictionary *ev in batch) {
+                if ([bareIDs containsObject:ev[@"record_id"]]) {
+                    [tuples addObject:WXEventTupleKey(ev[@"record_id"], ev[@"kind"])];
+                }
+            }
+        }
+        return tuples;
     }
     id accepted = result[@"accepted"];
     if ([accepted isKindOfClass:[NSArray class]]) {
+        NSMutableSet *acceptedTuples = [NSMutableSet set];
         NSMutableSet *acceptedIDs = [NSMutableSet set];
         for (id entry in (NSArray *)accepted) {
             if ([entry isKindOfClass:[NSString class]] && [(NSString *)entry length] > 0) {
                 [acceptedIDs addObject:entry];
             } else if ([entry isKindOfClass:[NSDictionary class]]) {
                 NSString *recordID = entry[@"record_id"];
-                if ([recordID isKindOfClass:[NSString class]] && recordID.length > 0) [acceptedIDs addObject:recordID];
+                NSString *kind = [entry[@"kind"] isKindOfClass:[NSString class]] ? entry[@"kind"] : nil;
+                if ([recordID isKindOfClass:[NSString class]] && recordID.length > 0) {
+                    if (kind.length > 0) [acceptedTuples addObject:WXEventTupleKey(recordID, kind)];
+                    else [acceptedIDs addObject:recordID];
+                }
             }
         }
-        NSMutableSet *all = [[self recordIDsInEvents:batch] mutableCopy];
-        [all minusSet:acceptedIDs];
-        return all;
+        for (NSDictionary *ev in batch) {
+            NSString *rid = ev[@"record_id"];
+            NSString *tKey = WXEventTupleKey(rid, ev[@"kind"]);
+            if (![acceptedTuples containsObject:tKey] && ![acceptedIDs containsObject:rid]) {
+                [tuples addObject:tKey];
+            }
+        }
+        return tuples;
     }
-    return [NSSet set];
+    return tuples;
 }
 
-/// 后端 /sync 响应里的 failed 列表中，reason 为 over_limit 的条目
-///（单笔 |delta| 或 |meters| 超过 100000，永久性校验失败）。
-/// 这类条目重试也永远失败，调用方直接从 outbox 丢弃，不再无限重试；
-/// 其他 reason 的失败仍按原有逻辑留在 outbox 下次重试。
-/// failed 里字符串条目没有 reason，不可能是 over_limit。
-- (NSSet<NSString *> *)permanentFailedRecordIDsInResult:(NSDictionary *)result {
+- (NSSet<NSString *> *)permanentFailedTupleKeysInResult:(NSDictionary *)result batch:(NSArray<NSDictionary *> *)batch {
     id failed = result[@"failed"];
     if (![failed isKindOfClass:[NSArray class]]) return [NSSet set];
-    NSMutableSet *ids = [NSMutableSet set];
+    NSMutableSet *tuples = [NSMutableSet set];
+    NSMutableSet *bareIDs = [NSMutableSet set];
     for (id entry in (NSArray *)failed) {
         if (![entry isKindOfClass:[NSDictionary class]]) continue;
         if (![entry[@"reason"] isEqualToString:@"over_limit"]) continue;
         NSString *recordID = entry[@"record_id"];
-        if ([recordID isKindOfClass:[NSString class]] && recordID.length > 0) [ids addObject:recordID];
+        NSString *kind = [entry[@"kind"] isKindOfClass:[NSString class]] ? entry[@"kind"] : nil;
+        if ([recordID isKindOfClass:[NSString class]] && recordID.length > 0) {
+            if (kind.length > 0) [tuples addObject:WXEventTupleKey(recordID, kind)];
+            else [bareIDs addObject:recordID];
+        }
     }
-    return ids;
+    if (bareIDs.count > 0) {
+        for (NSDictionary *ev in batch) {
+            if ([bareIDs containsObject:ev[@"record_id"]]) {
+                [tuples addObject:WXEventTupleKey(ev[@"record_id"], ev[@"kind"])];
+            }
+        }
+    }
+    return tuples;
 }
 
 #pragma mark - outbox（调用时已在 _queue 上）
 
-/// outbox 文件结构：@{@"events": @[事件 dict], @"claimCodes": @[认领码 dict],
-///   @"links": @[专链 dict], @"merges": @[合并 dict]}。
-/// 事件：@{record_id, wxid, delta, meters, kind, note, stamp, alias?, province?, city?}；
-/// 认领码：@{code_hash, wxid, expires_at}（只存哈希，绝无明文码）；
-/// 专链：@{wxid, token_hash, created_at}（只存 token 哈希，绝无明文 token）；
-/// 合并：@{source_wxid, target_wxid}。
 - (NSMutableDictionary *)loadOutbox_unlocked {
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:[self outboxPath]];
     NSMutableDictionary *outbox = [NSMutableDictionary dictionary];
@@ -278,30 +317,31 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     [outbox writeToFile:[self outboxPath] atomically:YES];
 }
 
-/// 事件按 record_id 去重：已在 outbox 里的同 id 事件用新内容替换，不重复追加。
-/// 注意：撤销事件与原事件同 record_id 但 kind 不同（"reverse"），去重键是
-/// (record_id, kind)，否则撤销会被原事件覆盖（H1 后端去重键同理）。
 - (void)enqueueEvents_unlocked:(NSArray<NSDictionary *> *)events {
     if (events.count == 0) return;
     NSMutableDictionary *outbox = [self loadOutbox_unlocked];
     NSMutableArray *queued = outbox[@"events"];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     for (NSDictionary *event in events) {
         if (![event isKindOfClass:[NSDictionary class]]) continue;
         NSString *recordID = event[@"record_id"];
         if (![recordID isKindOfClass:[NSString class]] || recordID.length == 0) continue;
-        NSString *kind = [event[@"kind"] isKindOfClass:[NSString class]] ? event[@"kind"] : @"";
+        NSMutableDictionary *stamped = [event mutableCopy];
+        if (![stamped[@"enqueued_at"] isKindOfClass:[NSNumber class]]) {
+            stamped[@"enqueued_at"] = @(now);
+        }
+        NSString *kind = [stamped[@"kind"] isKindOfClass:[NSString class]] ? stamped[@"kind"] : @"";
         NSUInteger idx = [queued indexOfObjectPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
             NSString *existingKind = [e[@"kind"] isKindOfClass:[NSString class]] ? e[@"kind"] : @"";
             return [e[@"record_id"] isEqualToString:recordID] && [existingKind isEqualToString:kind];
         }];
-        if (idx == NSNotFound) [queued addObject:event];
-        else queued[idx] = event;
+        if (idx == NSNotFound) [queued addObject:[stamped copy]];
+        else queued[idx] = [stamped copy];
     }
     [self saveOutbox_unlocked:outbox];
     [self pruneOutboxIfNeeded_unlocked];
 }
 
-/// 认领码按 wxid 去重：同一客户只保留最新一条待推码。
 - (void)enqueueClaimCode_unlocked:(NSDictionary *)entry {
     if (![entry isKindOfClass:[NSDictionary class]]) return;
     NSString *wxid = entry[@"wxid"];
@@ -316,7 +356,6 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     [self saveOutbox_unlocked:outbox];
 }
 
-/// 专链按 wxid 去重：同一客户只保留最新一条待推专链。
 - (void)enqueueLink_unlocked:(NSDictionary *)entry {
     if (![entry isKindOfClass:[NSDictionary class]]) return;
     NSString *wxid = entry[@"wxid"];
@@ -331,7 +370,6 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     [self saveOutbox_unlocked:outbox];
 }
 
-/// 合并按 (source_wxid, target_wxid) 去重。
 - (void)enqueueMerge_unlocked:(NSDictionary *)entry {
     if (![entry isKindOfClass:[NSDictionary class]]) return;
     NSString *source = entry[@"source_wxid"];
@@ -348,28 +386,15 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     [self saveOutbox_unlocked:outbox];
 }
 
-- (void)removeEventsWithRecordIDs_unlocked:(NSSet<NSString *> *)recordIDs {
-    if (recordIDs.count == 0) return;
-    NSMutableDictionary *outbox = [self loadOutbox_unlocked];
-    NSMutableArray *queued = outbox[@"events"];
-    NSIndexSet *gone = [queued indexesOfObjectsPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
-        return [recordIDs containsObject:e[@"record_id"]];
-    }];
-    if (gone.count == 0) return;
-    [queued removeObjectsAtIndexes:gone];
-    [self saveOutbox_unlocked:outbox];
-}
-
-/// 只删某批里已接受的事件（M1）：按 (record_id, kind) 匹配，
-/// 同 record_id 的原事件与撤销事件互不干扰。
-- (void)removeAcceptedEvents_unlocked:(NSArray<NSDictionary *> *)batch failedIDs:(NSSet<NSString *> *)failedIDs {
+- (void)removeAcceptedEvents_unlocked:(NSArray<NSDictionary *> *)batch failedTuples:(NSSet<NSString *> *)failedTuples {
     NSMutableDictionary *outbox = [self loadOutbox_unlocked];
     NSMutableArray *queued = outbox[@"events"];
     NSMutableIndexSet *gone = [NSMutableIndexSet indexSet];
     for (NSDictionary *event in batch) {
         NSString *recordID = event[@"record_id"];
-        if (![recordID isKindOfClass:[NSString class]] || [failedIDs containsObject:recordID]) continue;
         NSString *kind = [event[@"kind"] isKindOfClass:[NSString class]] ? event[@"kind"] : @"";
+        if (![recordID isKindOfClass:[NSString class]] || recordID.length == 0) continue;
+        if ([failedTuples containsObject:WXEventTupleKey(recordID, kind)]) continue;
         NSUInteger idx = [queued indexOfObjectPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
             NSString *existingKind = [e[@"kind"] isKindOfClass:[NSString class]] ? e[@"kind"] : @"";
             return [e[@"record_id"] isEqualToString:recordID] && [existingKind isEqualToString:kind];
@@ -381,18 +406,15 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     [self saveOutbox_unlocked:outbox];
 }
 
-/// 从 outbox 删掉一批里 reason 为 over_limit 的永久失败事件（L-N3）。
-/// 只删 record_id + kind 都对得上的那几条，其他失败事件不受影响；
-/// 返回实际删掉的条数。
-- (NSUInteger)removePermanentFailedEvents_unlocked:(NSArray<NSDictionary *> *)batch permanentIDs:(NSSet<NSString *> *)permanentIDs {
-    if (permanentIDs.count == 0) return 0;
+- (NSUInteger)removePermanentFailedEvents_unlocked:(NSArray<NSDictionary *> *)batch permanentTuples:(NSSet<NSString *> *)permanentTuples {
+    if (permanentTuples.count == 0) return 0;
     NSMutableDictionary *outbox = [self loadOutbox_unlocked];
     NSMutableArray *queued = outbox[@"events"];
     NSMutableIndexSet *gone = [NSMutableIndexSet indexSet];
     for (NSDictionary *event in batch) {
         NSString *recordID = event[@"record_id"];
-        if (![recordID isKindOfClass:[NSString class]] || ![permanentIDs containsObject:recordID]) continue;
         NSString *kind = [event[@"kind"] isKindOfClass:[NSString class]] ? event[@"kind"] : @"";
+        if (![recordID isKindOfClass:[NSString class]] || ![permanentTuples containsObject:WXEventTupleKey(recordID, kind)]) continue;
         NSUInteger idx = [queued indexOfObjectPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
             NSString *existingKind = [e[@"kind"] isKindOfClass:[NSString class]] ? e[@"kind"] : @"";
             return [e[@"record_id"] isEqualToString:recordID] && [existingKind isEqualToString:kind];
@@ -448,8 +470,8 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
 
 #pragma mark - outbox 归档（L6，调用时已在 _queue 上）
 
-/// 超过 2000 条（归档最旧的超额部分）或有 30 天未发出的旧事件（按 stamp 判断）
-/// 时，先归档到本地文件再继续同步，绝不静默丢弃。返回归档条数。
+/// 超过 2000 条或入队超过 30 天未发出（优先按 enqueued_at 判断，不误伤补录历史退货），
+/// 先原子写归档文件，确认写入成功后再从 outbox 删除。
 - (NSUInteger)pruneOutboxIfNeeded_unlocked {
     NSMutableDictionary *outbox = [self loadOutbox_unlocked];
     NSMutableArray *events = outbox[@"events"];
@@ -458,8 +480,11 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     NSTimeInterval cutoff = now - WXSyncOutboxMaxAgeSeconds;
     NSMutableIndexSet *archiveIndexes = [NSMutableIndexSet indexSet];
     for (NSUInteger i = 0; i < events.count; i++) {
-        NSTimeInterval stamp = [events[i][@"stamp"] doubleValue];
-        if (stamp > 0 && stamp < cutoff) [archiveIndexes addIndex:i];
+        NSDictionary *ev = events[i];
+        NSTimeInterval ageRef = [ev[@"enqueued_at"] doubleValue] > 0
+            ? [ev[@"enqueued_at"] doubleValue]
+            : [ev[@"stamp"] doubleValue];
+        if (ageRef > 0 && ageRef < cutoff) [archiveIndexes addIndex:i];
     }
     NSUInteger remaining = events.count - archiveIndexes.count;
     if (remaining > WXSyncOutboxMaxEvents) {
@@ -471,30 +496,64 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     }
     if (archiveIndexes.count == 0) return 0;
     NSArray *archived = [events objectsAtIndexes:archiveIndexes];
-    [events removeObjectsAtIndexes:archiveIndexes];
-    [self saveOutbox_unlocked:outbox];
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    formatter.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
     formatter.dateFormat = @"yyyyMMdd_HHmmss";
-    NSString *fileName = [NSString stringWithFormat:@"sync_outbox_archive_%@.plist",
-                          [formatter stringFromDate:[NSDate date]]];
+    NSString *shortUUID = [[NSUUID UUID].UUIDString substringToIndex:8];
+    NSString *fileName = [NSString stringWithFormat:@"sync_outbox_archive_%@_%@.plist",
+                          [formatter stringFromDate:[NSDate date]], shortUUID];
     NSString *path = [[self syncDirectory] stringByAppendingPathComponent:fileName];
-    NSDictionary *archive = @{ @"archivedAt": @([[NSDate date] timeIntervalSince1970]),
+    NSDictionary *archive = @{ @"archivedAt": @(now),
                                @"reason": @"outbox 超过 2000 条或含 30 天未发出旧事件",
                                @"events": archived };
     BOOL wrote = [archive writeToFile:path atomically:YES];
+    if (!wrote) {
+        NSLog(@"[WeChatPoints] outbox archive write failed, keeping items in outbox: %@", path);
+        return 0;
+    }
+    [events removeObjectsAtIndexes:archiveIndexes];
+    [self saveOutbox_unlocked:outbox];
+
     NSUInteger count = archived.count;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults setObject:@(count) forKey:kWXSyncLastArchiveCountDefaultsKey];
-    [defaults setObject:(wrote ? path : nil) forKey:kWXSyncLastArchivePathDefaultsKey];
-    NSLog(@"[WeChatPoints] outbox archived %lu events to %@ (wrote=%d)",
-          (unsigned long)count, path, (int)wrote);
-    NSDictionary *info = @{ @"count": @(count), @"path": wrote ? path : @"" };
+    [defaults setObject:path forKey:kWXSyncLastArchivePathDefaultsKey];
+    NSLog(@"[WeChatPoints] outbox archived %lu events to %@", (unsigned long)count, path);
+    NSDictionary *info = @{ @"count": @(count), @"path": path };
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:WXSyncOutboxArchivedNotification
                                                             object:nil userInfo:info];
     });
     return count;
+}
+
+- (void)clearOutbox {
+    dispatch_async(self.queue, ^{
+        [self saveOutbox_unlocked:@{ @"events": @[], @"claimCodes": @[], @"links": @[], @"merges": @[] }];
+    });
+}
+
+- (void)purgeOutboxForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return;
+    dispatch_async(self.queue, ^{
+        NSMutableDictionary *outbox = [self loadOutbox_unlocked];
+        BOOL changed = NO;
+        for (NSString *key in @[@"events", @"claimCodes", @"links"]) {
+            NSMutableArray *arr = outbox[key];
+            NSIndexSet *gone = [arr indexesOfObjectsPassingTest:^BOOL(NSDictionary *e, NSUInteger idx, BOOL *stop) {
+                return [e[@"wxid"] isEqualToString:wxid];
+            }];
+            if (gone.count > 0) { [arr removeObjectsAtIndexes:gone]; changed = YES; }
+        }
+        NSMutableArray *merges = outbox[@"merges"];
+        NSIndexSet *goneMerges = [merges indexesOfObjectsPassingTest:^BOOL(NSDictionary *e, NSUInteger idx, BOOL *stop) {
+            return [e[@"source_wxid"] isEqualToString:wxid] || [e[@"target_wxid"] isEqualToString:wxid];
+        }];
+        if (goneMerges.count > 0) { [merges removeObjectsAtIndexes:goneMerges]; changed = YES; }
+        if (changed) [self saveOutbox_unlocked:outbox];
+    });
 }
 
 #pragma mark - state（调用时已在 _queue 上）
@@ -514,9 +573,12 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     [self saveState_unlocked:state];
 }
 
-/// L-N3：超限（over_limit）事件被后端永久拒绝、从 outbox 丢弃后记数。
-/// 记在 state 里不随 outbox 清空而消失，供工作台提示老板
-///（“有 N 笔超限未同步，请分两笔记”），直到老板看到提示后确认清除。
+- (void)markPulledNow_unlocked {
+    NSMutableDictionary *state = [self loadState_unlocked];
+    state[@"lastPullAt"] = @([[NSDate date] timeIntervalSince1970]);
+    [self saveState_unlocked:state];
+}
+
 - (void)recordOverLimitDropped_unlocked:(NSUInteger)count {
     if (count == 0) return;
     NSMutableDictionary *state = [self loadState_unlocked];
@@ -524,15 +586,33 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     [self saveState_unlocked:state];
 }
 
-/// L3：只有事件与合并积压都清空后才更新 lastSyncAt。
-/// 认领码 / 专链待补推不阻止更新（M11）；本方法在 _queue 上异步执行，
-/// 保证排在之前入队的 outbox 删除之后。
 - (void)markSyncedNowIfEventsClear {
     dispatch_async(self.queue, ^{
         NSDictionary *outbox = [self loadOutbox_unlocked];
         if ([outbox[@"events"] count] == 0 && [outbox[@"merges"] count] == 0) {
             [self markSyncedNow_unlocked];
         }
+    });
+}
+
+- (NSString *)pullCursorScopeKeyWithRepKey:(NSString *)repKey {
+    NSString *raw = [NSString stringWithFormat:@"%@|%@", self.baseURL ?: @"", repKey ?: @""];
+    return [[self class] sha256HexString:raw] ?: @"default";
+}
+
+- (void)resetPullCursor {
+    NSString *key = [self repKey];
+    dispatch_async(self.queue, ^{
+        NSMutableDictionary *state = [self loadState_unlocked];
+        if (key.length > 0) {
+            NSMutableDictionary *cursors = [state[@"pullCursors"] isKindOfClass:[NSDictionary class]]
+                ? [state[@"pullCursors"] mutableCopy] : [NSMutableDictionary dictionary];
+            [cursors removeObjectForKey:[self pullCursorScopeKeyWithRepKey:key]];
+            state[@"pullCursors"] = cursors;
+        } else {
+            [state removeObjectForKey:@"pullCursors"];
+        }
+        [self saveState_unlocked:state];
     });
 }
 
@@ -577,8 +657,14 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
 }
 
 - (BOOL)hasRepKey {
-    NSString *key = [self repKey];
-    return key.length > 0;
+    return [self repKey].length > 0;
+}
+
+- (void)clearCachedRepInfo {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults removeObjectForKey:kWXSyncRepIDDefaultsKey];
+    [defaults removeObjectForKey:kWXSyncRepNameDefaultsKey];
+    [defaults removeObjectForKey:kWXSyncRepRoleDefaultsKey];
 }
 
 - (void)setRepKey:(NSString *)key {
@@ -589,15 +675,23 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         (__bridge id)kSecAttrService: WXSyncKeychainService,
         (__bridge id)kSecAttrAccount: kWXSyncKeychainAccount
     };
-    NSDictionary *attrs = @{ (__bridge id)kSecValueData: data };
+    NSDictionary *attrs = @{
+        (__bridge id)kSecValueData: data,
+        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    };
     OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query,
                                     (__bridge CFDictionaryRef)attrs);
     if (status == errSecItemNotFound) {
         NSMutableDictionary *add = [query mutableCopy];
         add[(__bridge id)kSecValueData] = data;
+        add[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
         status = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
     }
-    if (status != errSecSuccess) NSLog(@"[WeChatPoints] sync key save failed (%d)", (int)status);
+    if (status != errSecSuccess) {
+        NSLog(@"[WeChatPoints] sync key save failed (%d)", (int)status);
+    } else {
+        [self clearCachedRepInfo];
+    }
 }
 
 - (void)clearRepKey {
@@ -607,11 +701,11 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         (__bridge id)kSecAttrAccount: kWXSyncKeychainAccount
     };
     SecItemDelete((__bridge CFDictionaryRef)query);
+    [self clearCachedRepInfo];
 }
 
-#pragma mark - 当前 rep 身份（M-N7）
+#pragma mark - 当前 rep 身份
 
-/// /sync 成功响应里后端返回的 rep 信息就存在这里；换密钥后下次同步成功即刷新。
 - (void)cacheRepInfoFromResult:(NSDictionary *)result {
     if (![result isKindOfClass:[NSDictionary class]]) return;
     NSDictionary *rep = result[@"rep"];
@@ -667,7 +761,15 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     return date;
 }
 
-/// L-N3：累计被丢弃的超限事件条数（未确认清零前一直保留）。
+- (NSDate *)lastPullAt {
+    __block NSDate *date = nil;
+    dispatch_sync(self.queue, ^{
+        NSTimeInterval ts = [[self loadState_unlocked][@"lastPullAt"] doubleValue];
+        if (ts > 0) date = [NSDate dateWithTimeIntervalSince1970:ts];
+    });
+    return date;
+}
+
 - (NSUInteger)overLimitDroppedCount {
     __block NSUInteger count = 0;
     dispatch_sync(self.queue, ^{
@@ -676,7 +778,6 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     return count;
 }
 
-/// L-N3：老板在工作台看到超限提示后确认清除（记数归零）。
 - (void)clearOverLimitDroppedCount {
     dispatch_async(self.queue, ^{
         NSMutableDictionary *state = [self loadState_unlocked];
@@ -698,16 +799,23 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         NSDictionary *outbox = [self loadOutbox_unlocked];
         NSUInteger pending = [outbox[@"events"] count] + [outbox[@"claimCodes"] count] +
             [outbox[@"links"] count] + [outbox[@"merges"] count];
-        NSTimeInterval ts = [[self loadState_unlocked][@"lastSyncAt"] doubleValue];
+        NSDictionary *state = [self loadState_unlocked];
+        NSTimeInterval ts = [state[@"lastSyncAt"] doubleValue];
+        NSTimeInterval pts = [state[@"lastPullAt"] doubleValue];
         id last = ts > 0 ? [NSDate dateWithTimeIntervalSince1970:ts] : [NSNull null];
-        NSDictionary *status = @{ @"lastSyncAt": last, @"pendingCount": @(pending),
-                                  @"overLimitDropped": @([[self loadState_unlocked][@"overLimitDropped"] unsignedIntegerValue]) };
+        id lastPull = pts > 0 ? [NSDate dateWithTimeIntervalSince1970:pts] : [NSNull null];
+        NSDictionary *status = @{
+            @"lastSyncAt": last,
+            @"lastPullAt": lastPull,
+            @"pendingCount": @(pending),
+            @"overLimitDropped": @([state[@"overLimitDropped"] unsignedIntegerValue])
+        };
         if (!completion) return;
         dispatch_async(dispatch_get_main_queue(), ^{ completion(status, nil); });
     });
 }
 
-#pragma mark - 网络（ephemeral session，照 WXRepAI 的 requestJSON）
+#pragma mark - 网络（复用 ephemeral session）
 
 - (NSError *)errorWithCode:(NSInteger)code message:(NSString *)message {
     return [self errorWithCode:code message:message status:0];
@@ -724,6 +832,14 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
               body:(NSDictionary *)body
            attempt:(NSInteger)attempt
         completion:(void (^)(NSDictionary *result, NSError *error))completion {
+    [self requestMethod:@"POST" path:path body:body attempt:attempt completion:completion];
+}
+
+- (void)requestMethod:(NSString *)method
+                 path:(NSString *)path
+                 body:(NSDictionary *)body
+              attempt:(NSInteger)attempt
+           completion:(void (^)(NSDictionary *result, NSError *error))completion {
     void (^reply)(NSDictionary *, NSError *) = ^(NSDictionary *result, NSError *error) {
         if (!completion) return;
         if ([NSThread isMainThread]) completion(result, error);
@@ -732,38 +848,33 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     NSString *key = [self repKey];
     if (!key.length) { reply(nil, [self errorWithCode:1 message:@"未配置同步密钥，请在工作台设置"]); return; }
     NSString *base = self.baseURL ?: @"";
-    NSURL *url = [NSURL URLWithString:[base stringByAppendingString:path]];
+    NSURL *url = [NSURL URLWithString:[base stringByAppendingString:path ?: @""]];
     if (!url || ![url.scheme.lowercaseString isEqualToString:@"https"]) {
         reply(nil, [self errorWithCode:2 message:@"同步地址无效，需使用 HTTPS"]); return;
     }
-    NSError *jsonError = nil;
-    NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&jsonError];
-    if (!payload || jsonError) { reply(nil, [self errorWithCode:3 message:@"请求序列化失败"]); return; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:kWXSyncTimeout];
-    request.HTTPMethod = @"POST";
-    request.HTTPBody = payload;
-    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    request.HTTPMethod = method ?: @"POST";
+    if ([request.HTTPMethod isEqualToString:@"POST"]) {
+        NSError *jsonError = nil;
+        NSData *payload = [NSJSONSerialization dataWithJSONObject:(body ?: @{}) options:0 error:&jsonError];
+        if (!payload || jsonError) { reply(nil, [self errorWithCode:3 message:@"请求序列化失败"]); return; }
+        request.HTTPBody = payload;
+        [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    }
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     [request setValue:key forHTTPHeaderField:@"X-Rep-Key"];
 
-    NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
-    config.timeoutIntervalForResource = kWXSyncTimeout;
-    config.HTTPCookieStorage = nil;
-    config.URLCredentialStorage = nil;
-    NSURLSession *session = [NSURLSession sessionWithConfiguration:config
-        delegate:[WXSyncRedirectPolicy new] delegateQueue:nil];
     __weak typeof(self) weakSelf = self;
-    NSURLSessionDataTask *task = [session dataTaskWithRequest:request
+    NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) { reply(nil, [self errorWithCode:4 message:@"同步服务已释放"]); return; }
         if (error) {
-            // 网络错误重试一次（401/403 不适用，这里 error 不是 HTTP 状态，不区分）。
             if (attempt == 0) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                                self.queue, ^{
-                    [self postToPath:path body:body attempt:1 completion:completion];
+                    [self requestMethod:method path:path body:body attempt:1 completion:completion];
                 });
                 return;
             }
@@ -776,39 +887,50 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
         NSInteger status = http.statusCode;
         if (!http || status < 200 || status >= 300) {
-            // 401/403 是鉴权问题、409 是业务冲突（码/专链已属于另一客户），重试无意义。
-            if (attempt == 0 && status != 401 && status != 403 && status != 409) {
+            if (attempt == 0 && status != 401 && status != 403 && status != 409 && status != 400) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                                self.queue, ^{
-                    [self postToPath:path body:body attempt:1 completion:completion];
+                    [self requestMethod:method path:path body:body attempt:1 completion:completion];
                 });
                 return;
             }
+            NSString *serverErr = nil;
+            if (data.length > 0) {
+                id errJson = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+                if ([errJson isKindOfClass:[NSDictionary class]] && [errJson[@"error"] isKindOfClass:[NSString class]]) {
+                    serverErr = errJson[@"error"];
+                }
+            }
             NSString *message = status == 401 || status == 403 ? @"同步密钥无效或无权限（请检查密钥）"
-                : status == 409 ? @"该码/专链已属于另一客户"
-                : [NSString stringWithFormat:@"后端返回 HTTP %ld", (long)status];
+                : status == 409 ? (serverErr.length ? serverErr : @"存在业务冲突（码/专链或账号状态冲突）")
+                : [NSString stringWithFormat:@"后端返回 HTTP %ld%@", (long)status, serverErr.length ? [@" · " stringByAppendingString:serverErr] : @""];
             reply(nil, [self errorWithCode:6 message:message status:status]);
             return;
         }
         id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-        NSDictionary *result = [json isKindOfClass:[NSDictionary class]] ? json : @{};
+        NSDictionary *result = [json isKindOfClass:[NSDictionary class]] ? json : nil;
+        BOOL validSchema = result != nil && ([result[@"ok"] boolValue] ||
+            result[@"accepted"] != nil || result[@"failed"] != nil ||
+            result[@"events"] != nil || result[@"token"] != nil || result[@"link"] != nil);
+        if (!validSchema) {
+            if (attempt == 0) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                               self.queue, ^{
+                    [self requestMethod:method path:path body:body attempt:1 completion:completion];
+                });
+                return;
+            }
+            reply(nil, [self errorWithCode:10 message:@"同步响应格式异常（请检查网络/域名代理）" status:status]);
+            return;
+        }
         [self cacheRepInfoFromResult:result];
         reply(result, nil);
     }];
     [task resume];
-    [session finishTasksAndInvalidate];
 }
 
-#pragma mark - 分批推事件（M1/M2，内部用）
+#pragma mark - 分批推事件（M1/M2）
 
-/// 把事件按 WXSyncBatchSize 分批、顺序发送；每批按后端 failed 列表只删已接受的
-/// （removeAcceptedFromOutbox=YES 时删 outbox 里对应的已接受事件）。
-/// L-N3：failed 里 reason 为 over_limit 的条目是永久性校验失败（单笔超 100000），
-/// 直接从 outbox 丢弃、不再无限重试，并记数到 state 供工作台提示；
-/// 其他 reason 的失败仍留在 outbox 下次重试。完成时回调
-/// (已接受条数, 可重试失败条数, 丢弃的超限条数, 首个错误)。
-/// 整批网络失败不删任何事件。注意：只有 removeAcceptedFromOutbox=YES 时才删
-/// outbox（全量重推不走 outbox，不过限丢弃只影响积压通道）。
 - (void)sendEventBatches:(NSArray<NSArray<NSDictionary *> *> *)batches
                    repID:(NSString *)repID
     removeAcceptedFromOutbox:(BOOL)removeFromOutbox
@@ -843,21 +965,22 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) { reply(acceptedTotal, failedTotal, droppedTotal, firstError); return; }
             if (!error) {
-                NSSet *failedIDs = [strongSelf failedRecordIDsInResult:result batch:batch];
-                NSSet *permanentIDs = [strongSelf permanentFailedRecordIDsInResult:result];
-                // 永久失败不计入可重试失败，也不触发 firstError（否则 lastSyncAt
-                // 永远不更新，正是 L-N3 毒批次的症状）；只计入丢弃数。
-                NSUInteger retryableFailed = failedIDs.count - permanentIDs.count;
-                acceptedTotal += batch.count - failedIDs.count;
+                NSSet *failedTuples = [strongSelf failedTupleKeysInResult:result batch:batch];
+                NSSet *permanentTuples = [strongSelf permanentFailedTupleKeysInResult:result batch:batch];
+                NSUInteger retryableFailed = failedTuples.count >= permanentTuples.count
+                    ? (failedTuples.count - permanentTuples.count) : 0;
+                NSUInteger acceptedInBatch = batch.count >= failedTuples.count
+                    ? (batch.count - failedTuples.count) : 0;
+                acceptedTotal += acceptedInBatch;
                 failedTotal += retryableFailed;
-                droppedTotal += permanentIDs.count;
-                if (removeFromOutbox && (failedIDs.count < batch.count || permanentIDs.count > 0)) {
+                droppedTotal += permanentTuples.count;
+                if (removeFromOutbox && (failedTuples.count < batch.count || permanentTuples.count > 0)) {
                     dispatch_async(strongSelf.queue, ^{
-                        [strongSelf removeAcceptedEvents_unlocked:batch failedIDs:failedIDs];
-                        NSUInteger dropped = [strongSelf removePermanentFailedEvents_unlocked:batch permanentIDs:permanentIDs];
+                        [strongSelf removeAcceptedEvents_unlocked:batch failedTuples:failedTuples];
+                        NSUInteger dropped = [strongSelf removePermanentFailedEvents_unlocked:batch permanentTuples:permanentTuples];
                         if (dropped > 0) {
                             [strongSelf recordOverLimitDropped_unlocked:dropped];
-                            NSLog(@"[WeChatPoints] dropped %lu over-limit events from outbox (permanent failure, will not retry)", (unsigned long)dropped);
+                            NSLog(@"[WeChatPoints] dropped %lu over-limit events from outbox", (unsigned long)dropped);
                         }
                     });
                 }
@@ -865,8 +988,17 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
                     firstError = [strongSelf errorWithCode:8 message:@"部分事件未被后端接受，已留在 outbox 下次重试"];
                 }
             } else {
-                failedTotal += batch.count;
+                NSInteger httpStatus = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
                 if (!firstError) firstError = error;
+                if (httpStatus == 401 || httpStatus == 403) {
+                    // 鉴权失败直接熔断剩余批次
+                    for (NSUInteger rem = index - 1; rem < batches.count; rem++) {
+                        failedTotal += batches[rem].count;
+                    }
+                    index = batches.count;
+                } else {
+                    failedTotal += batch.count;
+                }
                 NSLog(@"[WeChatPoints] sync batch failed (%lu events kept in outbox): %@",
                       (unsigned long)batch.count, error.localizedDescription);
             }
@@ -903,14 +1035,12 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(@{}, nil); });
         return;
     }
-    // 先写 outbox 再推：本机崩溃/断网也不会丢事件。
     dispatch_async(self.queue, ^{
         [self enqueueEvents_unlocked:clean];
         NSString *repID = [self repID_unlocked];
         NSArray *batches = [self batchesOfEvents:clean];
         [self sendEventBatches:batches repID:repID removeAcceptedFromOutbox:YES
             completion:^(NSUInteger accepted, NSUInteger failed, NSUInteger overLimitDropped, NSError *firstError) {
-            // L3：事件积压清空后才更新 lastSyncAt（在 _queue 上排队检查）。
             [self markSyncedNowIfEventsClear];
             if (completion) {
                 completion(@{ @"accepted": @(accepted), @"failed": @(failed), @"overLimitDropped": @(overLimitDropped) }, firstError);
@@ -933,29 +1063,28 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     NSDictionary *entry = @{
         @"code_hash": codeHash,
         @"wxid": wxid,
-        // 后端只收整数秒；timeIntervalSince1970 是小数，直接发会被后端以 400 拒绝。
         @"expires_at": @((long long)[expiresAt timeIntervalSince1970])
     };
-    NSString *repID = [self repID];
-    NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
-    [body addEntriesFromDictionary:entry];
-    [self postToPath:@"/sync/claim-code" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
-        if (error) {
-            NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
-            if (status == 409) {
-                // 该码已属于另一客户：不进重试队列（同一哈希会无限重试），也不悄悄
-                // 换新码重推（弹窗已展示的旧码会对不上）；记入待补发队列，工作台
-                // “待补发认领码”行会列出该客户，老板点进去补发新码。
-                [[WXPointsStore sharedStore] markClaimCodePendingForWxid:wxid];
-                NSLog(@"[WeChatPoints] claim code 409 (belongs to another customer), marked pending for resend: %@", wxid);
-            } else {
-                // 失败不影响已生成的码：记日志，进 outbox 待推队列，下次 syncNow 补推。
-                NSLog(@"[WeChatPoints] claim code sync failed, queued for next sync: %@", error.localizedDescription);
-                dispatch_async(self.queue, ^{ [self enqueueClaimCode_unlocked:entry]; });
+    dispatch_async(self.queue, ^{
+        NSString *repID = [self repID_unlocked];
+        NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
+        [body addEntriesFromDictionary:entry];
+        [self postToPath:@"/sync/claim-code" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
+            if (error) {
+                NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
+                if (status == 409) {
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                        [[WXPointsStore sharedStore] markClaimCodePendingForWxid:wxid];
+                    });
+                    NSLog(@"[WeChatPoints] claim code 409, marked pending for resend");
+                } else {
+                    NSLog(@"[WeChatPoints] claim code sync failed, queued for next sync: %@", error.localizedDescription);
+                    dispatch_async(self.queue, ^{ [self enqueueClaimCode_unlocked:entry]; });
+                }
             }
-        }
-        if (completion) completion(result, error);
-    }];
+            if (completion) completion(result, error);
+        }];
+    });
 }
 
 #pragma mark - 专链（#会员）
@@ -979,23 +1108,19 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         return;
     }
     NSString *customer = [[WXPointsStore sharedStore] resolvedWxidForWxid:wxid] ?: wxid;
-    // 本地有该客户的专链 token 则直接用，不再向后端申请。
     NSString *token = [[WXPointsStore sharedStore] memberLinkTokenForWxid:customer];
     NSString *localLink = [self memberLinkURLForToken:token];
     if (localLink) { reply(localLink, nil); return; }
-    // 没有则向后端申请：body 只有 {wxid}，鉴权只走 Header X-Rep-Key。
     [self postToPath:@"/sync/link" body:@{ @"wxid": customer } attempt:0
         completion:^(NSDictionary *result, NSError *error) {
         if (error) { reply(nil, error); return; }
         NSString *newToken = result[@"token"];
-        NSString *link = result[@"link"];
+        NSString *link = nil;
         if ([newToken isKindOfClass:[NSString class]] && newToken.length > 0) {
-            // 后端发的 token 存本地客户记录（与认领码同类数据放一起），明文不记日志。
-            [[WXPointsStore sharedStore] setMemberLinkToken:newToken forWxid:customer
-                createdAt:[NSDate date]];
-            if (![link isKindOfClass:[NSString class]] || link.length == 0) {
-                link = [self memberLinkURLForToken:newToken];
-            }
+            [[WXPointsStore sharedStore] setMemberLinkToken:newToken forWxid:customer createdAt:[NSDate date]];
+            link = [self memberLinkURLForToken:newToken];
+        } else if ([result[@"link"] isKindOfClass:[NSString class]]) {
+            link = result[@"link"];
         }
         if ([link isKindOfClass:[NSString class]] && link.length > 0) reply(link, nil);
         else reply(nil, [self errorWithCode:9 message:@"后端未返回专链"]);
@@ -1014,7 +1139,6 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     [self pushMemberLinkForWxid:customer attempt:0 completion:completion];
 }
 
-/// 推送模式：body {wxid, token_hash, created_at}。409 时重新生成一个 token 再推一次。
 - (void)pushMemberLinkForWxid:(NSString *)wxid
                       attempt:(NSInteger)attempt
                    completion:(void (^)(NSDictionary *, NSError *))completion {
@@ -1034,34 +1158,37 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         @"token_hash": tokenHash ?: @"",
         @"created_at": @((long long)[createdAt timeIntervalSince1970])
     };
-    NSString *repID = [self repID];
-    NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
-    [body addEntriesFromDictionary:entry];
-    __weak typeof(self) weakSelf = self;
-    [self postToPath:@"/sync/link" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) {
-            if (completion) completion(nil, [self errorWithCode:4 message:@"同步服务已释放"]);
-            return;
-        }
-        if (error) {
-            NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
-            if (status == 409 && attempt == 0) {
-                // 该 token 属于另一客户（随机串几乎不可能发生）：重新生成再推一次。
-                NSLog(@"[WeChatPoints] member link 409, regenerating token and retrying once: %@", wxid);
-                [store generateMemberLinkTokenForWxid:wxid];
-                [self pushMemberLinkForWxid:wxid attempt:1 completion:completion];
+    dispatch_async(self.queue, ^{
+        NSString *repID = [self repID_unlocked];
+        NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
+        [body addEntriesFromDictionary:entry];
+        __weak typeof(self) weakSelf = self;
+        [self postToPath:@"/sync/link" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) {
+                if (completion) completion(nil, [self errorWithCode:4 message:@"同步服务已释放"]);
                 return;
             }
-            NSLog(@"[WeChatPoints] member link sync failed, queued for next sync: %@", error.localizedDescription);
-            dispatch_async(self.queue, ^{ [self enqueueLink_unlocked:entry]; });
-        } else {
-            dispatch_async(self.queue, ^{
-                [self removeLinksForWxids_unlocked:[NSSet setWithObject:wxid]];
-            });
-        }
-        if (completion) completion(result, error);
-    }];
+            if (error) {
+                NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
+                if (status == 409 && attempt == 0) {
+                    NSLog(@"[WeChatPoints] member link 409, regenerating token and retrying once");
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                        [[WXPointsStore sharedStore] generateMemberLinkTokenForWxid:wxid];
+                        [self pushMemberLinkForWxid:wxid attempt:1 completion:completion];
+                    });
+                    return;
+                }
+                NSLog(@"[WeChatPoints] member link sync failed, queued for next sync: %@", error.localizedDescription);
+                dispatch_async(self.queue, ^{ [self enqueueLink_unlocked:entry]; });
+            } else {
+                dispatch_async(self.queue, ^{
+                    [self removeLinksForWxids_unlocked:[NSSet setWithObject:wxid]];
+                });
+            }
+            if (completion) completion(result, error);
+        }];
+    });
 }
 
 #pragma mark - 合并（H5）
@@ -1077,23 +1204,28 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         return;
     }
     NSDictionary *entry = @{ @"source_wxid": sourceWxid, @"target_wxid": targetWxid };
-    // 先记入 outbox 再推：失败稍后重试，不静默丢弃。
-    dispatch_async(self.queue, ^{ [self enqueueMerge_unlocked:entry]; });
-    NSString *repID = [self repID];
-    NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
-    [body addEntriesFromDictionary:entry];
-    [self postToPath:@"/sync/merge" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
-        if (!error) {
-            dispatch_async(self.queue, ^{ [self removeMerges_unlocked:@[entry]]; });
-            [self markSyncedNowIfEventsClear];
-        } else {
-            NSLog(@"[WeChatPoints] merge sync failed, kept in outbox: %@", error.localizedDescription);
-        }
-        if (completion) completion(result, error);
-    }];
+    dispatch_async(self.queue, ^{
+        [self enqueueMerge_unlocked:entry];
+        NSString *repID = [self repID_unlocked];
+        NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
+        [body addEntriesFromDictionary:entry];
+        [self postToPath:@"/sync/merge" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
+            if (!error) {
+                dispatch_async(self.queue, ^{ [self removeMerges_unlocked:@[entry]]; });
+                [self markSyncedNowIfEventsClear];
+            } else {
+                NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
+                if (status == 409) {
+                    dispatch_async(self.queue, ^{ [self removeMerges_unlocked:@[entry]]; });
+                }
+                NSLog(@"[WeChatPoints] merge sync failed (%@)", error.localizedDescription);
+            }
+            if (completion) completion(result, error);
+        }];
+    });
 }
 
-#pragma mark - 全量推送（syncNow，M1/M2/M11/L3/L6）
+#pragma mark - 全量推送（syncNow）
 
 - (void)syncNowWithCompletion:(void (^)(BOOL, NSError *))completion {
     [self syncNowWithDetailedCompletion:^(NSDictionary *result, NSError *error) {
@@ -1105,30 +1237,52 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
 }
 
 - (void)syncNowWithDetailedCompletion:(void (^)(NSDictionary *, NSError *))completion {
-    void (^reply)(NSDictionary *, NSError *) = ^(NSDictionary *result, NSError *error) {
-        if (!completion) return;
-        if ([NSThread isMainThread]) completion(result, error);
-        else dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
+    void (^notifyWaiters)(NSDictionary *, NSError *) = ^(NSDictionary *result, NSError *error) {
+        dispatch_async(self.queue, ^{
+            NSArray *waiters = [self.syncWaiters copy];
+            [self.syncWaiters removeAllObjects];
+            self.syncInFlight = NO;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                for (void (^cb)(NSDictionary *, NSError *) in waiters) cb(result, error);
+            });
+        });
     };
     dispatch_async(self.queue, ^{
-        // L6：先归档超限 / 过期事件，再推剩下的。
+        if (completion) [self.syncWaiters addObject:[completion copy]];
+        if (self.syncInFlight) return;
+        self.syncInFlight = YES;
+
         [self pruneOutboxIfNeeded_unlocked];
         NSDictionary *outbox = [self loadOutbox_unlocked];
         NSArray *events = [outbox[@"events"] copy] ?: @[];
         NSArray *codes = [outbox[@"claimCodes"] copy] ?: @[];
         NSArray *links = [outbox[@"links"] copy] ?: @[];
         NSArray *merges = [outbox[@"merges"] copy] ?: @[];
+        NSString *repID = [self repID_unlocked];
+
+        // 空积压时发一次空心心跳验证连接并刷新 rep 身份
         if (events.count == 0 && codes.count == 0 && links.count == 0 && merges.count == 0) {
-            [self markSyncedNow_unlocked];
-            reply(@{ @"eventsOK": @YES, @"mergesOK": @YES, @"eventsFailed": @0,
-                     @"claimCodesPending": @0, @"claimCodesFailed": @0,
-                     @"linksPending": @0, @"linksFailed": @0, @"mergesPending": @0,
-                     // L-N3：即使 outbox 为空，之前自动推送时丢弃的超限事件也要报出来，
-                     // 否则老板永远看不到那句提示。
-                     @"eventsOverLimitDropped": @([[self loadState_unlocked][@"overLimitDropped"] unsignedIntegerValue]) }, nil);
+            [self postToPath:@"/sync" body:@{ @"rep_id": repID ?: @"unknown", @"events": @[] } attempt:0
+                  completion:^(NSDictionary *hbResult, NSError *hbError) {
+                dispatch_async(self.queue, ^{
+                    NSDictionary *state = [self loadState_unlocked];
+                    if (!hbError) [self markSyncedNow_unlocked];
+                    notifyWaiters(@{
+                        @"eventsOK": @(!hbError),
+                        @"mergesOK": @(!hbError),
+                        @"eventsFailed": @0,
+                        @"claimCodesPending": @0,
+                        @"claimCodesFailed": @0,
+                        @"linksPending": @0,
+                        @"linksFailed": @0,
+                        @"mergesPending": @0,
+                        @"eventsOverLimitDropped": @([state[@"overLimitDropped"] unsignedIntegerValue])
+                    }, hbError);
+                });
+            }];
             return;
         }
-        NSString *repID = [self repID_unlocked];
+
         __block NSError *firstError = nil;
         __block NSUInteger eventsFailed = 0;
         __block BOOL eventsOK = YES;
@@ -1137,15 +1291,13 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         __block NSUInteger linksFailed = 0;
         __weak typeof(self) weakSelf = self;
 
-        // 全部通道跑完后结算：L3 只在事件与合并积压清空后更新 lastSyncAt；
-        // 认领码 / 专链失败不阻止更新（M11）。
         void (^finish)(void) = ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) {
-                reply(@{ @"eventsOK": @NO, @"mergesOK": @NO, @"eventsFailed": @(eventsFailed),
-                         @"claimCodesPending": @0, @"claimCodesFailed": @(codesFailed),
-                         @"linksPending": @0, @"linksFailed": @(linksFailed),
-                         @"mergesPending": @(merges.count), @"eventsOverLimitDropped": @0 }, firstError);
+                notifyWaiters(@{ @"eventsOK": @NO, @"mergesOK": @NO, @"eventsFailed": @(eventsFailed),
+                                 @"claimCodesPending": @0, @"claimCodesFailed": @(codesFailed),
+                                 @"linksPending": @0, @"linksFailed": @(linksFailed),
+                                 @"mergesPending": @(merges.count), @"eventsOverLimitDropped": @0 }, firstError);
                 return;
             }
             dispatch_async(self.queue, ^{
@@ -1153,25 +1305,27 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
                 NSUInteger codesPending = [remaining[@"claimCodes"] count];
                 NSUInteger linksPending = [remaining[@"links"] count];
                 NSUInteger mergesPending = [remaining[@"merges"] count];
-                if ([remaining[@"events"] count] == 0 && mergesPending == 0) {
+                if ([remaining[@"events"] count] == 0 && mergesPending == 0 && !firstError) {
                     [self markSyncedNow_unlocked];
                 }
-                reply(@{ @"eventsOK": @(eventsOK), @"mergesOK": @(mergesOK),
-                         @"eventsFailed": @(eventsFailed),
-                         @"claimCodesPending": @(codesPending), @"claimCodesFailed": @(codesFailed),
-                         @"linksPending": @(linksPending), @"linksFailed": @(linksFailed),
-                         @"mergesPending": @(mergesPending),
-                         // L-N3：未确认的超限丢弃总数（含本次与之前自动推送时丢的），
-                         // 工作台提示后调用 clearOverLimitDroppedCount 确认清零。
-                         @"eventsOverLimitDropped": @([[self loadState_unlocked][@"overLimitDropped"] unsignedIntegerValue]) }, firstError);
+                NSDictionary *summary = @{
+                    @"eventsOK": @(eventsOK),
+                    @"mergesOK": @(mergesOK),
+                    @"eventsFailed": @(eventsFailed),
+                    @"claimCodesPending": @(codesPending),
+                    @"claimCodesFailed": @(codesFailed),
+                    @"linksPending": @(linksPending),
+                    @"linksFailed": @(linksFailed),
+                    @"mergesPending": @(mergesPending),
+                    @"eventsOverLimitDropped": @([[self loadState_unlocked][@"overLimitDropped"] unsignedIntegerValue])
+                };
+                notifyWaiters(summary, firstError);
             });
         };
 
-        // 通道 4：专链逐条推，成败独立。
         void (^runLinks)(void) = ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self) { finish(); return; }
-            if (links.count == 0) { finish(); return; }
+            if (!self || links.count == 0) { finish(); return; }
             __block NSUInteger linksRemaining = links.count;
             for (NSDictionary *entry in links) {
                 NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
@@ -1183,21 +1337,19 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
                             [strongSelf removeLinksForWxids_unlocked:[NSSet setWithObject:entry[@"wxid"]]];
                         });
                     } else {
-                        // 409：该 token 属于另一客户——本地换一个新 token，旧条目删掉、
-                        // 新条目进队列下次再推，不在这里无限重试。
                         NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
                         if (status == 409) {
-                            [[WXPointsStore sharedStore] generateMemberLinkTokenForWxid:entry[@"wxid"]];
                             dispatch_async(strongSelf.queue, ^{
                                 [strongSelf removeLinksForWxids_unlocked:[NSSet setWithObject:entry[@"wxid"]]];
-                                NSString *newToken = [[WXPointsStore sharedStore] memberLinkTokenForWxid:entry[@"wxid"]];
+                                NSString *newToken = [[WXPointsStore sharedStore] generateMemberLinkTokenForWxid:entry[@"wxid"]];
                                 NSString *newHash = [[strongSelf class] sha256HexString:newToken] ?: @"";
-                                NSDictionary *newEntry = @{
-                                    @"wxid": entry[@"wxid"],
-                                    @"token_hash": newHash,
-                                    @"created_at": @((long long)[[NSDate date] timeIntervalSince1970])
-                                };
-                                [strongSelf enqueueLink_unlocked:newEntry];
+                                if (newHash.length > 0) {
+                                    [strongSelf enqueueLink_unlocked:@{
+                                        @"wxid": entry[@"wxid"],
+                                        @"token_hash": newHash,
+                                        @"created_at": @((long long)[[NSDate date] timeIntervalSince1970])
+                                    }];
+                                }
                             });
                         }
                         linksFailed++;
@@ -1207,14 +1359,11 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
             }
         };
 
-        // 通道 3：认领码逐条推，成败独立；失败只记数、不进 firstError（M11）。
         void (^runCodes)(void) = ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self) { finish(); return; }
-            if (codes.count == 0) { runLinks(); return; }
+            if (!self || codes.count == 0) { runLinks(); return; }
             __block NSUInteger codesRemaining = codes.count;
             for (NSDictionary *entry in codes) {
-                // 旧版 outbox 里存的 expires_at 可能是小数，发送前统一取整，否则后端 400。
                 NSMutableDictionary *fixedEntry = [entry mutableCopy];
                 fixedEntry[@"expires_at"] = @([entry[@"expires_at"] longLongValue]);
                 NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
@@ -1226,9 +1375,6 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
                             [strongSelf removeClaimCodesForWxids_unlocked:[NSSet setWithObject:entry[@"wxid"]]];
                         });
                     } else {
-                        // 409 的码已属于另一客户：不再反复推同一哈希，删掉旧条目，
-                        // 记入待补发队列（工作台“待补发认领码”行列出该客户，老板点
-                        // 进去补发新码）；换新码重推由认领码补发入口触发，不悄悄重推。
                         NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
                         if (status == 409) {
                             dispatch_async(strongSelf.queue, ^{
@@ -1243,39 +1389,54 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
             }
         };
 
-        // 通道 2：合并逐条推；失败留在 outbox，计入整体失败。
+        // 通道 2：严格顺序执行 merges（FIFO），若通道 1 有失败事件则跳过合并，防止乱序
         void (^runMerges)(void) = ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self) { finish(); return; }
-            if (merges.count == 0) { runCodes(); return; }
-            __block NSUInteger mergesRemaining = merges.count;
-            for (NSDictionary *entry in merges) {
+            if (!self || merges.count == 0) { runCodes(); return; }
+            if (!eventsOK) {
+                mergesOK = NO;
+                runCodes();
+                return;
+            }
+            __block NSUInteger mergeIdx = 0;
+            __block void (^stepMerge)(void);
+            stepMerge = ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf || mergeIdx >= merges.count) {
+                    stepMerge = nil;
+                    runCodes();
+                    return;
+                }
+                NSDictionary *entry = merges[mergeIdx++];
                 NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
                 [body addEntriesFromDictionary:entry];
-                [self postToPath:@"/sync/merge" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
-                    __strong typeof(weakSelf) strongSelf = weakSelf;
+                [strongSelf postToPath:@"/sync/merge" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
                     if (!error) {
                         dispatch_async(strongSelf.queue, ^{
                             [strongSelf removeMerges_unlocked:@[entry]];
                         });
                     } else {
+                        NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
+                        if (status == 409) {
+                            dispatch_async(strongSelf.queue, ^{
+                                [strongSelf removeMerges_unlocked:@[entry]];
+                            });
+                        }
                         mergesOK = NO;
                         if (!firstError) firstError = error;
                     }
-                    if (--mergesRemaining == 0) runCodes();
+                    stepMerge();
                 }];
-            }
+            };
+            stepMerge();
         };
 
-        // 通道 1：事件按 100 条一批顺序推（M2），按 failed 列表只删已接受的（M1）。
         if (events.count == 0) {
             runMerges();
         } else {
             NSArray *batches = [self batchesOfEvents:events];
             [self sendEventBatches:batches repID:repID removeAcceptedFromOutbox:YES
                 completion:^(NSUInteger accepted, NSUInteger failed, NSUInteger overLimitDropped, NSError *batchError) {
-                // L-N3：丢弃的超限条数已在 sendEventBatches 内记到 state，
-                // finish 时从 state 读未确认总数进 result，这里不用再传。
                 (void)overLimitDropped;
                 eventsFailed = failed;
                 if (batchError) {
@@ -1286,6 +1447,134 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
             }];
         }
     });
+}
+
+#pragma mark - 双向拉取（Pull）与完整双向同步
+
+- (void)pullCloudEventsWithCompletion:(void (^)(NSDictionary *, NSError *))completion {
+    void (^notifyWaiters)(NSDictionary *, NSError *) = ^(NSDictionary *result, NSError *error) {
+        dispatch_async(self.queue, ^{
+            NSArray *waiters = [self.pullWaiters copy];
+            [self.pullWaiters removeAllObjects];
+            self.pullInFlight = NO;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                for (void (^cb)(NSDictionary *, NSError *) in waiters) cb(result, error);
+            });
+        });
+    };
+    dispatch_async(self.queue, ^{
+        if (completion) [self.pullWaiters addObject:[completion copy]];
+        if (self.pullInFlight) return;
+        self.pullInFlight = YES;
+
+        NSString *repKey = [self repKey];
+        if (!repKey.length) {
+            notifyWaiters(@{ @"applied": @0, @"fetched": @0 }, [self errorWithCode:1 message:@"未配置同步密钥"]);
+            return;
+        }
+        NSString *scopeKey = [self pullCursorScopeKeyWithRepKey:repKey];
+        NSDictionary *state = [self loadState_unlocked];
+        NSDictionary *cursors = [state[@"pullCursors"] isKindOfClass:[NSDictionary class]] ? state[@"pullCursors"] : @{};
+        __block long long cursor = [cursors[scopeKey] longLongValue];
+        __block NSUInteger pages = 0;
+        __block NSUInteger totalFetched = 0;
+        __block NSUInteger totalApplied = 0;
+        __weak typeof(self) weakSelf = self;
+
+        __block void (^pullPage)(void);
+        pullPage = ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || pages >= 20) {
+                pullPage = nil;
+                notifyWaiters(@{ @"applied": @(totalApplied), @"fetched": @(totalFetched), @"since_id": @(cursor) }, nil);
+                return;
+            }
+            pages++;
+            NSString *path = [NSString stringWithFormat:@"/sync/pull?since_id=%lld&limit=100&scope=cloud", cursor];
+            [self requestMethod:@"GET" path:path body:nil attempt:0 completion:^(NSDictionary *result, NSError *error) {
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) {
+                    pullPage = nil;
+                    notifyWaiters(nil, error);
+                    return;
+                }
+                if (error) {
+                    pullPage = nil;
+                    notifyWaiters(@{ @"applied": @(totalApplied), @"fetched": @(totalFetched), @"since_id": @(cursor) }, error);
+                    return;
+                }
+                NSArray *events = [result[@"events"] isKindOfClass:[NSArray class]] ? result[@"events"] : @[];
+                totalFetched += events.count;
+                NSUInteger applied = 0;
+                if (events.count > 0) {
+                    applied = [[WXPointsStore sharedStore] applyCloudEvents:events];
+                    totalApplied += applied;
+                }
+                long long nextCursor = [result[@"next_since_id"] longLongValue];
+                BOOL hasMore = [result[@"has_more"] boolValue];
+
+                dispatch_async(strongSelf.queue, ^{
+                    strongSelf.lastPullAttemptAt = [[NSDate date] timeIntervalSince1970];
+                    if (nextCursor > cursor) {
+                        cursor = nextCursor;
+                        NSMutableDictionary *st = [strongSelf loadState_unlocked];
+                        NSMutableDictionary *cMap = [st[@"pullCursors"] isKindOfClass:[NSDictionary class]]
+                            ? [st[@"pullCursors"] mutableCopy] : [NSMutableDictionary dictionary];
+                        cMap[scopeKey] = @(cursor);
+                        st[@"pullCursors"] = cMap;
+                        [strongSelf saveState_unlocked:st];
+                    }
+                    [strongSelf markPulledNow_unlocked];
+                    if (hasMore && nextCursor > 0 && pages < 20) {
+                        pullPage();
+                    } else {
+                        pullPage = nil;
+                        if (totalApplied > 0) {
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                [[NSNotificationCenter defaultCenter] postNotificationName:WXSyncDidCompletePullNotification
+                                    object:nil userInfo:@{ @"applied": @(totalApplied) }];
+                            });
+                        }
+                        notifyWaiters(@{ @"applied": @(totalApplied), @"fetched": @(totalFetched), @"since_id": @(cursor) }, nil);
+                    }
+                });
+            }];
+        };
+        pullPage();
+    });
+}
+
+- (void)pullCloudEventsIfNeededWithMinInterval:(NSTimeInterval)seconds
+                                    completion:(void (^)(NSDictionary *, NSError *))completion {
+    if (![self hasRepKey]) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(@{ @"applied": @0, @"skipped": @YES }, nil); });
+        return;
+    }
+    dispatch_async(self.queue, ^{
+        NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+        if (!self.pullInFlight && seconds > 0 && (now - self.lastPullAttemptAt) < seconds) {
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(@{ @"applied": @0, @"throttled": @YES }, nil); });
+            return;
+        }
+        [self pullCloudEventsWithCompletion:completion];
+    });
+}
+
+- (void)bidirectionalSyncWithCompletion:(void (^)(NSDictionary *, NSError *))completion {
+    [self syncNowWithDetailedCompletion:^(NSDictionary *pushResult, NSError *pushError) {
+        if (pushError) {
+            if (completion) completion(pushResult, pushError);
+            return;
+        }
+        [self pullCloudEventsWithCompletion:^(NSDictionary *pullResult, NSError *pullError) {
+            NSMutableDictionary *merged = [pushResult ? pushResult : @{} mutableCopy];
+            if (pullResult) {
+                merged[@"pulledApplied"] = pullResult[@"applied"] ?: @0;
+                merged[@"pulledFetched"] = pullResult[@"fetched"] ?: @0;
+            }
+            if (completion) completion([merged copy], pullError);
+        }];
+    }];
 }
 
 #pragma mark - 全量重推
@@ -1303,30 +1592,30 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
         if (![event[@"record_id"] isKindOfClass:[NSString class]]) continue;
         [clean addObject:event];
     }
-    // 先把待补发的认领码 / 专链 / 合并与积压事件按 syncNow 推掉（分开结算），
-    // 再重推本地全部记录。
     [self syncNowWithDetailedCompletion:^(NSDictionary *syncResult, NSError *syncError) {
         if (clean.count == 0) {
-            reply(@{ @"pushed": @0, @"failed": @0, @"total": @0,
-                     @"pendingEvents": @([syncResult[@"eventsFailed"] unsignedIntegerValue]),
-                     @"pendingClaimCodes": syncResult[@"claimCodesPending"] ?: @0,
-                     @"pendingLinks": syncResult[@"linksPending"] ?: @0,
-                     @"pendingMerges": syncResult[@"mergesPending"] ?: @0 }, syncError);
+            [self pullCloudEventsWithCompletion:^(NSDictionary *pullResult, NSError *pullError) {
+                reply(@{ @"pushed": @0, @"failed": @0, @"total": @0,
+                         @"pulledApplied": pullResult[@"applied"] ?: @0,
+                         @"pendingEvents": @([syncResult[@"eventsFailed"] unsignedIntegerValue]),
+                         @"pendingClaimCodes": syncResult[@"claimCodesPending"] ?: @0,
+                         @"pendingLinks": syncResult[@"linksPending"] ?: @0,
+                         @"pendingMerges": syncResult[@"mergesPending"] ?: @0 }, syncError ?: pullError);
+            }];
             return;
         }
         NSString *repID = [self repID];
         NSArray *batches = [self batchesOfEvents:clean];
-        // 重推不走 outbox：本地账本就是原件，失败只记数、不重复入队；
-        // 后端按 (record_id, kind) 去重，已同步过的不会重复记账。
         [self sendEventBatches:batches repID:repID removeAcceptedFromOutbox:NO
             completion:^(NSUInteger accepted, NSUInteger failed, NSUInteger overLimitDropped, NSError *firstError) {
-            // L-N3：全量重推不走 outbox，超限事件不丢弃、只记数；这里 failed
-            // 包含超限条数（它们确实没推上去），pendingEvents 只计可重试的。
-            reply(@{ @"pushed": @(accepted), @"failed": @(failed + overLimitDropped), @"total": @(clean.count),
-                     @"pendingEvents": @(failed),
-                     @"pendingClaimCodes": syncResult[@"claimCodesPending"] ?: @0,
-                     @"pendingLinks": syncResult[@"linksPending"] ?: @0,
-                     @"pendingMerges": syncResult[@"mergesPending"] ?: @0 }, firstError);
+            [self pullCloudEventsWithCompletion:^(NSDictionary *pullResult, NSError *pullError) {
+                reply(@{ @"pushed": @(accepted), @"failed": @(failed + overLimitDropped), @"total": @(clean.count),
+                         @"pulledApplied": pullResult[@"applied"] ?: @0,
+                         @"pendingEvents": @(failed),
+                         @"pendingClaimCodes": syncResult[@"claimCodesPending"] ?: @0,
+                         @"pendingLinks": syncResult[@"linksPending"] ?: @0,
+                         @"pendingMerges": syncResult[@"mergesPending"] ?: @0 }, firstError ?: pullError);
+            }];
         }];
     }];
 }

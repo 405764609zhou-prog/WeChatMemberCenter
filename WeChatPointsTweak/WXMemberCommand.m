@@ -30,8 +30,7 @@ static NSString *WXLeadingKeyword(NSString *body, WXSettings *settings) {
 
 BOOL WXRecognizesAccountingCommand(NSString *command, WXSettings *settings) {
     NSString *body = WXCommandBody(command, settings);
-    if (WXLeadingKeyword(body, settings).length) return YES;
-    return body.length && [body rangeOfString:@"^[0-9]" options:NSRegularExpressionSearch].location != NSNotFound;
+    return WXLeadingKeyword(body, settings).length > 0;
 }
 
 NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, NSString **problem) {
@@ -102,6 +101,10 @@ NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, 
     NSInteger meters = [kind isEqualToString:WXMemberPurchaseKind] ? amount : (actualReturn ? -amount : 0);
     NSInteger rate = referral ? settings.referralPointsPerPerson : 0;
     NSInteger delta = referral ? amount * rate : ((actualReturn || redeem) ? -amount : amount);
+    if (labs(delta) > 100000 || labs(meters) > 100000) {
+        if (problem) *problem = @"单笔积分或米数上限为 100000（防云端同步超限），大额订单请分多笔登记。";
+        return nil;
+    }
     NSDictionary *notes = @{ WXMemberPurchaseKind:settings.quickNotes.firstObject ?: @"正常采购",
         WXMemberReturnKind:@"退货扣减", WXMemberCreditKind:@"积分奖励", WXMemberReferralKind:@"推荐奖励",
         WXMemberRedemptionKind:@"礼品兑换" };

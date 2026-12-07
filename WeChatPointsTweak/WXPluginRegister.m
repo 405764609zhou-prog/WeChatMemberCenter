@@ -141,7 +141,7 @@ static BOOL gWxPluginRegistered = NO;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || !self.userClosed) return;   // 期间又有手动打开，别 pop
+        if (!self || !self.userClosed || self.presentedViewController) return;   // 期间又有打开或尚有弹窗，别 pop
         if (self.navigationController && self.navigationController.viewControllers.count > 1) {
             [self.navigationController popViewControllerAnimated:YES];   // 被 push 进插件栈
         } else if (self.navigationController && self.navigationController.presentingViewController) {

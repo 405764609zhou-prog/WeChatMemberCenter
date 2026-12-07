@@ -195,19 +195,25 @@ static NSString *WXNormalizeSecret(NSString *s) {
         self.store[@"secSalt"] = [[NSUUID UUID] UUIDString];
         self.store[@"secAnsHash"] = WXHashSecret(WXNormalizeSecret(answer), self.store[@"secSalt"]);
     }
-    // 备用码：存哈希
+    // 备用码：存哈希（统一去掉连字符与空格再哈希，兼容用户带或不带 "-" 输入）
     if (!preserve) {
         if (backupCode.length > 0) {
+            NSString *normBackup = [[WXNormalizeSecret(backupCode) stringByReplacingOccurrencesOfString:@"-" withString:@""]
+                stringByReplacingOccurrencesOfString:@" " withString:@""];
             self.store[@"bkSalt"] = [[NSUUID UUID] UUIDString];
-            self.store[@"bkHash"] = WXHashSecret(WXNormalizeSecret(backupCode), self.store[@"bkSalt"]);
+            self.store[@"bkHash"] = WXHashSecret(normBackup, self.store[@"bkSalt"]);
         } else {
             [self.store removeObjectsForKeys:@[@"bkSalt", @"bkHash"]];
         }
     } else if (backupCode.length > 0) {
+        NSString *normBackup = [[WXNormalizeSecret(backupCode) stringByReplacingOccurrencesOfString:@"-" withString:@""]
+            stringByReplacingOccurrencesOfString:@" " withString:@""];
         self.store[@"bkSalt"] = [[NSUUID UUID] UUIDString];
-        self.store[@"bkHash"] = WXHashSecret(WXNormalizeSecret(backupCode), self.store[@"bkSalt"]);
+        self.store[@"bkHash"] = WXHashSecret(normBackup, self.store[@"bkSalt"]);
     }
-    [self.store writeToFile:[self lockFilePath] atomically:YES];
+    if (![self.store writeToFile:[self lockFilePath] atomically:YES]) {
+        NSLog(@"[WeChatPoints] lock write failed");
+    }
 }
 
 - (void)setPassword:(NSString *)password
@@ -266,18 +272,24 @@ static NSString *WXNormalizeSecret(NSString *s) {
 
 - (BOOL)verifyBackupCode:(NSString *)code {
     if (!self.hasBackupCode) return NO;
-    NSString *got = WXHashSecret(WXNormalizeSecret(code), self.store[@"bkSalt"] ?: @"");
+    NSString *cleaned = [[WXNormalizeSecret(code) stringByReplacingOccurrencesOfString:@"-" withString:@""]
+        stringByReplacingOccurrencesOfString:@" " withString:@""];
+    NSString *got = WXHashSecret(cleaned, self.store[@"bkSalt"] ?: @"");
     return [got isEqualToString:self.store[@"bkHash"]];
 }
 
 - (BOOL)resetPassword:(NSString *)newPassword hint:(NSString *)hint {
     if (newPassword.length < 4) return NO;
+    NSDictionary *snapshot = [self.store copy];
     // 保留密保与备用码设置，只重置密码本体
     NSString *salt = [[NSUUID UUID] UUIDString];
     self.store[@"salt"] = salt;
     self.store[@"hash"] = WXHashSecret(newPassword, salt);
     if (hint) self.store[@"hint"] = hint;
-    [self.store writeToFile:[self lockFilePath] atomically:YES];
+    if (![self.store writeToFile:[self lockFilePath] atomically:YES]) {
+        [self.store setDictionary:snapshot];
+        return NO;
+    }
     return YES;
 }
 
@@ -330,10 +342,13 @@ static NSString *WXNormalizeSecret(NSString *s) {
         if ([self verifyPassword:pwd]) {
             if (completion) completion(YES);
         } else {
-            // 密码错误：留在原地重试，不关闭面板
+            // 密码错误：留在原地重试，提供取消入口
             UIAlertController *err = [UIAlertController alertControllerWithTitle:@"密码错误"
                                                                         message:@"请重新输入"
                                                                  preferredStyle:UIAlertControllerStyleAlert];
+            [err addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) {
+                if (completion) completion(NO);
+            }]];
             [err addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     [self verifyWithCompletion:completion];
@@ -371,7 +386,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
     }
     [menu addAction:[UIAlertAction actionWithTitle:@"查看兜底方法" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         UIAlertController *tip = [UIAlertController alertControllerWithTitle:@"兜底方法"
-                                                                    message:[NSString stringWithFormat:@"若密保和备用码都忘了，可用文件管理器删除：\n%@\n\n（只清密码，积分数据不受影响）", [self lockFilePath]]
+                                                                    message:@"若密保和备用码都忘了，可在文件管理器中定位微信容器的 Library/WeChatPoints 目录，删除其中的 wxlock.plist 文件即可重置密码。\n\n（只清密码，积分数据不受影响）"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [tip addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
             if (completion) completion(NO);

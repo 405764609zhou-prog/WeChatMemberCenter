@@ -1072,13 +1072,16 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
         return cell;
     }
-    [cell.contentView addSubview:field];
-    [NSLayoutConstraint activateConstraints:@[
-        [field.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
-        [field.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
-        [field.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:12],
-        [field.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-12],
-    ]];
+    if (field.superview != cell.contentView) {
+        [field removeFromSuperview];
+        [cell.contentView addSubview:field];
+        [NSLayoutConstraint activateConstraints:@[
+            [field.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+            [field.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+            [field.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:12],
+            [field.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-12],
+        ]];
+    }
     return cell;
 }
 
@@ -1202,7 +1205,20 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
                 return [self editorForTitle:@"运行诊断" sections:@[@"数据管理", @"操作日志"]];
             }]
         ];
-        return [[WXSettingsHubVC alloc] initWithTitle:@"会员设置" primary:primary support:support];
+        WXSettingsHubVC *hub = [[WXSettingsHubVC alloc] initWithTitle:@"会员设置" primary:primary support:support];
+        NSDictionary *stats = [[WXPointsStore sharedStore] statistics];
+        NSUInteger customers = [stats[@"customers"] unsignedIntegerValue];
+        NSInteger meters = [stats[@"totalMeters"] integerValue];
+        NSString *syncNote = [[WXSyncService sharedService] hasRepKey] ? @"云端双向已配置" : @"尚未配置同步密钥";
+        hub.headerTitle = [NSString stringWithFormat:@"%lu 位会员 · 累计 %ld 米",
+                           (unsigned long)customers, (long)meters];
+        hub.headerSubtitle = [NSString stringWithFormat:@"%@ · 点击下方模块管理通知、指令与备份", syncNote];
+        hub.headerIcon = @"crown.fill";
+        hub.headerAccent = [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1.0];
+        hub.primaryHeaderTitle = @"日常经营配置";
+        hub.supportHeaderTitle = @"同步、安全与系统诊断";
+        hub.supportFooterText = @"支持手机记账上传与商城兑换/奖励双向拉取；敏感操作受管理密码保护。";
+        return hub;
     }
     WXSettingsVC *panel = [[WXSettingsVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
     panel.customersOnly = customersOnly;
@@ -1332,7 +1348,10 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [self.collapsed removeAllObjects];
         if ([self.displayOrder containsObject:@"操作日志"]) [self reloadLogs];
         self.tableView.rowHeight = UITableViewAutomaticDimension;
-        self.tableView.estimatedRowHeight = 58;
+        self.tableView.estimatedRowHeight = 60;
+        if (@available(iOS 15.0, *)) {
+            self.tableView.sectionHeaderTopPadding = 12;
+        }
         return;
     }
 
@@ -1608,18 +1627,19 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if ([self.collapsed containsObject:@(real)]) return 0;
     switch (real) {
         case 0: return self.visibleSettingsSections.count ? 1 : 2;
-        case 1: return self.visibleSettingsSections.count ? 6 : 7;
+        case 1: return 6;
         case 2: return [self.settingsTitle isEqualToString:@"记账指令"] ? 9 : 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
             return [self.settingsTitle isEqualToString:@"客户通知"] ? 11 : 12;
         case 4: return self.cfg.customBlocks.count + 1;
         case 5: return self.cfg.levels.count + 3;   // 等级列表 + 添加 + 升级提醒模板 + 升级福利模板
-        case 6: return self.visibleSettingsSections.count ? 6 : 9;
+        case 6: return self.visibleSettingsSections.count ? 8 : 9;
         case 7:
             if (!self.visibleSettingsSections.count) return 12 + [WXPluginBridge extensionEntries].count;
             if ([self.settingsTitle isEqualToString:@"运行诊断"]) return 2;
             if ([self.settingsTitle isEqualToString:@"开发者工具"]) return 3 + [WXPluginBridge extensionEntries].count;
+            if ([self.settingsTitle isEqualToString:@"数据与安全"]) return 10;
             return 8;
         case 8: return [self customerList].count;          // 客户管理
         case 9:
@@ -1639,7 +1659,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         return [@[@0, @1, @2, @9, @7, @8, @3, @4, @5][row] integerValue];
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户称呼方式"]) return 50 + row;
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"]) return [@[@0,@12,@1,@3,@41,@13,@4,@10,@40,@5,@2][row] integerValue];
-    if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@2,@4,@5,@6,@3][row] integerValue];
+    if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@1,@7,@2,@4,@5,@6,@3][row] integerValue];
+    if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-3),@0,@1,@2,@3,@4,@5,@6,@7][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 11 : -1;
     if (section == 7 && [self.settingsTitle isEqualToString:@"开发者工具"]) return row + (row < 3 ? 8 : 9);
     return row;
@@ -1651,8 +1672,28 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if (!self.visibleSettingsSections.count || section >= (NSInteger)self.displayOrder.count) return nil;
     NSString *title = self.displayOrder[section];
     if ([self.settingsTitle isEqualToString:@"运行诊断"] && [title isEqualToString:@"数据管理"]) return @"系统状态";
+    if ([self.settingsTitle isEqualToString:@"数据与安全"]) {
+        if ([title isEqualToString:@"入口与安全"]) return @"安全密码与云端接入";
+        if ([title isEqualToString:@"数据管理"]) return @"双向同步、导出与备份";
+    }
     if ([title isEqualToString:self.settingsTitle] || [title isEqualToString:@"数据概览"]) return nil;
     return title;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if ([self.settingsTitle isEqualToString:@"数据与安全"]) {
+        NSString *secTitle = section < (NSInteger)self.displayOrder.count ? self.displayOrder[section] : @"";
+        if ([secTitle isEqualToString:@"入口与安全"]) {
+            return @"修改客户页网址、接口地址或密钥后，请使用下方「立即双向同步」核验连接状态。";
+        }
+        if ([secTitle isEqualToString:@"数据管理"]) {
+            return @"备份与清空只作用于本机账本，不会自动删除云端商城历史数据。";
+        }
+    }
+    if ([self.settingsTitle isEqualToString:@"记账指令"] && section == 1) {
+        return @"推荐开启「发送前拦截指令」与「自动填入客户通知」：发出的 # 指令不进客户聊天，通知自动进入输入框等你确认。";
+    }
+    return nil;
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
@@ -2007,7 +2048,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             [self setDetail:[NSString stringWithFormat:@"%ld 秒内", (long)self.cfg.duplicateWindowSeconds] forCell:cell];
         } else if (row == 7) {
             cell.textLabel.text = @"带单位的指令输入即处理";
-            [self setDetail:@"开启后重启微信。默认在点击发送时识别记账指令。" forCell:cell];
+            [self setDetail:@"开启后关闭设置页即生效，默认在点击发送时识别记账指令。" forCell:cell];
             UISwitch *sw = [[UISwitch alloc] init]; sw.on = self.cfg.inputReactive; sw.tag = 308;
             [self addSwitch:sw toCell:cell];
         } else {
@@ -2021,6 +2062,27 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         if (row == -1) {
             cell.textLabel.text = @"开发者工具";
             [self setDetail:@"对接快照和扩展接口" forCell:cell];
+            return cell;
+        }
+        if (row == -2) {
+            cell.textLabel.text = @"立即双向同步";
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            WXSyncService *sync = [WXSyncService sharedService];
+            NSDate *lastPull = [sync lastPullAt];
+            NSString *pullDesc = @"尚未拉取";
+            if ([lastPull isKindOfClass:[NSDate class]]) {
+                NSDateFormatter *df = [NSDateFormatter new];
+                df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+                df.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+                df.dateFormat = @"MM-dd HH:mm";
+                pullDesc = [NSString stringWithFormat:@"上次拉取 %@", [df stringFromDate:lastPull]];
+            }
+            [self setDetail:[NSString stringWithFormat:@"上传本地待传并拉取商城兑换/奖励（%@）", pullDesc] forCell:cell];
+            return cell;
+        }
+        if (row == -3) {
+            cell.textLabel.text = @"重置云端拉取游标";
+            [self setDetail:@"从头重新校对云端兑换与奖励事件（按记录 ID 自动去重，不重复扣分）" forCell:cell];
             return cell;
         }
         NSArray *titles = @[@"导出积分表（CSV）", @"导出完整报告（文本）", @"复制数据目录路径",
@@ -2256,19 +2318,24 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             if (![self.cfg save]) { self.cfg.showReferralCountInNotice = !sw.on; sw.on = !sw.on; }
             break;
         case 309: self.cfg.blockSpacing = sw.on; [self.cfg save]; break;
-        default:
-            if (sw.tag >= 400) {
-                NSUInteger idx = sw.tag - 400;
-                if (idx < self.cfg.customBlocks.count) {
-                    NSMutableArray *arr = [self.cfg.customBlocks mutableCopy];
-                    NSMutableDictionary *b = [arr[idx] mutableCopy];
-                    b[@"enabled"] = @(sw.on);
-                    arr[idx] = b;
-                    self.cfg.customBlocks = arr;
-                    [self.cfg save];
-                }
+        default: {
+            UIView *cursor = sw.superview;
+            while (cursor && ![cursor isKindOfClass:[UITableViewCell class]]) cursor = cursor.superview;
+            NSIndexPath *cellPath = [cursor isKindOfClass:[UITableViewCell class]]
+                ? [self.tableView indexPathForCell:(UITableViewCell *)cursor] : nil;
+            NSUInteger idx = (cellPath && [self realSectionForDisplay:cellPath.section] == 4)
+                ? (NSUInteger)cellPath.row
+                : (sw.tag >= 400 ? (NSUInteger)(sw.tag - 400) : NSNotFound);
+            if (idx < self.cfg.customBlocks.count) {
+                NSMutableArray *arr = [self.cfg.customBlocks mutableCopy];
+                NSMutableDictionary *b = [arr[idx] mutableCopy];
+                b[@"enabled"] = @(sw.on);
+                arr[idx] = b;
+                self.cfg.customBlocks = arr;
+                [self.cfg save];
             }
             break;
+        }
     }
 }
 
@@ -2356,6 +2423,8 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     }
     else if (sec == 7) {
         switch (row) {
+            case -3: [self confirmResetPullCursor]; break;
+            case -2: [self runBidirectionalSyncFromSettings]; break;
             case -1: [self.navigationController pushViewController:[[self class] editorForTitle:@"开发者工具"
                 sections:@[@"数据管理"]] animated:YES]; break;
             case 0: [self exportCSV]; break;
@@ -2444,61 +2513,67 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)editCustomMallURL {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客户页网址（#会员）"
-        message:@"#会员 发送的专链及认领码链接将使用此网址；留空则恢复默认。\n若未单独设置同步接口地址，接口也会自动跟随此网址。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"如 https://zyibo.cn 或 https://member-gift-center-2026.pages.dev";
-        tf.text = [WXSyncService currentMallURL];
-        tf.keyboardType = UIKeyboardTypeURL;
-        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    [self requirePasswordForAction:@"editSettings" then:^{
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客户页网址（#会员）"
+            message:@"#会员 发送的专链及认领码链接将使用此网址；留空则恢复默认。\n若未单独设置同步接口地址，接口也会自动跟随此网址。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = @"如 https://member-gift-center-2026.pages.dev";
+            tf.text = [WXSyncService currentMallURL];
+            tf.keyboardType = UIKeyboardTypeURL;
+            tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+        }];
+        __weak typeof(self) weakSelf = self;
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [WXSyncService setCustomMallURL:alert.textFields.firstObject.text];
+            [weakSelf.tableView reloadData];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
     }];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [WXSyncService setCustomMallURL:alert.textFields.firstObject.text];
-        [weakSelf.tableView reloadData];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)editCustomSyncAPIURL {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"同步接口地址"
-        message:@"数据同步与获取专链使用的后端地址（通常为 客户页网址 + /api/v1）；留空则自动跟随客户页网址。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"如 https://zyibo.cn/api/v1";
-        tf.text = [WXSyncService currentSyncAPIBaseURL];
-        tf.keyboardType = UIKeyboardTypeURL;
-        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    [self requirePasswordForAction:@"editSettings" then:^{
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"同步接口地址"
+            message:@"数据同步与获取专链使用的后端地址（通常为 客户页网址 + /api/v1）；留空则自动跟随客户页网址。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = @"如 https://member-gift-center-2026.pages.dev/api/v1";
+            tf.text = [WXSyncService currentSyncAPIBaseURL];
+            tf.keyboardType = UIKeyboardTypeURL;
+            tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+        }];
+        __weak typeof(self) weakSelf = self;
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [WXSyncService setCustomSyncAPIBaseURL:alert.textFields.firstObject.text];
+            [weakSelf.tableView reloadData];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
     }];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [WXSyncService setCustomSyncAPIBaseURL:alert.textFields.firstObject.text];
-        [weakSelf.tableView reloadData];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)editSyncRepKey {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置同步密钥"
-        message:@"请输入商城后端给本机分配的同步密钥，只保存在本机钥匙串中，不会上传或记录。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"同步密钥";
-        tf.secureTextEntry = YES;
+    [self requirePasswordForAction:@"editSettings" then:^{
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置同步密钥"
+            message:@"请输入商城后端给本机分配的同步密钥，只保存在本机钥匙串中，不会上传或记录。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = @"同步密钥";
+            tf.secureTextEntry = YES;
+        }];
+        __weak typeof(self) weakSelf = self;
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSString *key = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:
+                [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (key.length == 0) return;
+            [[WXSyncService sharedService] setRepKey:key];
+            [weakSelf.tableView reloadData];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
     }];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSString *key = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:
-            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (key.length == 0) return;
-        [[WXSyncService sharedService] setRepKey:key];
-        [weakSelf.tableView reloadData];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark - 密码保护范围 / 客户管理 / 模板恢复 / 日志清除
@@ -2640,7 +2715,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *name = [store aliasForWxid:wxid] ?: wxid;
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"删除客户"
-        message:[NSString stringWithFormat:@"确定删除「%@」吗？\n\n积分、米数、流水、备注会一起删除。\n删除前会自动备份，可在「数据管理 → 从备份恢复」找回。", name]
+        message:[NSString stringWithFormat:@"确定删除「%@」吗？\n\n本机的积分、米数、流水、备注和未发出的队列会一起删除（云端商城历史数据不会自动删除）。\n删除前会自动备份，可在「数据与安全 → 备份管理」找回。", name]
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [ac addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
@@ -2675,17 +2750,66 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     [self presentViewController:av animated:YES completion:nil];
 }
 
+- (void)runBidirectionalSyncFromSettings {
+    WXSyncService *sync = [WXSyncService sharedService];
+    if (![sync hasRepKey]) {
+        [self simpleAlert:@"请先在上方「同步密钥」里配置密钥后再同步。"];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [sync bidirectionalSyncWithCompletion:^(NSDictionary *result, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self reloadLogs];
+        [self.tableView reloadData];
+        BOOL eventsOK = [result[@"eventsOK"] boolValue] && [result[@"mergesOK"] boolValue];
+        BOOL pullOK = [result[@"pullOK"] boolValue];
+        NSUInteger pulled = [result[@"pulledCount"] unsignedIntegerValue];
+        NSString *msg = [NSString stringWithFormat:@"上传%@ · 拉取%@（本次新增入账 %lu 笔）%@",
+            eventsOK ? @"成功" : @"失败",
+            pullOK ? @"成功" : @"失败",
+            (unsigned long)pulled,
+            error.localizedDescription.length ? [NSString stringWithFormat:@"\n%@", error.localizedDescription] : @""];
+        [self simpleAlert:msg];
+    }];
+}
+
+- (void)confirmResetPullCursor {
+    [self requirePasswordForAction:@"editSettings" then:^{
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"重置云端拉取游标"
+            message:@"重置后，下次同步将从头核对商城兑换与奖励事件。本机已入账记录按唯一 ID 自动去重，不会重复扣分。\n\n确定重置吗？"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"确定重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            [[WXSyncService sharedService] resetPullCursor];
+            [self.tableView reloadData];
+            [self simpleAlert:@"已重置拉取游标，点击「立即双向同步」即可重新拉取。"];
+        }]];
+        [self presentViewController:ac animated:YES completion:nil];
+    }];
+}
+
 - (void)exportCSV {
     [self requirePasswordForAction:@"export" then:^{
-        NSString *p = [[WXPointsStore sharedStore] exportCSVPath];
-        [self shareFileAtPath:p];
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString *p = [[WXPointsStore sharedStore] exportCSVPath];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf shareFileAtPath:p];
+            });
+        });
     }];
 }
 
 - (void)exportText {
     [self requirePasswordForAction:@"export" then:^{
-        NSString *p = [[WXPointsStore sharedStore] exportTextPath];
-        [self shareFileAtPath:p];
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString *p = [[WXPointsStore sharedStore] exportTextPath];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf shareFileAtPath:p];
+            });
+        });
     }];
 }
 
@@ -2755,7 +2879,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)confirmClearData {
     [self requirePasswordForAction:@"clearData" then:^{
         UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"⚠️ 清空所有积分数据"
-                                                                    message:@"这会删除全部客户的积分、米数和流水。备份保存成功后才会清空。\n\n请输入「清空」二字确认："
+                                                                    message:@"这会删除本机全部客户的积分、米数和流水（不会删除云端商城历史数据，同时会清空待传队列并重置拉取游标）。备份保存成功后才会清空。\n\n请输入「清空」二字确认："
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"输入 清空"; }];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];

@@ -12,6 +12,10 @@ static NSString *WXNoticeLineWithCustomTitle(NSString *line, NSDictionary *value
 #import "WXPointsStore.h"
 #import "WXContactHelper.h"
 
+@interface WXSettings ()
+@property (nonatomic, strong) NSRecursiveLock *lock;
+@end
+
 @implementation WXSettings
 
 + (instancetype)shared {
@@ -23,6 +27,7 @@ static NSString *WXNoticeLineWithCustomTitle(NSString *line, NSDictionary *value
 
 - (instancetype)init {
     if (self = [super init]) {
+        _lock = [NSRecursiveLock new];
         [self load];
     }
     return self;
@@ -118,13 +123,17 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 }
 
 - (void)load {
+    [self.lock lock];
     NSDictionary *defs = [self defaults];
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:[self settingsPath]];
-    if (!d) d = @{};
+    BOOL hadSavedConfig = [d isKindOfClass:[NSDictionary class]] && d.count > 0;
+    if (![d isKindOfClass:[NSDictionary class]]) d = @{};
 
-    self.prefix              = d[@"prefix"]              ?: defs[@"prefix"];
-    self.addKeywords         = d[@"addKeywords"]         ?: defs[@"addKeywords"];
-    self.subKeywords         = d[@"subKeywords"]         ?: defs[@"subKeywords"];
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *rawPrefix = [d[@"prefix"] isKindOfClass:[NSString class]] ? [d[@"prefix"] stringByTrimmingCharactersInSet:ws] : @"";
+    self.prefix              = rawPrefix.length > 0 ? rawPrefix : defs[@"prefix"];
+    self.addKeywords         = [d[@"addKeywords"] isKindOfClass:[NSArray class]] ? d[@"addKeywords"] : defs[@"addKeywords"];
+    self.subKeywords         = [d[@"subKeywords"] isKindOfClass:[NSArray class]] ? d[@"subKeywords"] : defs[@"subKeywords"];
     NSArray *queries = [d[@"queryCommands"] isKindOfClass:NSArray.class] ? d[@"queryCommands"] : defs[@"queryCommands"];
     NSMutableArray *allowedQueries = [NSMutableArray arrayWithObject:@"查询"];
     for (id query in queries) {
@@ -132,12 +141,14 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
             !WXRecognizesAccountingCommand([self fullCommand:query], self)) [allowedQueries addObject:query];
     }
     self.queryCommands = allowedQueries;
-    self.exportCommands      = d[@"exportCommands"]      ?: defs[@"exportCommands"];
-    self.aliasCommand        = d[@"aliasCommand"]        ?: defs[@"aliasCommand"];
-    self.settingsCommand     = d[@"settingsCommand"]     ?: defs[@"settingsCommand"];
-    self.quickNotes          = d[@"quickNotes"]          ?: defs[@"quickNotes"];
-    self.levels              = d[@"levels"]              ?: defs[@"levels"];
-    self.customBlocks        = d[@"customBlocks"]        ?: defs[@"customBlocks"];
+    self.exportCommands      = [d[@"exportCommands"] isKindOfClass:[NSArray class]] ? d[@"exportCommands"] : defs[@"exportCommands"];
+    NSString *rawAlias = [d[@"aliasCommand"] isKindOfClass:[NSString class]] ? [d[@"aliasCommand"] stringByTrimmingCharactersInSet:ws] : @"";
+    self.aliasCommand        = rawAlias.length > 0 ? rawAlias : defs[@"aliasCommand"];
+    NSString *rawSettings = [d[@"settingsCommand"] isKindOfClass:[NSString class]] ? [d[@"settingsCommand"] stringByTrimmingCharactersInSet:ws] : @"";
+    self.settingsCommand     = rawSettings.length > 0 ? rawSettings : defs[@"settingsCommand"];
+    self.quickNotes          = [d[@"quickNotes"] isKindOfClass:[NSArray class]] ? d[@"quickNotes"] : defs[@"quickNotes"];
+    self.levels              = [d[@"levels"] isKindOfClass:[NSArray class]] ? d[@"levels"] : defs[@"levels"];
+    self.customBlocks        = [d[@"customBlocks"] isKindOfClass:[NSArray class]] ? d[@"customBlocks"] : defs[@"customBlocks"];
 
     self.floatingBallEnabled = WXBoolValue(d[@"floatingBallEnabled"], [defs[@"floatingBallEnabled"] boolValue]);
     self.swallowCommand      = WXBoolValue(d[@"swallowCommand"],      [defs[@"swallowCommand"] boolValue]);
@@ -168,7 +179,8 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     self.repurchaseEnabled   = WXBoolValue(d[@"repurchaseEnabled"],  [defs[@"repurchaseEnabled"] boolValue]);
     self.repurchaseDays      = WXIntegerValue(d[@"repurchaseDays"],  [defs[@"repurchaseDays"] integerValue]);
 
-    self.schemaVersion       = WXIntegerValue(d[@"schemaVersion"], [defs[@"schemaVersion"] integerValue]);
+    NSInteger fallbackSchema = hadSavedConfig ? 1 : [defs[@"schemaVersion"] integerValue];
+    self.schemaVersion       = d[@"schemaVersion"] ? WXIntegerValue(d[@"schemaVersion"], fallbackSchema) : fallbackSchema;
     // 保护动作：以默认值为底，用已保存的值覆盖（兼容新增动作项）
     NSMutableDictionary *pa = [[self defaultProtectedActions] mutableCopy];
     NSDictionary *savedPA = d[@"protectedActions"];
@@ -210,6 +222,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 
     // 一次性迁移（旧模板替换等）
     if ([self migrateIfNeeded]) [self save];
+    [self.lock unlock];
 }
 
 #pragma mark - 升级迁移
@@ -381,7 +394,9 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 
 - (BOOL)isActionProtected:(NSString *)actionKey {
     if (actionKey.length == 0) return NO;
+    [self.lock lock];
     NSNumber *v = self.protectedActions[actionKey];
+    [self.lock unlock];
     if (!v) {
         // 未在字典里 -> 查默认表
         for (NSDictionary *a in kWXProtectedActions) {
@@ -393,14 +408,22 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 }
 
 - (BOOL)save {
+    [self.lock lock];
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *safePrefix = [self.prefix stringByTrimmingCharactersInSet:ws];
+    NSString *safeAlias = [self.aliasCommand stringByTrimmingCharactersInSet:ws];
+    NSString *safeSettings = [self.settingsCommand stringByTrimmingCharactersInSet:ws];
+    if (!safePrefix.length) { safePrefix = kWXRecordPrefix; self.prefix = safePrefix; }
+    if (!safeAlias.length) { safeAlias = kWXAliasCommand; self.aliasCommand = safeAlias; }
+    if (!safeSettings.length) { safeSettings = kWXSettingsCommand; self.settingsCommand = safeSettings; }
     NSDictionary *d = @{
-        @"prefix":              self.prefix ?: @"#",
+        @"prefix":              safePrefix,
         @"addKeywords":         self.addKeywords ?: @[],
         @"subKeywords":         self.subKeywords ?: @[],
         @"queryCommands":       self.queryCommands ?: @[],
         @"exportCommands":      self.exportCommands ?: @[],
-        @"aliasCommand":        self.aliasCommand ?: @"",
-        @"settingsCommand":     self.settingsCommand ?: @"",
+        @"aliasCommand":        safeAlias,
+        @"settingsCommand":     safeSettings,
         @"quickNotes":          self.quickNotes ?: @[],
         @"levels":              self.levels ?: @[],
         @"floatingBallEnabled": @(self.floatingBallEnabled),
@@ -444,27 +467,46 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         @"upgradeReminderTemplate": self.upgradeReminderTemplate ?: kWXDefaultUpgradeReminderTemplate,
         @"upgradeBenefitTemplate":  self.upgradeBenefitTemplate  ?: kWXDefaultUpgradeBenefitTemplate
     };
-    return [d writeToFile:[self settingsPath] atomically:YES];
+    BOOL ok = [d writeToFile:[self settingsPath] atomically:YES];
+    [self.lock unlock];
+    return ok;
 }
 
 - (BOOL)saveMemberLevels:(NSArray<NSDictionary *> *)levels {
     if (!levels.count) return NO;
-    NSArray *sorted = [levels sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+    NSMutableArray<NSDictionary *> *validated = [NSMutableArray arrayWithCapacity:levels.count];
+    for (id item in levels) {
+        if (![item isKindOfClass:[NSDictionary class]]) return NO;
+        NSDictionary *lvl = item;
+        id rawMin = lvl[@"min"];
+        if (![rawMin respondsToSelector:@selector(integerValue)]) return NO;
+        NSInteger minVal = [rawMin integerValue];
+        if (minVal < 0) return NO;
+        NSString *name = [lvl[@"name"] isKindOfClass:[NSString class]] ? lvl[@"name"] : @"";
+        if (!name.length) return NO;
+        NSMutableDictionary *clean = [lvl mutableCopy];
+        clean[@"min"] = @(minVal);
+        [validated addObject:[clean copy]];
+    }
+    NSArray *sorted = [validated sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"min"] compare:b[@"min"]];
     }];
     if ([sorted.firstObject[@"min"] integerValue] != 0) return NO;
     NSMutableSet *thresholds = [NSMutableSet set];
     for (NSDictionary *level in sorted) {
-        if (![level[@"name"] length] || [thresholds containsObject:level[@"min"]]) return NO;
+        if ([thresholds containsObject:level[@"min"]]) return NO;
         [thresholds addObject:level[@"min"]];
     }
+    [self.lock lock];
     NSArray *previous = self.levels;
     self.levels = sorted;
     if ([self save]) {
+        [self.lock unlock];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"WXMemberLevelsDidChange" object:nil];
         return YES;
     }
     self.levels = previous;
+    [self.lock unlock];
     return NO;
 }
 
@@ -654,9 +696,11 @@ static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, 
 }
 
 - (void)resetDefaults {
+    [self.lock lock];
     [[NSFileManager defaultManager] removeItemAtPath:[self settingsPath] error:nil];
     [self load];
     [self save];
+    [self.lock unlock];
 }
 
 - (void)normalizeLevels {
@@ -664,19 +708,21 @@ static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, 
     for (id obj in self.levels) {
         if (![obj isKindOfClass:[NSDictionary class]]) continue;
         NSDictionary *d = obj;
-        NSNumber *min = d[@"min"];
-        NSString *name = d[@"name"];
-        NSString *benefit = d[@"benefit"];
-        NSString *upgradeBenefit = d[@"upgradeBenefit"];
-        if (!min || !name) continue;
+        id rawMin = d[@"min"];
+        NSString *name = [d[@"name"] isKindOfClass:[NSString class]] ? d[@"name"] : nil;
+        NSString *benefit = [d[@"benefit"] isKindOfClass:[NSString class]] ? d[@"benefit"] : nil;
+        NSString *upgradeBenefit = [d[@"upgradeBenefit"] isKindOfClass:[NSString class]] ? d[@"upgradeBenefit"] : nil;
+        if (![rawMin respondsToSelector:@selector(integerValue)] || !name.length) continue;
+        NSNumber *min = @([rawMin integerValue]);
         [arr addObject:@{ @"min":min, @"name":name,
                           @"benefit":benefit ?: @"",
-                          @"upgradeBenefit":upgradeBenefit ?: @"", @"monthlyBenefit":d[@"monthlyBenefit"] ?: @"" }];
+                          @"upgradeBenefit":upgradeBenefit ?: @"",
+                          @"monthlyBenefit":[d[@"monthlyBenefit"] isKindOfClass:[NSString class]] ? d[@"monthlyBenefit"] : @"" }];
     }
     [arr sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"min"] compare:b[@"min"]];
     }];
-    self.levels = arr;
+    self.levels = arr.count > 0 ? arr : kWXDefaultLevels;
 }
 
 - (void)normalizeCustomBlocks {
@@ -740,8 +786,11 @@ static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, 
 #pragma mark - 查询
 
 - (NSDictionary *)levelForMeters:(NSInteger)meters {
+    [self.lock lock];
+    NSArray<NSDictionary *> *lvls = [self.levels copy];
+    [self.lock unlock];
     NSDictionary *hit = nil;
-    for (NSDictionary *lv in self.levels) {
+    for (NSDictionary *lv in lvls) {
         if (meters >= [lv[@"min"] integerValue]) hit = lv; else break;
     }
     return hit;
@@ -752,14 +801,20 @@ static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, 
 }
 
 - (NSDictionary *)nextLevelForMeters:(NSInteger)meters {
-    for (NSDictionary *lv in self.levels) {
+    [self.lock lock];
+    NSArray<NSDictionary *> *lvls = [self.levels copy];
+    [self.lock unlock];
+    for (NSDictionary *lv in lvls) {
         if ([lv[@"min"] integerValue] > meters) return lv;
     }
     return nil;
 }
 
 - (NSString *)fullCommand:(NSString *)cmd {
-    return [NSString stringWithFormat:@"%@%@", self.prefix ?: @"#", cmd ?: @""];
+    [self.lock lock];
+    NSString *p = self.prefix;
+    [self.lock unlock];
+    return [NSString stringWithFormat:@"%@%@", p.length ? p : @"#", cmd ?: @""];
 }
 
 #pragma mark - 客户通知渲染
