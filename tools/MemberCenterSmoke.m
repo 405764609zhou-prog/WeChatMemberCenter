@@ -620,7 +620,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                     message:@"Follow-up status pill was not centered and fully rounded"];
                 [self check:aiBox && !aiBox.hidden && CGRectGetHeight(aiBox.frame) >= 72 &&
                     fabs(CGRectGetWidth(aiBox.frame) - CGRectGetWidth(localBox.frame)) < 1 &&
-                    [[aiDraft titleForState:UIControlStateNormal] containsString:@"【客户档案】"]
+                    [[aiDraft titleForState:UIControlStateNormal] containsString:@"【客户情况】"]
                     message:@"Web AI prompt box did not auto-populate the customer context prompt"];
                 [self savePreview:@"03-follow-up"];
                 UIView *panel = FirstViewOfClass(host.view, NSClassFromString(@"WXRepDetailPanel"));
