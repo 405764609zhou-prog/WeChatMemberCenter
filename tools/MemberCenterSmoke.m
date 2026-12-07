@@ -1261,7 +1261,9 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     NSUInteger applied1 = [store applyCloudEvents:cloudBatch];
     NSUInteger applied2 = [store applyCloudEvents:cloudBatch];
     BOOL seen1 = [store hasSeenCloudRecordID:@"cloud-redeem-smoke-1"];
-    BOOL orphanSkipped = ![store hasRecordID:@"cloud-orphan-neg-1"] && [store pointsForWxid:@"fixture-r3-nonexistent-orphan"] == 0;
+    BOOL orphanSkipped = [store recordsForWxid:@"fixture-r3-nonexistent-orphan" limit:5].count == 0 &&
+        ![[store allWxidsSortedByPoints] containsObject:@"fixture-r3-nonexistent-orphan"] &&
+        [store pointsForWxid:@"fixture-r3-nonexistent-orphan"] == 0;
     BOOL ptsUpdated = ([store pointsForWxid:cloudWxid] == 75) && ([store redemptionCountForWxid:cloudWxid] == redBefore + 1);
     NSError *revCloudErr = nil;
     BOOL revCloudRefused = ![store reverseRecord:@"cloud-redeem-smoke-1" forWxid:cloudWxid error:&revCloudErr];
