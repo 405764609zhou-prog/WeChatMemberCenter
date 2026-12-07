@@ -430,7 +430,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         UIView *queueView = navigation.topViewController.view;
         UISegmentedControl *tabs = (UISegmentedControl *)FirstViewOfClass(queueView, UISegmentedControl.class);
         [UIView performWithoutAnimation:^{
-            tabs.selectedSegmentIndex = 2;
+            tabs.selectedSegmentIndex = 3;
             [tabs sendActionsForControlEvents:UIControlEventValueChanged];
             [queueView layoutIfNeeded];
         }];
@@ -1150,7 +1150,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         [jumpBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
         [mainVC.view layoutIfNeeded];
         UISegmentedControl *tabs = (UISegmentedControl *)FirstViewOfClass(mainVC.view, UISegmentedControl.class);
-        [self check:tabs.selectedSegmentIndex == 2 &&
+        [self check:tabs.selectedSegmentIndex == 3 &&
             CountIdentifier(mainVC.view, @"repurchase-customer-status") >= 1
             message:@"R1-1: Quick jump from empty Today page did not open All ordered customers"];
     }
