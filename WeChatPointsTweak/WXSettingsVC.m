@@ -616,6 +616,9 @@ static NSString *WXTierSymbolForLevel(NSDictionary *level, NSInteger index) {
     return syms[(NSUInteger)(MAX(0, index) % (NSInteger)syms.count)];
 }
 
+static UIColor *WXSettingsBrandColor(void);
+static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
+
 @interface WXLevelCustomersVC : UITableViewController
 @property (nonatomic, copy) NSArray<NSDictionary *> *levels;
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSArray<NSString *> *> *groups;
