@@ -391,8 +391,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     float progress = 1.0f;
     NSString *progressText = @"已达最高会员等级";
     if (nextLv) {
-        NSInteger curMin = [curLv[@"minMeters"] integerValue];
-        NSInteger nextMin = [nextLv[@"minMeters"] integerValue];
+        NSInteger curMin = [curLv[@"min"] integerValue];
+        NSInteger nextMin = [nextLv[@"min"] integerValue];
         NSInteger span = MAX(1, nextMin - curMin);
         NSInteger gap = MAX(0, nextMin - meters);
         progress = (float)MIN(1.0, MAX(0.0, (double)(meters - curMin) / (double)span));

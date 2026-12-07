@@ -1330,7 +1330,7 @@ __attribute__((constructor)) static void WXInit(void) {
 
         NSMutableString *msg = [NSMutableString stringWithFormat:@"当前积分 %ld · 累计采购 %ld 米", (long)points, (long)meters];
         if (nextLv) {
-            NSInteger gap = MAX(0, [nextLv[@"minMeters"] integerValue] - meters);
+            NSInteger gap = MAX(0, [nextLv[@"min"] integerValue] - meters);
             if (gap > 0) {
                 NSString *prefix = (gap <= 300) ? @"\n🔥 临门一脚：" : @"\n";
                 [msg appendFormat:@"%@再拿 %ld 米即可升至「%@」", prefix, (long)gap, nextLv[@"name"] ?: @"下一等级"];
@@ -1355,7 +1355,9 @@ __attribute__((constructor)) static void WXInit(void) {
                 NSString *raw = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
                 NSInteger m = [raw integerValue];
                 if (m <= 0) return;
-                NSString *cmd = [NSString stringWithFormat:@"%@%@%ld米", cfg.cmdPrefix ?: @"#", cfg.cmdOrder ?: @"下单", (long)m];
+                NSString *pfx = cfg.prefix.length ? cfg.prefix : @"#";
+                NSString *kw = cfg.addKeywords.firstObject.length ? cfg.addKeywords.firstObject : @"下单";
+                NSString *cmd = [NSString stringWithFormat:@"%@%@%ld米", pfx, kw, (long)m];
                 [WXInputHelper fillInputWithText:cmd];
             }]];
             [top presentViewController:ac animated:YES completion:nil];
@@ -1365,10 +1367,10 @@ __attribute__((constructor)) static void WXInit(void) {
             UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
             nav.modalPresentationStyle = UIModalPresentationPageSheet;
             __weak UINavigationController *weakNav = nav;
-            vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
-                image:nil primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithPrimaryAction:
+                [UIAction actionWithTitle:@"关闭" image:nil identifier:nil handler:^(__kindof UIAction *action) {
                     [weakNav dismissViewControllerAnimated:YES completion:nil];
-                }] menu:nil];
+                }]];
             [top presentViewController:nav animated:YES completion:nil];
         }]];
         [sheet addAction:[UIAlertAction actionWithTitle:@"打开今日待跟进" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
