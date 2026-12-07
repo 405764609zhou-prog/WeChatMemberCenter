@@ -808,12 +808,16 @@ static NSString *WXRepQueueAction(WXRepState state) {
         stack.tag = 8206;
         [card addSubview:stack];
 
-        UILabel *followStatus = [WXRepTheme label:@"" font:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]
+        UILabel *followStatus = [WXRepTheme label:@"" font:[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]
             color:[WXRepTheme ink]];
         followStatus.numberOfLines = 2;
         followStatus.adjustsFontForContentSizeCategory = YES;
+        followStatus.backgroundColor = [WXRepTheme brandSoft];
+        followStatus.layer.cornerRadius = 10;
+        followStatus.clipsToBounds = YES;
+        followStatus.textAlignment = NSTextAlignmentCenter;
         followStatus.tag = 8452;
-        [stack add:followStatus height:42 gap:4];
+        [stack add:followStatus height:48 gap:6];
         UIView *aiHeader = [UIView new];
         aiHeader.tag = 8456;
         UILabel *aiTitle = [WXRepTheme label:@"AI 草稿（长按直接复制）" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
@@ -994,8 +998,18 @@ static NSString *WXRepQueueAction(WXRepState state) {
     NSDictionary *latest = [WXRepCommon latestFollowUpForWxid:self.customer.wxid];
     NSString *result = latest[@"result"] ?: (latest ? @"已跟进" : @"暂无跟进记录");
     NSString *appointment = self.customer.scheduledFollowUp ? [NSString stringWithFormat:@"下次 %@",
-        [WXRepCommon shortDate:self.customer.scheduledFollowUp]] : @"未预约下次跟进";
-    [(UILabel *)[card viewWithTag:8452] setText:[NSString stringWithFormat:@"%@ · %@", result, appointment]];
+        [WXRepCommon shortDate:self.customer.scheduledFollowUp]] : @"未预约下次";
+    NSString *cycDesc = self.customer.cycleTrusted
+        ? [NSString stringWithFormat:@"周期 %.0f 天", self.customer.avgCycleDays]
+        : (self.customer.purchaseCount == 1 ? @"首单新客" : @"周期观察中");
+    NSString *ctxLine = self.customer.lastPurchase
+        ? [NSString stringWithFormat:@"累计 %ld 米 · 距上次 %ld 天 · %@", (long)self.customer.meters, (long)self.customer.daysSince, cycDesc]
+        : @"暂无采购记录";
+    NSString *noteStr = [latest[@"note"] isKindOfClass:[NSString class]] ? latest[@"note"] : @"";
+    NSString *followLine = noteStr.length
+        ? [NSString stringWithFormat:@"%@（%@）· %@", result, noteStr, appointment]
+        : [NSString stringWithFormat:@"%@ · %@", result, appointment];
+    [(UILabel *)[card viewWithTag:8452] setText:[NSString stringWithFormat:@"%@\n%@", ctxLine, followLine]];
     UIButton *action = (UIButton *)[card viewWithTag:8601];
     [action setTitle:latest ? @"更新跟进结果" : @"记录跟进结果" forState:UIControlStateNormal];
     [self setNeedsLayout];
@@ -3559,8 +3573,15 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     WXRepRestoreHostKeyWindow();
 }
 
+static BOOL (^sWXRepBallTapHandler)(void) = nil;
+
++ (void)setBallTapHandler:(BOOL (^)(void))handler {
+    sWXRepBallTapHandler = [handler copy];
+}
+
 + (void)onBallTap {
     @try {
+        if (sWXRepBallTapHandler && sWXRepBallTapHandler()) return;
         [self onOpenMain:nil];
     } @catch (NSException *e) { NSLog(@"[Repurchase] router tap exception: %@", e.reason); }
 }

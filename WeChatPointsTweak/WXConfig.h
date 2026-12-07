@@ -246,7 +246,7 @@ static NSString * const kWXDefaultUpgradeBenefitTemplate  = @"升级后可享：
 #pragma mark - 9. v0.5 新增：版本号 / hook 点 / 密码保护动作
 
 // 插件版本号（后台首页显示，方便一眼确认注入的是不是最新版）
-static NSString * const kWXPluginVersion = @"0.19.1";
+static NSString * const kWXPluginVersion = @"0.20.0";
 
 // 配置结构版本号：升级时若低于此值，执行一次性迁移（如替换旧通知模板、初始化文案块/板块顺序）
 static NSInteger const kWXSettingsSchemaVersion = 5;

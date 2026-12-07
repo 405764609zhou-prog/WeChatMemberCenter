@@ -199,6 +199,41 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 }
 @end
 
+static UIColor *WXCustomerBrandColor(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithRed:0.35 green:0.76 blue:0.66 alpha:1.0]
+            : [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1.0];
+    }];
+}
+
+static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
+    if (!symbol.length) return nil;
+    static NSMutableDictionary<NSString *, UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [tint getRed:&r green:&g blue:&b alpha:&a];
+    NSString *key = [NSString stringWithFormat:@"%@:%.2f:%.2f:%.2f", symbol, r, g, b];
+    UIImage *cached = cache[key];
+    if (cached) return cached;
+    CGSize sz = CGSizeMake(28, 28);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:sz];
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [[tint colorWithAlphaComponent:0.13] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, sz.width, sz.height) cornerRadius:8] fill];
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
+        UIImage *sym = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
+        if (sym) {
+            CGSize s = sym.size;
+            [sym drawInRect:CGRectMake((sz.width - s.width) / 2.0, (sz.height - s.height) / 2.0, s.width, s.height)];
+        }
+    }];
+    img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (img) cache[key] = img;
+    return img;
+}
+
 @interface WXMemberCustomerVC ()
 @property (nonatomic, copy) NSString *wxid;
 @property (nonatomic, copy) NSArray<NSArray<NSArray<NSString *> *> *> *sections;
@@ -216,6 +251,9 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     [super viewDidLoad];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 64;
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 56, 0, 0);
+    if (@available(iOS 15.0, *)) self.tableView.sectionHeaderTopPadding = 12;
+    self.navigationController.navigationBar.tintColor = WXCustomerBrandColor();
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(followUpDidChange:)
         name:WXRepFollowChangedNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(followUpDidChange:)
@@ -258,14 +296,50 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     return col;
 }
 
+- (UIButton *)quickActionButtonWithTitle:(NSString *)title symbol:(NSString *)symbol tint:(UIColor *)tint action:(SEL)action {
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    btn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    btn.layer.cornerRadius = 13;
+    btn.tintColor = tint;
+    btn.translatesAutoresizingMaskIntoConstraints = NO;
+    [btn.heightAnchor constraintEqualToConstant:62].active = YES;
+
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
+    UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:cfg]];
+    iv.tintColor = tint;
+    iv.contentMode = UIViewContentModeCenter;
+    iv.userInteractionEnabled = NO;
+
+    UILabel *lb = [UILabel new];
+    lb.text = title;
+    lb.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+    lb.textColor = [UIColor labelColor];
+    lb.textAlignment = NSTextAlignmentCenter;
+    lb.userInteractionEnabled = NO;
+
+    UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[iv, lb]];
+    col.axis = UILayoutConstraintAxisVertical;
+    col.alignment = UIStackViewAlignmentCenter;
+    col.spacing = 5;
+    col.translatesAutoresizingMaskIntoConstraints = NO;
+    col.userInteractionEnabled = NO;
+    [btn addSubview:col];
+    [NSLayoutConstraint activateConstraints:@[
+        [col.centerXAnchor constraintEqualToAnchor:btn.centerXAnchor],
+        [col.centerYAnchor constraintEqualToAnchor:btn.centerYAnchor],
+    ]];
+    [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return btn;
+}
+
 - (void)updateHeaderWithLevel:(NSString *)level points:(NSInteger)points meters:(NSInteger)meters
                   redemptions:(NSUInteger)redemptions referrals:(NSUInteger)referrals {
     CGFloat width = MAX(300, self.tableView.bounds.size.width);
-    UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 184)];
+    UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 286)];
     UIView *card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1.0];
-    card.layer.cornerRadius = 16;
+    card.backgroundColor = [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1.0];
+    card.layer.cornerRadius = 18;
     [wrapper addSubview:card];
 
     UIView *badgeBox = [UIView new];
@@ -288,7 +362,7 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     UILabel *sub = [UILabel new];
     sub.text = @"会员概览";
     sub.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
-    sub.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72];
+    sub.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75];
 
     UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[badgeBox, [UIView new], sub]];
     topRow.axis = UILayoutConstraintAxisHorizontal;
@@ -310,23 +384,86 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     row2.distribution = UIStackViewDistributionFillEqually;
     row2.spacing = 12;
 
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, row1, row2]];
+    // 升级进度条
+    WXSettings *cfg = [WXSettings shared];
+    NSDictionary *curLv = [cfg levelForMeters:meters];
+    NSDictionary *nextLv = [cfg nextLevelForMeters:meters];
+    float progress = 1.0f;
+    NSString *progressText = @"已达最高会员等级";
+    if (nextLv) {
+        NSInteger curMin = [curLv[@"minMeters"] integerValue];
+        NSInteger nextMin = [nextLv[@"minMeters"] integerValue];
+        NSInteger span = MAX(1, nextMin - curMin);
+        NSInteger gap = MAX(0, nextMin - meters);
+        progress = (float)MIN(1.0, MAX(0.0, (double)(meters - curMin) / (double)span));
+        progressText = [NSString stringWithFormat:@"%@还差 %ld 米升至「%@」",
+                        (gap <= 300 && gap > 0) ? @"🔥 " : @"", (long)gap, nextLv[@"name"] ?: @"下一等级"];
+    }
+    UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    bar.progress = progress;
+    bar.progressTintColor = [UIColor colorWithRed:0.45 green:0.92 blue:0.72 alpha:1.0];
+    bar.trackTintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.20];
+    bar.layer.cornerRadius = 3;
+    bar.clipsToBounds = YES;
+    [bar.heightAnchor constraintEqualToConstant:6].active = YES;
+
+    UILabel *progLabel = [UILabel new];
+    progLabel.text = progressText;
+    progLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    progLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.86];
+
+    UIStackView *progBox = [[UIStackView alloc] initWithArrangedSubviews:@[bar, progLabel]];
+    progBox.axis = UILayoutConstraintAxisVertical;
+    progBox.spacing = 5;
+
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, row1, row2, progBox]];
     content.translatesAutoresizingMaskIntoConstraints = NO;
     content.axis = UILayoutConstraintAxisVertical;
-    content.spacing = 14;
+    content.spacing = 12;
     [card addSubview:content];
+
+    // 第一屏 4 枚圆角快捷操作钮
+    UIStackView *quickBar = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self quickActionButtonWithTitle:@"写跟进" symbol:@"sparkles" tint:WXCustomerBrandColor() action:@selector(quickFollowUp)],
+        [self quickActionButtonWithTitle:@"发专链" symbol:@"link" tint:[UIColor systemTealColor] action:@selector(quickMemberLink)],
+        [self quickActionButtonWithTitle:@"复制账单" symbol:@"doc.on.doc" tint:[UIColor systemBlueColor] action:@selector(quickCopySummary)],
+        [self quickActionButtonWithTitle:@"补认领码" symbol:@"key.fill" tint:[UIColor systemOrangeColor] action:@selector(quickResendClaim)]
+    ]];
+    quickBar.translatesAutoresizingMaskIntoConstraints = NO;
+    quickBar.axis = UILayoutConstraintAxisHorizontal;
+    quickBar.distribution = UIStackViewDistributionFillEqually;
+    quickBar.spacing = 10;
+    [wrapper addSubview:quickBar];
 
     [NSLayoutConstraint activateConstraints:@[
         [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:20],
         [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-20],
         [card.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:12],
-        [card.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-4],
         [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
         [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
         [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
         [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14],
+        [quickBar.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:20],
+        [quickBar.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-20],
+        [quickBar.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:12],
+        [quickBar.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-6],
     ]];
     self.tableView.tableHeaderView = wrapper;
+}
+
+- (void)quickFollowUp {
+    [self tableView:self.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+}
+- (void)quickMemberLink {
+    if (!self.wxid.length) return;
+    [WXUIHelper presentMemberLinkPopupForWxid:self.wxid fromViewController:self];
+}
+- (void)quickCopySummary {
+    [self tableView:self.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
+}
+- (void)quickResendClaim {
+    if (!self.wxid.length) return;
+    [WXUIHelper presentClaimCodePopupForWxid:self.wxid regenerate:YES fromViewController:self];
 }
 
 - (void)followUpDidChange:(NSNotification *)notification {
@@ -442,18 +579,39 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     cell.accessibilityIdentifier = row[0].length ? row[0] : nil;
     cell.textLabel.text = row[1];
     UIColor *titleColor = [UIColor labelColor];
-    if ([row[0] isEqualToString:@"customer-shipping-import"]) {
-        titleColor = [UIColor systemBlueColor];
-    } else if ([row[0] hasPrefix:@"reverse:"]) {
-        if ([row[1] hasPrefix:@"采购"]) titleColor = [UIColor systemGreenColor];
-        else if ([row[1] hasPrefix:@"退货"]) titleColor = [UIColor systemRedColor];
-        else if ([row[1] hasPrefix:@"兑换"]) titleColor = [UIColor systemBlueColor];
-        else if ([row[1] hasPrefix:@"推荐"]) titleColor = [UIColor systemOrangeColor];
+    NSString *sym = @"circle.fill";
+    UIColor *icColor = WXCustomerBrandColor();
+    if ([row[0] isEqualToString:@"customer-shipping-express"]) { sym = @"shippingbox"; icColor = [UIColor systemOrangeColor]; }
+    else if ([row[0] isEqualToString:@"customer-shipping-logistics"]) { sym = @"box.truck"; icColor = [UIColor systemOrangeColor]; }
+    else if ([row[0] isEqualToString:@"customer-shipping-address"]) { sym = @"mappin.and.ellipse"; icColor = [UIColor systemTealColor]; }
+    else if ([row[0] isEqualToString:@"customer-shipping-import"]) {
+        titleColor = WXCustomerBrandColor(); sym = @"doc.on.clipboard"; icColor = WXCustomerBrandColor();
+    } else if ([row[0] isEqualToString:@"customer-composer"]) { sym = @"sparkles"; icColor = WXCustomerBrandColor(); }
+    else if ([row[0] isEqualToString:@"customer-schedule"]) { sym = @"calendar.badge.clock"; icColor = [UIColor systemBlueColor]; }
+    else if ([row[0] isEqualToString:@"customer-copy-summary"]) { sym = @"doc.on.doc"; icColor = [UIColor systemBlueColor]; }
+    else if ([row[0] isEqualToString:@"customer-resend-claim"]) { sym = @"key.fill"; icColor = [UIColor systemOrangeColor]; }
+    else if ([row[0] isEqualToString:@"customer-member-link"]) { sym = @"link"; icColor = [UIColor systemTealColor]; }
+    else if ([row[0] isEqualToString:@"customer-query-permission"]) { sym = @"checkmark.shield"; icColor = [UIColor systemIndigoColor]; }
+    else if ([row[0] isEqualToString:@"customer-referrals"]) { sym = @"person.2.fill"; icColor = [UIColor systemPurpleColor]; }
+    else if ([row[0] hasPrefix:@"reverse:"]) {
+        if ([row[1] hasPrefix:@"采购"]) { titleColor = [UIColor systemGreenColor]; sym = @"arrow.down.left.circle.fill"; icColor = [UIColor systemGreenColor]; }
+        else if ([row[1] hasPrefix:@"退货"]) { titleColor = [UIColor systemRedColor]; sym = @"arrow.uturn.backward.circle.fill"; icColor = [UIColor systemRedColor]; }
+        else if ([row[1] hasPrefix:@"兑换"]) { titleColor = [UIColor systemBlueColor]; sym = @"gift.circle.fill"; icColor = [UIColor systemBlueColor]; }
+        else if ([row[1] hasPrefix:@"推荐"]) { titleColor = [UIColor systemOrangeColor]; sym = @"person.2.circle.fill"; icColor = [UIColor systemOrangeColor]; }
+        else { sym = @"slider.horizontal.3"; icColor = [UIColor systemGrayColor]; }
     } else if ([row[1] hasPrefix:@"商城兑换"] || [row[1] hasPrefix:@"周榜奖励"] ||
                [row[1] hasPrefix:@"荣誉奖励"] || [row[1] hasPrefix:@"后台调账"] ||
                [row[1] hasPrefix:@"云端同步"]) {
-        titleColor = [row[1] hasPrefix:@"商城兑换"] ? [UIColor systemBlueColor] : [UIColor systemTealColor];
+        BOOL isRedeem = [row[1] hasPrefix:@"商城兑换"];
+        titleColor = isRedeem ? [UIColor systemBlueColor] : [UIColor systemTealColor];
+        sym = isRedeem ? @"gift.fill" : @"icloud.and.arrow.down.fill";
+        icColor = titleColor;
+    } else if (indexPath.section == 3) {
+        sym = @"clock.arrow.circlepath"; icColor = [UIColor systemGrayColor];
+    } else if ([row[1] isEqualToString:@"上次采购"]) {
+        sym = @"bag.fill"; icColor = WXCustomerBrandColor();
     }
+    cell.imageView.image = WXCustomerRowIcon(sym, icColor);
     cell.textLabel.textColor = titleColor;
     cell.textLabel.font = [UIFont preferredFontForTextStyle:enabled ? UIFontTextStyleHeadline : UIFontTextStyleBody];
     cell.detailTextLabel.text = row[2];

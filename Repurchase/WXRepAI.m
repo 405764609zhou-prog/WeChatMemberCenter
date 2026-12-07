@@ -1024,17 +1024,62 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
         [self writeCache:text key:cacheKey context:context];
         reply(text, source);
     };
-    [self openAIRequest:primaryURL key:primaryKey model:primaryModel systemPrompt:systemPrompt prompt:prompt
-             completion:^(NSString *text, NSString *error) {
-        if (isDraft(text)) { accept(text, @"AI 主通道"); return; }
-        BOOL hasDistinctBackup = backupURL.length && backupKey.length &&
-            (![backupURL isEqualToString:primaryURL] || ![backupKey isEqualToString:primaryKey] || ![backupModel isEqualToString:primaryModel]);
-        if (!hasDistinctBackup) { fallback(error); return; }
-        [self openAIRequest:backupURL key:backupKey model:backupModel systemPrompt:systemPrompt prompt:prompt
-                 completion:^(NSString *alternate, NSString *backupError) {
-            if (isDraft(alternate)) accept(alternate, @"AI 备用通道");
-            else fallback(backupError.length ? backupError : error);
-        }];
+
+    // 构建多通道顺延容灾队列：主通道 → 指定备用通道 → 其余已配置 Key 的通道（按列表顺序去重）
+    NSMutableArray<NSDictionary *> *candidates = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    void (^addCandidate)(NSString *, NSString *, NSString *, NSString *) = ^(NSString *u, NSString *k, NSString *m, NSString *label) {
+        NSString *tu = WXRepAITrim(u), *tk = WXRepAITrim(k);
+        if (!tu.length || !tk.length) return;
+        NSString *tm = WXRepAIModel(WXRepAITrim(m), WXRepAIEndpoint(tu));
+        if (!tm.length) return;
+        NSString *sig = [NSString stringWithFormat:@"%@|%@|%@", tu, tk, tm];
+        if ([seen containsObject:sig]) return;
+        [seen addObject:sig];
+        [candidates addObject:@{@"url": tu, @"key": tk, @"model": tm, @"label": label ?: @"AI 通道"}];
+    };
+    addCandidate(primaryURL, primaryKey, primaryModel, @"AI 主通道");
+    addCandidate(backupURL, backupKey, backupModel, @"AI 备用通道");
+    for (NSUInteger i = 0; i < models.count; i++) {
+        if ((NSInteger)i == primaryIndex || (NSInteger)i == backupIndex) continue;
+        NSDictionary *mEntry = WXRepAIDict(models[i]);
+        NSString *mName = WXRepAIStr(mEntry[@"name"]);
+        NSString *lbl = mName.length ? [NSString stringWithFormat:@"AI 容灾 · %@", mName] : @"AI 容灾通道";
+        addCandidate(WXRepAIStr(mEntry[@"baseURL"]), WXRepAIStr(mEntry[@"key"]), WXRepAIStr(mEntry[@"model"]), lbl);
+    }
+    if (!candidates.count) {
+        fallback(@"未配置可用的 AI 通道或 API Key");
+        return;
+    }
+
+    [self tryCandidates:candidates atIndex:0 lastError:nil systemPrompt:systemPrompt
+                 prompt:prompt isDraft:isDraft accept:accept fallback:fallback];
+}
+
++ (void)tryCandidates:(NSArray<NSDictionary *> *)candidates
+              atIndex:(NSUInteger)idx
+            lastError:(NSString *)lastErr
+         systemPrompt:(NSString *)systemPrompt
+               prompt:(NSString *)prompt
+              isDraft:(BOOL (^)(NSString *))isDraft
+               accept:(void (^)(NSString *, NSString *))accept
+             fallback:(void (^)(NSString *))fallback {
+    if (idx >= candidates.count) {
+        fallback(lastErr);
+        return;
+    }
+    NSDictionary *cand = candidates[idx];
+    [self openAIRequest:cand[@"url"] key:cand[@"key"] model:cand[@"model"]
+           systemPrompt:systemPrompt prompt:prompt
+             completion:^(NSString *text, NSString *err) {
+        if (isDraft(text)) {
+            accept(text, cand[@"label"]);
+            return;
+        }
+        NSString *nextErr = err.length ? err : lastErr;
+        [self tryCandidates:candidates atIndex:(idx + 1) lastError:nextErr
+               systemPrompt:systemPrompt prompt:prompt isDraft:isDraft
+                     accept:accept fallback:fallback];
     }];
 }
 

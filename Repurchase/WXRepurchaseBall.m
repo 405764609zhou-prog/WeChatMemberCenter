@@ -33,11 +33,11 @@ NSString * const WXRepFollowChangedNotification = @"WXRepFollowChangedNotificati
 static NSString * const kDockSide   = @"rep.ball.dockSide";   // 0 左 1 右
 static NSString * const kDockY      = @"rep.ball.dockY";
 static NSString * const kDockYRatio = @"rep.ball.dockYRatio";
-static CGFloat    const kBallSize   = 48.0;
+static CGFloat    const kBallSize   = 46.0;
 
-// v1.1.5 缩边：只露一条细边（约 12pt），自动收起延时 3 秒（用户反馈 5 秒太长）。
-// 注意：收起只改 center，把球心移到屏幕外，让球的一部分留在屏内可见可点。
-static CGFloat    const kCollapseReveal = 12.0;   // 收起后留在屏内的宽度
+// v2.0 灵动胶囊把手：贴边收起为细长圆角胶囊（14×44pt + 白色竖杠），自动收起延时 3 秒。
+// 注意：收起只改 center 与子视图透明度，不碰窗口/穿透/移除视图。
+static CGFloat    const kCollapseReveal = 16.0;   // 收起后留在屏内的宽度
 static NSTimeInterval const kCollapseDelay = 3.0; // 贴边后无操作多久自动收起（用户拍板 3 秒）
 // v1.1.7 滑动缩边：在拖动过程中按【手指累计位移】实时触发，不再等松手、不看速度。
 // 旧版 v1.1.6 三处不跟手：①只在 Ended 判定，滑到边缘停住再抬手速度为 0 → 不触发；
@@ -152,10 +152,16 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 @end
 
 @interface WXRepBallView : UIView
-@property (nonatomic, strong) UIVisualEffectView *blurView;
+@property (nonatomic, strong) UIView *circleBg;
 @property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *numLabel;
+@property (nonatomic, strong) UIView *pillView;
+@property (nonatomic, strong) UIView *gripBar;
+@property (nonatomic, strong) UIView *pillDot;
 @property (nonatomic, assign) BOOL highlighted;
+@property (nonatomic, assign) BOOL collapsedVisual;
+@property (nonatomic, assign) NSInteger collapsedSide; // 0 左 1 右
+- (void)applyVisualCollapsed:(BOOL)collapsed side:(NSInteger)side;
 @end
 
 @implementation WXRepBallView
@@ -164,29 +170,28 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         self.backgroundColor = [UIColor clearColor];
         self.clipsToBounds = NO;
         self.layer.shadowColor = [UIColor blackColor].CGColor;
-        self.layer.shadowOpacity = 0.18;
+        self.layer.shadowOpacity = 0.20;
         self.layer.shadowRadius = 10;
         self.layer.shadowOffset = CGSizeMake(0, 4);
-        self.alpha = 0.96;
+        self.alpha = 0.98;
 
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
-        _blurView = [[UIVisualEffectView alloc] initWithEffect:blur];
-        _blurView.frame = CGRectMake(0, 0, kBallSize, kBallSize);
-        _blurView.layer.cornerRadius = kBallSize / 2.0;
-        _blurView.clipsToBounds = YES;
-        _blurView.layer.borderWidth = 1.2;
-        _blurView.layer.borderColor = [[WXRepTheme brand] colorWithAlphaComponent:0.32].CGColor;
-        _blurView.userInteractionEnabled = NO;
-        [self addSubview:_blurView];
+        // 展开/拖动形态：深翡翠绿缎面圆钮 + 极细浅白描边 + 白色星芒图标（无黑底）
+        _circleBg = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kBallSize, kBallSize)];
+        _circleBg.backgroundColor = [[WXRepTheme brand] colorWithAlphaComponent:0.94];
+        _circleBg.layer.cornerRadius = kBallSize / 2.0;
+        _circleBg.layer.borderWidth = 1.0;
+        _circleBg.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.28].CGColor;
+        _circleBg.userInteractionEnabled = NO;
+        [self addSubview:_circleBg];
 
         UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold];
         _iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"sparkles" withConfiguration:sym]];
         _iconView.contentMode = UIViewContentModeCenter;
-        _iconView.tintColor = [WXRepTheme brand];
+        _iconView.tintColor = [UIColor whiteColor];
         _iconView.frame = CGRectMake(0, 0, kBallSize, kBallSize);
         [self addSubview:_iconView];
 
-        // 右上角精致数字角标（有待跟进时亮橙红显示，为 0 时隐藏，画面干净轻盈）
+        // 右上角精致数字角标（有待跟进时珊瑚橙显示，为 0 时隐藏）
         _numLabel = [[UILabel alloc] initWithFrame:CGRectMake(kBallSize - 17, -4, 21, 20)];
         _numLabel.textAlignment = NSTextAlignmentCenter;
         _numLabel.textColor = [UIColor whiteColor];
@@ -200,21 +205,63 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         _numLabel.hidden = YES;
         [self addSubview:_numLabel];
 
+        // 收起形态：贴合屏幕边缘的半透明深翡翠绿细胶囊（14×44pt）+ 居中白色细竖杠 + 顶部小橙点
+        _pillView = [[UIView alloc] initWithFrame:CGRectMake(2, 1, 14, 44)];
+        _pillView.backgroundColor = [[WXRepTheme brand] colorWithAlphaComponent:0.84];
+        _pillView.layer.cornerRadius = 7.0;
+        _pillView.layer.borderWidth = 0.8;
+        _pillView.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.25].CGColor;
+        _pillView.userInteractionEnabled = NO;
+        _pillView.alpha = 0.0;
+        [self addSubview:_pillView];
+
+        _gripBar = [[UIView alloc] initWithFrame:CGRectMake(5.5, 13, 3.0, 18.0)];
+        _gripBar.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.92];
+        _gripBar.layer.cornerRadius = 1.5;
+        [_pillView addSubview:_gripBar];
+
+        _pillDot = [[UIView alloc] initWithFrame:CGRectMake(4.0, 4.0, 6.0, 6.0)];
+        _pillDot.backgroundColor = [WXRepTheme accent];
+        _pillDot.layer.cornerRadius = 3.0;
+        _pillDot.hidden = YES;
+        [_pillView addSubview:_pillDot];
+
         _highlighted = NO;
+        _collapsedSide = 1;
     }
     return self;
 }
+- (void)applyVisualCollapsed:(BOOL)collapsed side:(NSInteger)side {
+    _collapsedVisual = collapsed;
+    _collapsedSide = side;
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+    CGFloat pillW = 14.0, pillH = 44.0;
+    CGFloat pillX = (side == 0) ? (w - kCollapseReveal + 1.0) : (kCollapseReveal - pillW - 1.0);
+    _pillView.frame = CGRectMake(pillX, (h - pillH) / 2.0, pillW, pillH);
+    _pillView.alpha = collapsed ? 1.0 : 0.0;
+    _circleBg.alpha = collapsed ? 0.0 : 1.0;
+    _iconView.alpha = collapsed ? 0.0 : 1.0;
+    _numLabel.alpha = collapsed ? 0.0 : 1.0;
+    _pillDot.hidden = !(_highlighted && collapsed);
+    self.layer.shadowOpacity = collapsed ? 0.10 : 0.20;
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (!CGRectEqualToRect(_blurView.frame, self.bounds)) {
-        _blurView.frame = self.bounds;
-        _blurView.layer.cornerRadius = self.bounds.size.width / 2.0;
+    if (!CGRectEqualToRect(_circleBg.frame, self.bounds)) {
+        _circleBg.frame = self.bounds;
+        _circleBg.layer.cornerRadius = self.bounds.size.width / 2.0;
     }
     if (!CGRectEqualToRect(_iconView.frame, self.bounds)) _iconView.frame = self.bounds;
     CGSize badgeFit = [_numLabel sizeThatFits:CGSizeMake(44, 20)];
     CGFloat bw = MAX(20.0, ceil(badgeFit.width) + 10.0);
     CGRect badgeFrame = CGRectMake(self.bounds.size.width - bw + 3.0, -4.0, bw, 20.0);
     if (!CGRectEqualToRect(_numLabel.frame, badgeFrame)) _numLabel.frame = badgeFrame;
+    CGFloat pillW = 14.0, pillH = 44.0;
+    CGFloat pillX = (_collapsedSide == 0) ? (self.bounds.size.width - kCollapseReveal + 1.0)
+                                          : (kCollapseReveal - pillW - 1.0);
+    CGRect pillFrame = CGRectMake(pillX, (self.bounds.size.height - pillH) / 2.0, pillW, pillH);
+    if (!CGRectEqualToRect(_pillView.frame, pillFrame)) _pillView.frame = pillFrame;
 }
 @end
 
@@ -413,6 +460,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     if (fabs(self.ball.center.x - target.x) > 0.5 || fabs(self.ball.center.y - target.y) > 0.5) {
         self.ball.center = target;
     }
+    [self.ball applyVisualCollapsed:self.collapsed side:side];
 }
 
 - (void)restoreDockForBall:(WXRepBallView *)ball {
@@ -440,15 +488,16 @@ static UIWindowScene *WXRepFindWindowScene(void) {
             BOOL hi = (n > 0);
             if (self.ball.highlighted != hi) {
                 self.ball.highlighted = hi;
-                self.ball.iconView.tintColor = hi ? [WXRepTheme brand] : [WXRepTheme ink2];
-                self.ball.blurView.layer.borderColor = [(hi ? [WXRepTheme brand] : [WXRepTheme ink3]) colorWithAlphaComponent:(hi ? 0.36 : 0.25)].CGColor;
+                self.ball.circleBg.backgroundColor = [[WXRepTheme brand] colorWithAlphaComponent:(hi ? 0.96 : 0.86)];
+                self.ball.pillDot.hidden = !(hi && self.collapsed);
             }
             [self.ball setNeedsLayout];
             // 开关被关掉时立即恢复展开态（否则收起的球会一直半藏在屏外）
             if (![WXRepCommon autoCollapseEnabled] && self.collapsed) {
                 self.collapsed = NO;
                 self.ball.center = [self dockedCenter];
-                self.ball.alpha = 0.96;
+                [self.ball applyVisualCollapsed:NO side:self.ball.collapsedSide];
+                self.ball.alpha = 0.98;
             }
             self.ball.hidden = (![WXRepCommon ballEnabled] || self.panel != nil);
         });
@@ -467,10 +516,11 @@ static UIWindowScene *WXRepFindWindowScene(void) {
             self.panFromCollapsed = self.collapsed;
             self.panFlung = NO;
             if (self.collapsed) {
-                // 收起态只露细边，拖动即唤回：先瞬间归位到停靠位再跟随手指
+                // 收起态为细长胶囊，拖动即唤回：先归位到停靠位并展开为圆钮再跟随手指
                 self.collapsed = NO;
                 self.ball.center = [self dockedCenter];
-                self.ball.alpha = 0.96;
+                [self.ball applyVisualCollapsed:NO side:self.ball.collapsedSide];
+                self.ball.alpha = 0.98;
             }
             self.panStart = self.ball.center;
             self.panTouchStart = [g locationInView:self.rootView];
@@ -609,10 +659,11 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         self.collapsed = YES;
         self.waiting = NO;
         [[NSUserDefaults standardUserDefaults] setInteger:side forKey:kDockSide];
-        [UIView animateWithDuration:0.25 animations:^{
+        [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.3 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.ball.center = CGPointMake(x, self.ball.center.y);
-            self.ball.alpha = 0.72;
-        }];
+            [self.ball applyVisualCollapsed:YES side:side];
+            self.ball.alpha = 0.96;
+        } completion:nil];
     } @catch (NSException *e) { NSLog(@"[Repurchase] collapse exception: %@", e.reason); }
 }
 
@@ -624,7 +675,8 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         CGPoint target = [self dockedCenter];
         [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.80 initialSpringVelocity:0.3 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.ball.center = target;
-            self.ball.alpha = 0.96;
+            [self.ball applyVisualCollapsed:NO side:self.ball.collapsedSide];
+            self.ball.alpha = 0.98;
         } completion:nil];
         [self scheduleCollapse];
     } @catch (NSException *e) { NSLog(@"[Repurchase] expand exception: %@", e.reason); }

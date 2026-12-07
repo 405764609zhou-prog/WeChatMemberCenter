@@ -25,7 +25,10 @@
 #import "WXUIHelper.h"
 #import "WXPluginBridge.h"
 #import "WXSyncService.h"
+#import "WXContactHelper.h"
+#import "WXMemberCustomerVC.h"
 #import "../Repurchase/WXRepurchaseModule.h"
+#import "../Repurchase/WXRepurchaseVC.h"
 
 #pragma mark - 原始 IMP 保存（调用原实现用）
 
@@ -1308,6 +1311,77 @@ __attribute__((constructor)) static void WXInit(void) {
         }];
     }
     WXStartRepurchaseModule();
+    [WXRepurchaseRouter setBallTapHandler:^BOOL {
+        UIViewController *top = [WXUIHelper topViewController];
+        if (!top || top.presentedViewController || [top isKindOfClass:[UIAlertController class]]) return NO;
+        NSString *wxid = [WXContactHelper accountForChatController:top];
+        if (!wxid.length || [wxid hasSuffix:@"@chatroom"]) return NO;
+
+        WXPointsStore *store = [WXPointsStore sharedStore];
+        NSString *resolved = [store resolvedWxidForWxid:wxid] ?: wxid;
+        NSString *name = [store aliasForWxid:resolved];
+        if (!name.length) name = [WXContactHelper displayNameForWxid:resolved] ?: resolved;
+        NSInteger meters = [store metersForWxid:resolved];
+        NSInteger points = [store pointsForWxid:resolved];
+        WXSettings *cfg = [WXSettings shared];
+        NSDictionary *curLv = [cfg levelForMeters:meters];
+        NSDictionary *nextLv = [cfg nextLevelForMeters:meters];
+        NSString *lvName = curLv[@"name"] ?: @"普通会员";
+
+        NSMutableString *msg = [NSMutableString stringWithFormat:@"当前积分 %ld · 累计采购 %ld 米", (long)points, (long)meters];
+        if (nextLv) {
+            NSInteger gap = MAX(0, [nextLv[@"minMeters"] integerValue] - meters);
+            if (gap > 0) {
+                NSString *prefix = (gap <= 300) ? @"\n🔥 临门一脚：" : @"\n";
+                [msg appendFormat:@"%@再拿 %ld 米即可升至「%@」", prefix, (long)gap, nextLv[@"name"] ?: @"下一等级"];
+            }
+        } else {
+            [msg appendString:@"\n已达最高会员等级"];
+        }
+
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · %@", name, lvName]
+                                                                       message:msg
+                                                                preferredStyle:UIAlertControllerStyleActionSheet];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"快捷记一笔（回填下单指令）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷记账", name]
+                                                                        message:@"输入本次采购米数（自动回填到聊天输入框）"
+                                                                 preferredStyle:UIAlertControllerStyleAlert];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                tf.placeholder = @"例如 120";
+                tf.keyboardType = UIKeyboardTypeNumberPad;
+            }];
+            [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"回填到输入框" style:UIAlertActionStyleDefault handler:^(UIAlertAction *b) {
+                NSString *raw = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                NSInteger m = [raw integerValue];
+                if (m <= 0) return;
+                NSString *cmd = [NSString stringWithFormat:@"%@%@%ld米", cfg.cmdPrefix ?: @"#", cfg.cmdOrder ?: @"下单", (long)m];
+                [WXInputHelper fillInputWithText:cmd];
+            }]];
+            [top presentViewController:ac animated:YES completion:nil];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"查看客户详情与流水" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            WXMemberCustomerVC *vc = [[WXMemberCustomerVC alloc] initWithWxid:resolved];
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+            nav.modalPresentationStyle = UIModalPresentationPageSheet;
+            __weak UINavigationController *weakNav = nav;
+            vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
+                image:nil primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+                    [weakNav dismissViewControllerAnimated:YES completion:nil];
+                }] menu:nil];
+            [top presentViewController:nav animated:YES completion:nil];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"打开今日待跟进" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [WXRepurchaseRouter openFollowUpFrom:top];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        if (sheet.popoverPresentationController) {
+            sheet.popoverPresentationController.sourceView = top.view;
+            sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1, 1);
+        }
+        [top presentViewController:sheet animated:YES completion:nil];
+        return YES;
+    }];
     [[NSNotificationCenter defaultCenter] addObserverForName:WXMemberCustomerDidMergeNotification
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
             WXReconcileRepurchaseCustomerAliases(note.userInfo);

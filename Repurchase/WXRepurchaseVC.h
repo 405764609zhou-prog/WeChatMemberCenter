@@ -19,6 +19,7 @@
 /// 负责把「点球」通知转成浮层、把「打开主页」通知转成模态
 @interface WXRepurchaseRouter : NSObject
 + (void)install;
++ (void)setBallTapHandler:(BOOL (^)(void))handler;
 + (void)openFollowUpFrom:(UIViewController *)presenter;
 + (void)openComposerForWxid:(NSString *)wxid from:(UIViewController *)presenter;
 + (BOOL)openComposerForCustomer:(WXRepCustomer *)customer from:(UIViewController *)presenter;

@@ -75,6 +75,65 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     [content.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor].active = YES;
 }
 
+@interface WXWorkbenchTile : UIControl
+@property (nonatomic, strong) UILabel *summaryLabel;
+@property (nonatomic, strong) UILabel *badgeLabel;
+- (instancetype)initWithTitle:(NSString *)title summary:(NSString *)summary symbol:(NSString *)symbol tint:(UIColor *)tint;
+@end
+
+@implementation WXWorkbenchTile
+- (instancetype)initWithTitle:(NSString *)title summary:(NSString *)summary symbol:(NSString *)symbol tint:(UIColor *)tint {
+    self = [super initWithFrame:CGRectZero];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.layer.cornerRadius = 16;
+    self.isAccessibilityElement = YES;
+    self.accessibilityLabel = title;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+
+    UIColor *c = tint ?: WXWorkbenchAccent();
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:cfg]];
+    icon.tintColor = c;
+    icon.contentMode = UIViewContentModeCenter;
+    icon.backgroundColor = [c colorWithAlphaComponent:0.12];
+    icon.layer.cornerRadius = 10;
+    [icon.widthAnchor constraintEqualToConstant:36].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:36].active = YES;
+
+    _badgeLabel = [UILabel new];
+    _badgeLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightBold];
+    _badgeLabel.textColor = [UIColor whiteColor];
+    _badgeLabel.backgroundColor = [UIColor colorWithRed:0.95 green:0.42 blue:0.24 alpha:1.0];
+    _badgeLabel.textAlignment = NSTextAlignmentCenter;
+    _badgeLabel.layer.cornerRadius = 10;
+    _badgeLabel.clipsToBounds = YES;
+    _badgeLabel.hidden = YES;
+    [_badgeLabel.heightAnchor constraintEqualToConstant:20].active = YES;
+    [_badgeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:22].active = YES;
+
+    UIStackView *top = WXWorkbenchStack(@[icon, [UIView new], _badgeLabel], UILayoutConstraintAxisHorizontal, 6);
+    top.alignment = UIStackViewAlignmentCenter;
+
+    UILabel *name = WXWorkbenchLabel(title, UIFontTextStyleHeadline, [UIColor labelColor]);
+    name.numberOfLines = 1;
+    _summaryLabel = WXWorkbenchLabel(summary, UIFontTextStyleCaption1, [UIColor secondaryLabelColor]);
+    _summaryLabel.numberOfLines = 2;
+
+    UIStackView *col = WXWorkbenchStack(@[top, name, _summaryLabel], UILayoutConstraintAxisVertical, 8);
+    col.userInteractionEnabled = NO;
+    [self addSubview:col];
+    WXWorkbenchPinView(col, self, 14);
+    [self.heightAnchor constraintGreaterThanOrEqualToConstant:104].active = YES;
+    return self;
+}
+- (NSString *)accessibilityValue { return self.summaryLabel.text; }
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.alpha = highlighted ? 0.72 : 1.0;
+}
+@end
+
 @interface WXWorkbenchRow : UIControl
 @property (nonatomic, strong) UILabel *summaryLabel;
 - (instancetype)initWithTitle:(NSString *)title summary:(NSString *)summary symbol:(NSString *)symbol;
@@ -317,10 +376,15 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 @property (nonatomic, strong) UILabel *customerCount;
 @property (nonatomic, strong) UILabel *purchaseTotal;
 @property (nonatomic, strong) UILabel *pointsTotal;
+@property (nonatomic, strong) UILabel *customerCaption;
+@property (nonatomic, strong) UILabel *purchaseCaption;
+@property (nonatomic, strong) UILabel *pointsCaption;
+@property (nonatomic, strong) UISegmentedControl *periodSwitch;
+@property (nonatomic, strong) UIView *syncDot;
 @property (nonatomic, strong) UILabel *syncPillLabel;
 @property (nonatomic, strong) UIStackView *overviewMetrics;
-@property (nonatomic, strong) WXWorkbenchRow *followUp;
-@property (nonatomic, strong) WXWorkbenchRow *syncRow;
+@property (nonatomic, strong) WXWorkbenchTile *followUp;
+@property (nonatomic, strong) WXWorkbenchTile *syncRow;
 @property (nonatomic, strong) WXWorkbenchRow *syncKeyRow;
 @property (nonatomic, strong) WXWorkbenchRow *resyncRow;
 @property (nonatomic, strong) WXWorkbenchRow *pendingClaimRow;
@@ -339,25 +403,40 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     self.navigationController.navigationBar.tintColor = WXWorkbenchAccent();
 
     UIView *overview = [UIView new];
-    overview.backgroundColor = [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1];
+    overview.backgroundColor = [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1];
     overview.layer.cornerRadius = 20;
     UILabel *overviewTitle = WXWorkbenchLabel(@"经营概览", UIFontTextStyleHeadline, [UIColor whiteColor]);
     overviewTitle.accessibilityTraits |= UIAccessibilityTraitHeader;
 
     UIView *syncPill = [UIView new];
-    syncPill.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.15];
-    syncPill.layer.cornerRadius = 10;
+    syncPill.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.16];
+    syncPill.layer.cornerRadius = 11;
+    self.syncDot = [UIView new];
+    self.syncDot.translatesAutoresizingMaskIntoConstraints = NO;
+    self.syncDot.backgroundColor = [UIColor colorWithRed:0.35 green:0.90 blue:0.65 alpha:1.0];
+    self.syncDot.layer.cornerRadius = 3.5;
+    [self.syncDot.widthAnchor constraintEqualToConstant:7].active = YES;
+    [self.syncDot.heightAnchor constraintEqualToConstant:7].active = YES;
     self.syncPillLabel = WXWorkbenchLabel(@"检查同步中", UIFontTextStyleCaption1, [UIColor whiteColor]);
-    [syncPill addSubview:self.syncPillLabel];
-    self.syncPillLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *pillRow = WXWorkbenchStack(@[self.syncDot, self.syncPillLabel], UILayoutConstraintAxisHorizontal, 6);
+    pillRow.alignment = UIStackViewAlignmentCenter;
+    [syncPill addSubview:pillRow];
     [NSLayoutConstraint activateConstraints:@[
-        [self.syncPillLabel.leadingAnchor constraintEqualToAnchor:syncPill.leadingAnchor constant:10],
-        [self.syncPillLabel.trailingAnchor constraintEqualToAnchor:syncPill.trailingAnchor constant:-10],
-        [self.syncPillLabel.topAnchor constraintEqualToAnchor:syncPill.topAnchor constant:4],
-        [self.syncPillLabel.bottomAnchor constraintEqualToAnchor:syncPill.bottomAnchor constant:-4],
+        [pillRow.leadingAnchor constraintEqualToAnchor:syncPill.leadingAnchor constant:10],
+        [pillRow.trailingAnchor constraintEqualToAnchor:syncPill.trailingAnchor constant:-10],
+        [pillRow.topAnchor constraintEqualToAnchor:syncPill.topAnchor constant:4],
+        [pillRow.bottomAnchor constraintEqualToAnchor:syncPill.bottomAnchor constant:-4],
     ]];
     UIStackView *overviewTop = WXWorkbenchStack(@[overviewTitle, [UIView new], syncPill], UILayoutConstraintAxisHorizontal, 8);
     overviewTop.alignment = UIStackViewAlignmentCenter;
+
+    self.periodSwitch = [[UISegmentedControl alloc] initWithItems:@[@"累计概览", @"本月新增"]];
+    self.periodSwitch.selectedSegmentIndex = 0;
+    self.periodSwitch.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.14];
+    self.periodSwitch.selectedSegmentTintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.92];
+    [self.periodSwitch setTitleTextAttributes:@{NSForegroundColorAttributeName: [[UIColor whiteColor] colorWithAlphaComponent:0.85], NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
+    [self.periodSwitch setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1], NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]} forState:UIControlStateSelected];
+    [self.periodSwitch addTarget:self action:@selector(refreshLedger) forControlEvents:UIControlEventValueChanged];
 
     self.customerCount = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
     self.purchaseTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
@@ -366,52 +445,56 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     self.purchaseTotal.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
     self.pointsTotal.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
     UIColor *muted = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
-    UIStackView *members = WXWorkbenchStack(@[self.customerCount, WXWorkbenchLabel(@"会员人数", UIFontTextStyleCaption1, muted)],
-                                           UILayoutConstraintAxisVertical, 4);
-    UIStackView *purchase = WXWorkbenchStack(@[self.purchaseTotal, WXWorkbenchLabel(@"累计采购（米）", UIFontTextStyleCaption1, muted)],
-                                            UILayoutConstraintAxisVertical, 4);
-    UIStackView *points = WXWorkbenchStack(@[self.pointsTotal, WXWorkbenchLabel(@"当前总积分", UIFontTextStyleCaption1, muted)],
-                                          UILayoutConstraintAxisVertical, 4);
+    self.customerCaption = WXWorkbenchLabel(@"会员人数", UIFontTextStyleCaption1, muted);
+    self.purchaseCaption = WXWorkbenchLabel(@"累计采购（米）", UIFontTextStyleCaption1, muted);
+    self.pointsCaption = WXWorkbenchLabel(@"当前总积分", UIFontTextStyleCaption1, muted);
+    UIStackView *members = WXWorkbenchStack(@[self.customerCount, self.customerCaption], UILayoutConstraintAxisVertical, 4);
+    UIStackView *purchase = WXWorkbenchStack(@[self.purchaseTotal, self.purchaseCaption], UILayoutConstraintAxisVertical, 4);
+    UIStackView *points = WXWorkbenchStack(@[self.pointsTotal, self.pointsCaption], UILayoutConstraintAxisVertical, 4);
     UIStackView *metrics = WXWorkbenchStack(@[members, purchase, points], UILayoutConstraintAxisHorizontal, 10);
     self.overviewMetrics = metrics;
     [self updateOverviewLayout];
-    UIStackView *overviewContent = WXWorkbenchStack(@[overviewTop, metrics], UILayoutConstraintAxisVertical, 18);
+    UIStackView *overviewContent = WXWorkbenchStack(@[overviewTop, self.periodSwitch, metrics], UILayoutConstraintAxisVertical, 14);
     [overview addSubview:overviewContent];
     WXWorkbenchPinView(overviewContent, overview, 18);
 
-    self.followUp = [[WXWorkbenchRow alloc] initWithTitle:@"今日跟进" summary:@"" symbol:@"list.bullet"];
+    // 2×2 核心磁贴网格：一屏直达最高频 4 项功能
+    self.followUp = [[WXWorkbenchTile alloc] initWithTitle:@"今日跟进" summary:@"" symbol:@"sparkles" tint:WXWorkbenchAccent()];
     [self.followUp addTarget:self action:@selector(openFollowUp) forControlEvents:UIControlEventTouchUpInside];
-    WXWorkbenchRow *customers = [[WXWorkbenchRow alloc] initWithTitle:@"客户与账本"
-        summary:@"查找客户、采购与积分记录" symbol:@"person.2"];
+    WXWorkbenchTile *customers = [[WXWorkbenchTile alloc] initWithTitle:@"客户与账本"
+        summary:@"查客户、米数与流水" symbol:@"person.2.fill" tint:[UIColor systemTealColor]];
     [customers addTarget:self action:@selector(openCustomers) forControlEvents:UIControlEventTouchUpInside];
-    WXWorkbenchRow *shop = [[WXWorkbenchRow alloc] initWithTitle:@"商城每周榜单"
-        summary:@"按周导出采购排名 CSV" symbol:@"chart.bar"];
+    WXWorkbenchTile *shop = [[WXWorkbenchTile alloc] initWithTitle:@"商城周榜"
+        summary:@"按周核对并导出 CSV" symbol:@"chart.bar.fill" tint:[UIColor systemOrangeColor]];
     [shop addTarget:self action:@selector(openShopExport) forControlEvents:UIControlEventTouchUpInside];
-    self.syncRow = [[WXWorkbenchRow alloc] initWithTitle:@"双向同步 / 立即同步"
-        summary:@"正在读取…" symbol:@"arrow.triangle.2.circlepath"];
+    self.syncRow = [[WXWorkbenchTile alloc] initWithTitle:@"立即双向同步"
+        summary:@"上传记账 + 拉取商城" symbol:@"arrow.triangle.2.circlepath" tint:[UIColor systemBlueColor]];
     [self.syncRow addTarget:self action:@selector(syncNowTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *gridRow1 = WXWorkbenchStack(@[self.followUp, customers], UILayoutConstraintAxisHorizontal, 12);
+    gridRow1.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *gridRow2 = WXWorkbenchStack(@[shop, self.syncRow], UILayoutConstraintAxisHorizontal, 12);
+    gridRow2.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *dailyGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"常用业务"), gridRow1, gridRow2],
+                                               UILayoutConstraintAxisVertical, 12);
+
+    self.pendingClaimRow = [[WXWorkbenchRow alloc] initWithTitle:@"待补发认领码"
+        summary:@"暂无待补发的认领码" symbol:@"envelope"];
+    [self.pendingClaimRow addTarget:self action:@selector(pendingClaimTapped) forControlEvents:UIControlEventTouchUpInside];
     self.syncKeyRow = [[WXWorkbenchRow alloc] initWithTitle:@"同步密钥"
         summary:@"未配置，点击设置" symbol:@"key"];
     [self.syncKeyRow addTarget:self action:@selector(syncKeyTapped) forControlEvents:UIControlEventTouchUpInside];
     self.resyncRow = [[WXWorkbenchRow alloc] initWithTitle:@"全量重推"
         summary:@"重新同步账本，更新商城积分和采购米数" symbol:@"arrow.clockwise"];
     [self.resyncRow addTarget:self action:@selector(resyncTapped) forControlEvents:UIControlEventTouchUpInside];
-    self.pendingClaimRow = [[WXWorkbenchRow alloc] initWithTitle:@"待补发认领码"
-        summary:@"暂无待补发的认领码" symbol:@"envelope"];
-    [self.pendingClaimRow addTarget:self action:@selector(pendingClaimTapped) forControlEvents:UIControlEventTouchUpInside];
     WXWorkbenchRow *settings = [[WXWorkbenchRow alloc] initWithTitle:@"会员设置"
         summary:@"等级、通知、记账规则、云端网址与备份" symbol:@"gearshape"];
     [settings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
 
-    UIStackView *dailyGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"日常业务"), self.followUp, customers, shop],
-                                               UILayoutConstraintAxisVertical, 10);
-    UIStackView *syncGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"多手机与云端双向同步"), self.syncRow, self.syncKeyRow, self.resyncRow, self.pendingClaimRow],
-                                              UILayoutConstraintAxisVertical, 10);
-    UIStackView *configGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"系统与规则"), settings],
-                                                UILayoutConstraintAxisVertical, 10);
-    UIStackView *actions = WXWorkbenchStack(@[dailyGroup, syncGroup, configGroup],
-                                            UILayoutConstraintAxisVertical, 18);
-    WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, actions], UILayoutConstraintAxisVertical, 20), self.view);
+    UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), self.pendingClaimRow, self.syncKeyRow, self.resyncRow, settings],
+                                             UILayoutConstraintAxisVertical, 10);
+    UIStackView *actions = WXWorkbenchStack(@[dailyGroup, auxGroup], UILayoutConstraintAxisVertical, 18);
+    WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, actions], UILayoutConstraintAxisVertical, 18), self.view);
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(followUpDidChange:) name:WXRepFollowChangedNotification object:nil];
     [center addObserver:self selector:@selector(outboxArchived:) name:WXSyncOutboxArchivedNotification object:nil];
@@ -504,7 +587,37 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 }
 
 - (void)refreshLedger {
-    NSDictionary *statistics = [[WXPointsStore sharedStore] statistics];
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    if (self.periodSwitch && self.periodSwitch.selectedSegmentIndex == 1) {
+        NSDateFormatter *ymFmt = [NSDateFormatter new];
+        ymFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        ymFmt.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+        ymFmt.dateFormat = @"yyyy-MM";
+        NSString *monthPrefix = [ymFmt stringFromDate:[NSDate date]];
+        NSMutableSet *monthBuyers = [NSMutableSet set];
+        NSInteger monthMeters = 0, monthPoints = 0;
+        for (NSString *wxid in [store allWxidsSortedByPoints]) {
+            for (WXPointsRecord *r in [store recordsForWxid:wxid limit:200]) {
+                if (r.reversed) continue;
+                if ([r.date isKindOfClass:[NSString class]] && [r.date hasPrefix:monthPrefix]) {
+                    if (r.meters > 0) [monthBuyers addObject:wxid];
+                    monthMeters += r.meters;
+                    monthPoints += r.delta;
+                }
+            }
+        }
+        self.customerCaption.text = @"本月活跃（人）";
+        self.purchaseCaption.text = @"本月采购（米）";
+        self.pointsCaption.text = @"本月积分净增";
+        self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:@(monthBuyers.count) numberStyle:NSNumberFormatterDecimalStyle];
+        self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:@(monthMeters) numberStyle:NSNumberFormatterDecimalStyle];
+        self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:@(monthPoints) numberStyle:NSNumberFormatterDecimalStyle];
+        return;
+    }
+    NSDictionary *statistics = [store statistics];
+    self.customerCaption.text = @"会员人数";
+    self.purchaseCaption.text = @"累计采购（米）";
+    self.pointsCaption.text = @"当前总积分";
     self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:statistics[@"customers"] ?: @0
                                                                numberStyle:NSNumberFormatterDecimalStyle];
     self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:statistics[@"totalMeters"] ?: @0
@@ -515,14 +628,16 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 
 - (void)refreshFollowUp {
     NSUInteger count = [WXRepurchaseRouter currentFollowUpCount];
+    self.followUp.badgeLabel.hidden = (count == 0);
+    self.followUp.badgeLabel.text = count > 99 ? @" 99+ " : [NSString stringWithFormat:@" %lu ", (unsigned long)count];
     if (count > 0) {
-        self.followUp.summaryLabel.text = [NSString stringWithFormat:@"%lu 位待跟进 · 可编辑 AI 草稿", (unsigned long)count];
+        self.followUp.summaryLabel.text = [NSString stringWithFormat:@"%lu 位待跟进 · AI 话术", (unsigned long)count];
         return;
     }
     NSUInteger totalCustomers = [[WXPointsStore sharedStore] totalCount];
     self.followUp.summaryLabel.text = totalCustomers > 0
-        ? [NSString stringWithFormat:@"今日暂无到期 · 查看全部 %lu 位客户与记录", (unsigned long)totalCustomers]
-        : @"暂无客户 · 记账后自动纳入跟进";
+        ? [NSString stringWithFormat:@"暂无到期 · 共 %lu 位客户", (unsigned long)totalCustomers]
+        : @"记账后自动纳入跟进";
 }
 
 - (void)close {
@@ -573,7 +688,12 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
             ? [NSString stringWithFormat:@" · 有 %lu 笔超限未同步", (unsigned long)overLimitDropped] : @"";
         self.syncRow.summaryLabel.text = [NSString stringWithFormat:@"上次推送：%@ · 待传 %lu 条%@%@",
             lastText, (unsigned long)pending, keyNote, overLimitNote];
-        self.syncPillLabel.text = ![[WXSyncService sharedService] hasRepKey]
+        BOOL hasKey = [[WXSyncService sharedService] hasRepKey];
+        self.syncDot.backgroundColor = !hasKey
+            ? [UIColor colorWithRed:0.95 green:0.65 blue:0.25 alpha:1.0]
+            : (pending > 0 ? [UIColor colorWithRed:0.98 green:0.78 blue:0.25 alpha:1.0]
+                           : [UIColor colorWithRed:0.35 green:0.90 blue:0.65 alpha:1.0]);
+        self.syncPillLabel.text = !hasKey
             ? @"未配密钥"
             : (pending > 0 ? [NSString stringWithFormat:@"待上传 %lu 笔", (unsigned long)pending] : @"云端双向已连");
         // M-N7：显示当前密钥对应的 rep 名字（如“同步密钥：老板 rep-boss-01 已配置”），
