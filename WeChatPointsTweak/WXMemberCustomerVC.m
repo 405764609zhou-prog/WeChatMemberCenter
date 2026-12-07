@@ -653,7 +653,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
             : (record.meters < 0 ? @"退货" : (record.meters > 0 ? @"采购" : @"积分调整"));
         if (record.fromCloud) {
             if ([record.kind isEqualToString:WXMemberRedemptionKind]) kind = @"商城兑换";
-            else if ([record.kind isEqualToString:@"reward"]) kind = @"周榜奖励";
+            else if ([record.kind isEqualToString:@"reward"]) kind = @"月榜奖励";
             else if ([record.kind isEqualToString:@"honor"]) kind = @"荣誉奖励";
             else if ([record.kind isEqualToString:@"admin"]) kind = @"后台调账";
             else kind = @"云端同步";
@@ -749,9 +749,9 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         else if ([row[1] hasPrefix:@"兑换"]) { titleColor = [UIColor systemBlueColor]; sym = @"gift.circle.fill"; icColor = [UIColor systemBlueColor]; }
         else if ([row[1] hasPrefix:@"推荐"]) { titleColor = [UIColor systemOrangeColor]; sym = @"person.2.circle.fill"; icColor = [UIColor systemOrangeColor]; }
         else { sym = @"slider.horizontal.3"; icColor = [UIColor systemGrayColor]; }
-    } else if ([row[1] hasPrefix:@"商城兑换"] || [row[1] hasPrefix:@"周榜奖励"] ||
-               [row[1] hasPrefix:@"荣誉奖励"] || [row[1] hasPrefix:@"后台调账"] ||
-               [row[1] hasPrefix:@"云端同步"]) {
+    } else if ([row[1] hasPrefix:@"商城兑换"] || [row[1] hasPrefix:@"月榜奖励"] ||
+               [row[1] hasPrefix:@"周榜奖励"] || [row[1] hasPrefix:@"荣誉奖励"] ||
+               [row[1] hasPrefix:@"后台调账"] || [row[1] hasPrefix:@"云端同步"]) {
         BOOL isRedeem = [row[1] hasPrefix:@"商城兑换"];
         titleColor = isRedeem ? [UIColor systemBlueColor] : [UIColor systemTealColor];
         sym = isRedeem ? @"gift.fill" : @"icloud.and.arrow.down.fill";

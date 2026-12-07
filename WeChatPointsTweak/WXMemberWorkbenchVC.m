@@ -212,7 +212,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     self.calendar.firstWeekday = 2;
     self.calendar.minimumDaysInFirstWeek = 4;
 
-    UILabel *instruction = WXWorkbenchLabel(@"可切换周榜、月榜、年榜预览核对，并一键导出脱敏 CSV。", UIFontTextStyleSubheadline,
+    UILabel *instruction = WXWorkbenchLabel(@"本机统计支持切换周榜、月榜、年榜预览与导出（多手机全量汇总请在管理后台「业绩统计」查看）。", UIFontTextStyleSubheadline,
                                              [UIColor secondaryLabelColor]);
     self.periodSegment = [[UISegmentedControl alloc] initWithItems:@[@"周榜", @"月榜", @"年榜"]];
     self.periodSegment.selectedSegmentIndex = 0;

@@ -460,7 +460,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     if ([records[index][@"fromCloud"] boolValue]) {
         [_lock unlock];
         if (error) *error = [NSError errorWithDomain:@"WXMemberLedger" code:6
-            userInfo:@{NSLocalizedDescriptionKey:@"商城兑换、周榜/荣誉奖励及后台调账由云端维护，不可在手机端本地撤销。"}];
+            userInfo:@{NSLocalizedDescriptionKey:@"商城兑换、月榜/荣誉奖励及后台调账由云端维护，不可在手机端本地撤销。"}];
         return NO;
     }
     NSMutableDictionary *entry = [records[index] mutableCopy];
@@ -1174,7 +1174,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
         NSString *note = [ev[@"note"] isKindOfClass:[NSString class]] ? ev[@"note"] : @"";
         if (note.length == 0) {
             if (isRedeem) note = @"商城礼品兑换";
-            else if ([rawKind isEqualToString:@"reward"]) note = @"周榜积分奖励";
+            else if ([rawKind isEqualToString:@"reward"]) note = @"月榜积分奖励";
             else if ([rawKind isEqualToString:@"honor"]) note = @"荣誉奖励";
             else if ([rawKind isEqualToString:@"admin"]) note = @"后台调账";
             else note = @"云端同步";

@@ -2454,7 +2454,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)showBridgeTips {
     NSString *tip = [NSString stringWithFormat:
-        @"复购跟进和商城周榜共用本地会员账本。账本保存成功后，复购会自动刷新。\n\n"
+        @"复购跟进和商城榜单共用本地会员账本。账本保存成功后，复购会自动刷新。\n\n"
         @"当前状态：%@\n\n"
         @"外部工具对接\n"
         @"账本更新通知：%@（path / time / customerCount / schema）\n"
