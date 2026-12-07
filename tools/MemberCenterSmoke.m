@@ -1345,6 +1345,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                     spec[@"cls"], CGRectGetMinY(bannerRect), CGRectGetMaxY(navBarRect)]];
         }
         [navigation popViewControllerAnimated:NO];
+        [navigation.view setNeedsLayout];
+        [navigation.view layoutIfNeeded];
     }
 }
 
@@ -1378,6 +1380,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:passWin != nil message:@"R2-C3: WXRepPassWindow was not attached to windowScene"];
     if (!passWin) { if (done) done(); return; }
 
+    [navigation.view setNeedsLayout];
+    [navigation.view layoutIfNeeded];
     UITextView *mainInput = [[UITextView alloc] initWithFrame:CGRectMake(20, 120, 260, 44)];
     mainInput.text = @"main-chat-draft";
     [navigation.topViewController.view addSubview:mainInput];

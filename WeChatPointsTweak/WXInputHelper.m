@@ -36,6 +36,8 @@ static UIWindow *WXKeyWindow(void) {
     BOOL (^isUsableWindow)(UIWindow *) = ^BOOL(UIWindow *w) {
         if (!w || w.hidden || !w.rootViewController) return NO;
         if (passCls && [w isKindOfClass:passCls]) return NO;
+        NSString *cls = NSStringFromClass([w class]);
+        if ([cls containsString:@"Keyboard"] || [cls containsString:@"TextEffects"]) return NO;
         return YES;
     };
     if (@available(iOS 13.0, *)) {
