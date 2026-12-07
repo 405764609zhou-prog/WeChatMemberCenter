@@ -874,7 +874,7 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
         [stack add:followStatus height:48 gap:6];
         UIView *aiHeader = [UIView new];
         aiHeader.tag = 8456;
-        UILabel *aiTitle = [WXRepTheme label:@"AI 网页提示词（点可编辑 · 长按复制）" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
+        UILabel *aiTitle = [WXRepTheme label:@"AI 网页提示词（点可编辑）" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
         aiTitle.tag = 8457;
         [aiHeader addSubview:aiTitle];
         UIButton *aiAction = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -970,7 +970,12 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
                                                     attributes:@{NSFontAttributeName: font}
                                                        context:nil];
         CGFloat minH = (idx == 1 ? 82.0 : 94.0);
-        CGFloat targetH = MAX(minH, ceil(measured.size.height) + 26.0);
+        CGFloat rawH = MAX(minH, ceil(measured.size.height) + 26.0);
+        CGFloat targetH = (idx == 1) ? MIN(132.0, rawH) : rawH;
+        if (idx == 1) {
+            btn.titleLabel.numberOfLines = 5;
+            btn.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        }
         [stack setHeight:targetH forView:box];
     }
 }
