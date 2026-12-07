@@ -203,6 +203,11 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     NSInteger referralRate = [d[@"referralPointsPerPerson"] integerValue];
     self.referralPointsPerPerson = referralRate > 0 && referralRate <= 999999999 ? referralRate : 100;
     self.showReferralCountInNotice = WXBoolValue(d[@"showReferralCountInNotice"], YES);
+    self.alwaysShowShippingBanner = WXBoolValue(d[@"alwaysShowShippingBanner"], YES);
+    NSInteger syncMin = d[@"autoSyncIntervalMinutes"] ? [d[@"autoSyncIntervalMinutes"] integerValue] : 5;
+    self.autoSyncIntervalMinutes = (syncMin >= 0 && syncMin <= 1440) ? syncMin : 5;
+    NSInteger resyncHr = d[@"autoResyncIntervalHours"] ? [d[@"autoResyncIntervalHours"] integerValue] : 24;
+    self.autoResyncIntervalHours = (resyncHr >= 0 && resyncHr <= 720) ? resyncHr : 24;
     self.topTierNotice = [d[@"topTierNotice"] isKindOfClass:[NSString class]] ? d[@"topTierNotice"] : @"";
     self.memberNoticeTemplates = [d[@"memberNoticeTemplates"] isKindOfClass:[NSDictionary class]]
         ? d[@"memberNoticeTemplates"] : @{};
@@ -310,6 +315,23 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         self.schemaVersion = 5;
         changed = YES;
         NSLog(@"[WeChatPoints] migrated to schema 5: upgrade text templates");
+    }
+    if (self.schemaVersion < 6) {
+        // v0.20.1：迁移到老板定稿的 5 段清爽下单文案与排名/推荐独立控制
+        self.noticeTemplate = kWXDefaultNoticeTemplate;
+        self.subNoticeTemplate = kWXDefaultSubNoticeTemplate;
+        self.noticeBlocks = kWXDefaultNoticeBlocks;
+        self.subNoticeBlocks = kWXDefaultSubNoticeBlocks;
+        self.upgradeReminderTemplate = kWXDefaultUpgradeReminderTemplate;
+        self.noticeRankTitle = kWXDefaultNoticeRankTitle;
+        self.showRankInNotice = YES;
+        self.showReferralCountInNotice = YES;
+        self.alwaysShowShippingBanner = YES;
+        if (self.autoSyncIntervalMinutes <= 0) self.autoSyncIntervalMinutes = 5;
+        if (self.autoResyncIntervalHours <= 0) self.autoResyncIntervalHours = 24;
+        self.schemaVersion = 6;
+        changed = YES;
+        NSLog(@"[WeChatPoints] migrated to schema 6: 5-paragraph boss notice template & auto-sync defaults");
     }
     return changed;
 }
@@ -462,6 +484,9 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         @"memberNoticeTemplates":self.memberNoticeTemplates ?: @{},
         @"referralPointsPerPerson":@(self.referralPointsPerPerson),
         @"showReferralCountInNotice":@(self.showReferralCountInNotice),
+        @"alwaysShowShippingBanner":@(self.alwaysShowShippingBanner),
+        @"autoSyncIntervalMinutes":@(self.autoSyncIntervalMinutes),
+        @"autoResyncIntervalHours":@(self.autoResyncIntervalHours),
         @"topTierNotice":self.topTierNotice ?: @"",
         @"blockSpacing":        @(self.blockSpacing),
         @"upgradeReminderTemplate": self.upgradeReminderTemplate ?: kWXDefaultUpgradeReminderTemplate,
@@ -552,7 +577,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         NSUInteger position = [lines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
             return [line containsString:@"{排名行}"] || [line containsString:@"{排名}"];
         }];
-        [lines insertObject:@"推荐伙伴：{累计推荐人数} 人 🤝" atIndex:position == NSNotFound ? lines.count : position + 1];
+        [lines insertObject:@"伙伴推荐：{累计推荐人数} 人 [握手]" atIndex:position == NSNotFound ? lines.count : position + 1];
     }
     return [lines componentsJoinedByString:@"\n"];
 }
@@ -966,7 +991,7 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
     NSString *rankValue = @"";
     if (self.showRankInNotice) {
         NSString *title = self.noticeRankTitle.length ? self.noticeRankTitle : kWXDefaultNoticeRankTitle;
-        rankLine = [NSString stringWithFormat:@"%@：第 %lu 名 🏆", title, (unsigned long)rank];
+        rankLine = [NSString stringWithFormat:@"%@：第 %lu 名[强]", title, (unsigned long)rank];
         rankValue = [NSString stringWithFormat:@"%lu", (unsigned long)rank];
     }
 
@@ -997,7 +1022,7 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
             return [line containsString:@"{升级提醒}"] || [line containsString:@"{自定义内容}"];
         }];
         if (insert == NSNotFound) insert = sourceLines.count;
-        [sourceLines insertObject:@"推荐伙伴：{累计推荐人数} 人 🤝" atIndex:insert];
+        [sourceLines insertObject:@"伙伴推荐：{累计推荐人数} 人 [握手]" atIndex:insert];
     }
     for (NSString *line in sourceLines) {
         if ((!self.showReferralCountInNotice && [line containsString:@"{累计推荐人数}"]) ||
@@ -1032,7 +1057,7 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
         [merged insertObject:rankLine atIndex:(NSUInteger)insertAt];
         out = [merged componentsJoinedByString:@"\n"];
     }
-    return isAdd ? out : WXCompressBlankLines(out);
+    return WXCompressBlankLines(out);
 }
 
 - (NSString *)renderNoticeForWxid:(NSString *)wxid

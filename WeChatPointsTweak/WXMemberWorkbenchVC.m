@@ -184,8 +184,11 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 @end
 
 @interface WXWeeklyShopExportVC : UIViewController
+@property (nonatomic, strong) UISegmentedControl *periodSegment;
+@property (nonatomic, strong) UISegmentedControl *presets;
 @property (nonatomic, strong) UIDatePicker *picker;
 @property (nonatomic, strong) UILabel *rangeLabel;
+@property (nonatomic, strong) UILabel *columnsLabel;
 @property (nonatomic, strong) UIButton *exportButton;
 @property (nonatomic, strong) NSCalendar *calendar;
 @property (nonatomic, strong) UIStackView *previewRows;
@@ -195,21 +198,31 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 @end
 
 @implementation WXWeeklyShopExportVC
+- (NSString *)currentPeriod {
+    NSInteger idx = self.periodSegment ? self.periodSegment.selectedSegmentIndex : 0;
+    return idx == 1 ? @"month" : (idx == 2 ? @"year" : @"week");
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"商城每周榜单";
+    self.title = @"商城榜单";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     self.calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
     self.calendar.firstWeekday = 2;
     self.calendar.minimumDaysInFirstWeek = 4;
 
-    UILabel *instruction = WXWorkbenchLabel(@"核对周榜后，导出 CSV 到商城后台。", UIFontTextStyleSubheadline,
+    UILabel *instruction = WXWorkbenchLabel(@"可切换周榜、月榜、年榜预览核对，并一键导出脱敏 CSV。", UIFontTextStyleSubheadline,
                                              [UIColor secondaryLabelColor]);
-    UISegmentedControl *presets = [[UISegmentedControl alloc] initWithItems:@[@"本周", @"上周", @"其他周"]];
-    presets.selectedSegmentIndex = 0;
-    [presets.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [presets addTarget:self action:@selector(selectWeek:) forControlEvents:UIControlEventValueChanged];
+    self.periodSegment = [[UISegmentedControl alloc] initWithItems:@[@"周榜", @"月榜", @"年榜"]];
+    self.periodSegment.selectedSegmentIndex = 0;
+    [self.periodSegment.heightAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;
+    [self.periodSegment addTarget:self action:@selector(selectPeriod:) forControlEvents:UIControlEventValueChanged];
+
+    self.presets = [[UISegmentedControl alloc] initWithItems:@[@"本周", @"上周", @"其他周"]];
+    self.presets.selectedSegmentIndex = 0;
+    [self.presets.heightAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;
+    [self.presets addTarget:self action:@selector(selectPreset:) forControlEvents:UIControlEventValueChanged];
 
     self.picker = [UIDatePicker new];
     self.picker.datePickerMode = UIDatePickerModeDate;
@@ -218,7 +231,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     self.picker.timeZone = self.calendar.timeZone;
     self.picker.maximumDate = [NSDate date];
     [self.picker addTarget:self action:@selector(updateRange) forControlEvents:UIControlEventValueChanged];
-    UILabel *dateTitle = WXWorkbenchLabel(@"选择周内日期", UIFontTextStyleBody, [UIColor labelColor]);
+    UILabel *dateTitle = WXWorkbenchLabel(@"选择榜单日期", UIFontTextStyleBody, [UIColor labelColor]);
     UIStackView *dateRow = WXWorkbenchStack(@[dateTitle, self.picker], UILayoutConstraintAxisHorizontal, 12);
     dateRow.alignment = UIStackViewAlignmentCenter;
     dateRow.hidden = YES;
@@ -234,37 +247,68 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     [self.exportButton.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
     [self.exportButton addTarget:self action:@selector(exportWeek) forControlEvents:UIControlEventTouchUpInside];
 
-    UILabel *columns = WXWorkbenchLabel(@"CSV 包含周起始日、榜单显示名、净采购米数和已确认的省份。", UIFontTextStyleFootnote,
-                                         [UIColor secondaryLabelColor]);
+    self.columnsLabel = WXWorkbenchLabel(@"CSV 包含周期起始、榜单脱敏名、净采购米数和省份（仅统计本机账本；多手机汇总请在管理后台导出）。",
+                                         UIFontTextStyleFootnote, [UIColor secondaryLabelColor]);
     self.previewRows = WXWorkbenchStack(@[], UILayoutConstraintAxisVertical, 10);
-    UIStackView *controls = WXWorkbenchStack(@[instruction, presets, dateRow, self.rangeLabel, self.exportButton,
-                                               self.previewRows, columns],
-                                           UILayoutConstraintAxisVertical, 16);
+    UIStackView *controls = WXWorkbenchStack(@[instruction, self.periodSegment, self.presets, dateRow,
+                                               self.rangeLabel, self.exportButton, self.previewRows, self.columnsLabel],
+                                           UILayoutConstraintAxisVertical, 14);
     WXWorkbenchPlaceStack(controls, self.view);
     [self updateRange];
 }
 
-- (void)selectWeek:(UISegmentedControl *)control {
+- (void)selectPeriod:(UISegmentedControl *)control {
+    NSString *p = [self currentPeriod];
+    NSArray<NSString *> *titles = [p isEqualToString:@"month"] ? @[@"本月", @"上月", @"其他月"]
+        : ([p isEqualToString:@"year"] ? @[@"今年", @"去年", @"其他年"] : @[@"本周", @"上周", @"其他周"]);
+    for (NSUInteger i = 0; i < 3; i++) {
+        [self.presets setTitle:titles[i] forSegmentAtIndex:i];
+    }
+    self.presets.selectedSegmentIndex = 0;
+    self.picker.superview.hidden = YES;
+    self.picker.date = [NSDate date];
+    [self updateRange];
+}
+
+- (void)selectPreset:(UISegmentedControl *)control {
     self.picker.superview.hidden = control.selectedSegmentIndex != 2;
     if (control.selectedSegmentIndex == 2) return;
-    self.picker.date = [self.calendar dateByAddingUnit:NSCalendarUnitDay
-        value:control.selectedSegmentIndex == 1 ? -7 : 0 toDate:[NSDate date] options:0];
+    NSString *p = [self currentPeriod];
+    NSDate *now = [NSDate date];
+    if (control.selectedSegmentIndex == 0) {
+        self.picker.date = now;
+    } else if ([p isEqualToString:@"month"]) {
+        self.picker.date = [self.calendar dateByAddingUnit:NSCalendarUnitMonth value:-1 toDate:now options:0];
+    } else if ([p isEqualToString:@"year"]) {
+        self.picker.date = [self.calendar dateByAddingUnit:NSCalendarUnitYear value:-1 toDate:now options:0];
+    } else {
+        self.picker.date = [self.calendar dateByAddingUnit:NSCalendarUnitDay value:-7 toDate:now options:0];
+    }
     [self updateRange];
 }
 
 - (void)updateRange {
-    NSDate *monday = nil;
-    if (![self.calendar rangeOfUnit:NSCalendarUnitWeekOfYear startDate:&monday interval:NULL forDate:self.picker.date]) return;
-    NSDate *sunday = [self.calendar dateByAddingUnit:NSCalendarUnitDay value:6 toDate:monday options:0];
+    NSString *period = [self currentPeriod];
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.calendar = self.calendar;
     formatter.timeZone = self.calendar.timeZone;
-    formatter.dateFormat = @"yyyy.MM.dd";
-    NSString *from = [formatter stringFromDate:monday];
-    if ([self.calendar component:NSCalendarUnitYear fromDate:monday] == [self.calendar component:NSCalendarUnitYear fromDate:sunday]) {
-        formatter.dateFormat = @"MM.dd";
+    if ([period isEqualToString:@"month"]) {
+        formatter.dateFormat = @"yyyy 年 MM 月";
+        self.rangeLabel.text = [formatter stringFromDate:self.picker.date];
+    } else if ([period isEqualToString:@"year"]) {
+        formatter.dateFormat = @"yyyy 年度";
+        self.rangeLabel.text = [formatter stringFromDate:self.picker.date];
+    } else {
+        NSDate *monday = nil;
+        if (![self.calendar rangeOfUnit:NSCalendarUnitWeekOfYear startDate:&monday interval:NULL forDate:self.picker.date]) return;
+        NSDate *sunday = [self.calendar dateByAddingUnit:NSCalendarUnitDay value:6 toDate:monday options:0];
+        formatter.dateFormat = @"yyyy.MM.dd";
+        NSString *from = [formatter stringFromDate:monday];
+        if ([self.calendar component:NSCalendarUnitYear fromDate:monday] == [self.calendar component:NSCalendarUnitYear fromDate:sunday]) {
+            formatter.dateFormat = @"MM.dd";
+        }
+        self.rangeLabel.text = [NSString stringWithFormat:@"%@ – %@", from, [formatter stringFromDate:sunday]];
     }
-    self.rangeLabel.text = [NSString stringWithFormat:@"%@ – %@", from, [formatter stringFromDate:sunday]];
     self.ranking = nil;
     self.exportButton.enabled = NO;
     self.exportButton.alpha = 0.45;
@@ -274,7 +318,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     NSUInteger generation = ++self.previewGeneration;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSDictionary *ranking = [[WXPointsStore sharedStore] weeklyRankingForDate:date error:NULL];
+        NSDictionary *ranking = [[WXPointsStore sharedStore] rankingForPeriod:period date:date error:NULL];
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || self.previewGeneration != generation) return;
@@ -284,7 +328,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
             self.exportButton.alpha = self.exportButton.enabled ? 1.0 : 0.45;
             [self.exportButton setTitle:@"暂无可导出的榜单" forState:UIControlStateDisabled];
             if (rows.count == 0) {
-                UILabel *empty = WXWorkbenchLabel(@"本周还没有净采购记录，记账后会自动汇总到这里。",
+                UILabel *empty = WXWorkbenchLabel(@"所选时间段还没有净采购记录，记账后会自动汇总到这里。",
                     UIFontTextStyleSubheadline, [UIColor secondaryLabelColor]);
                 empty.textAlignment = NSTextAlignmentCenter;
                 [self.previewRows addArrangedSubview:empty];
@@ -335,7 +379,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error = nil;
-        NSString *path = [[WXPointsStore sharedStore] exportWeeklyRankingCSV:ranking error:&error];
+        NSString *path = [[WXPointsStore sharedStore] exportRankingCSV:ranking error:&error];
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf finishExportAtPath:path error:error generation:generation]; });
     });
 }
@@ -464,10 +508,10 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     WXWorkbenchTile *customers = [[WXWorkbenchTile alloc] initWithTitle:@"客户与账本"
         summary:@"查客户、米数与流水" symbol:@"person.2.fill" tint:[UIColor systemTealColor]];
     [customers addTarget:self action:@selector(openCustomers) forControlEvents:UIControlEventTouchUpInside];
-    WXWorkbenchTile *shop = [[WXWorkbenchTile alloc] initWithTitle:@"商城周榜"
-        summary:@"按周核对并导出 CSV" symbol:@"chart.bar.fill" tint:[UIColor systemOrangeColor]];
+    WXWorkbenchTile *shop = [[WXWorkbenchTile alloc] initWithTitle:@"商城榜单"
+        summary:@"周榜·月榜·年榜导出" symbol:@"chart.bar.fill" tint:[UIColor systemOrangeColor]];
     [shop addTarget:self action:@selector(openShopExport) forControlEvents:UIControlEventTouchUpInside];
-    self.syncRow = [[WXWorkbenchTile alloc] initWithTitle:@"立即双向同步"
+    self.syncRow = [[WXWorkbenchTile alloc] initWithTitle:@"云端同步"
         summary:@"上传记账 + 拉取商城" symbol:@"arrow.triangle.2.circlepath" tint:[UIColor systemBlueColor]];
     [self.syncRow addTarget:self action:@selector(syncNowTapped) forControlEvents:UIControlEventTouchUpInside];
 
@@ -484,9 +528,9 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     self.syncKeyRow = [[WXWorkbenchRow alloc] initWithTitle:@"同步密钥"
         summary:@"未配置，点击设置" symbol:@"key"];
     [self.syncKeyRow addTarget:self action:@selector(syncKeyTapped) forControlEvents:UIControlEventTouchUpInside];
-    self.resyncRow = [[WXWorkbenchRow alloc] initWithTitle:@"全量重推"
-        summary:@"重新同步账本，更新商城积分和采购米数" symbol:@"arrow.clockwise"];
-    [self.resyncRow addTarget:self action:@selector(resyncTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.resyncRow = [[WXWorkbenchRow alloc] initWithTitle:@"自动同步与全量校对"
+        summary:@"定时静默同步 · 手动全量重推" symbol:@"clock.arrow.2.circlepath"];
+    [self.resyncRow addTarget:self action:@selector(syncScheduleMenuTapped) forControlEvents:UIControlEventTouchUpInside];
     WXWorkbenchRow *settings = [[WXWorkbenchRow alloc] initWithTitle:@"会员设置"
         summary:@"等级、通知、记账规则、云端网址与备份" symbol:@"gearshape"];
     [settings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
@@ -713,7 +757,96 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
                 self.syncKeyRow.summaryLabel.text = @"已配置，点击可更换";
             }
         }
+        [self refreshSyncScheduleSummary];
     }];
+}
+
+- (NSString *)autoSyncIntervalText {
+    NSInteger m = [WXSettings shared].autoSyncIntervalMinutes;
+    return m <= 0 ? @"已关闭" : [NSString stringWithFormat:@"每 %ld 分钟", (long)m];
+}
+
+- (NSString *)autoResyncIntervalText {
+    NSInteger h = [WXSettings shared].autoResyncIntervalHours;
+    if (h <= 0) return @"已关闭";
+    if (h >= 24 && h % 24 == 0) return [NSString stringWithFormat:@"每 %ld 天", (long)(h / 24)];
+    return [NSString stringWithFormat:@"每 %ld 小时", (long)h];
+}
+
+- (void)refreshSyncScheduleSummary {
+    self.resyncRow.summaryLabel.text = [NSString stringWithFormat:@"自动同步 %@ · 全量校对 %@",
+        [self autoSyncIntervalText], [self autoResyncIntervalText]];
+}
+
+- (void)syncScheduleMenuTapped {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"自动同步与全量校对"
+        message:@"开启后微信前台运行或切回前台时自动静默完成双向同步与全量校对，不影响聊天操作。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"立即双向同步一次" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf syncNowTapped];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"自动双向同步频率（当前：%@）", [self autoSyncIntervalText]]
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf pickAutoSyncInterval];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"定时全量校对周期（当前：%@）", [self autoResyncIntervalText]]
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf pickAutoResyncInterval];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"立即手动全量重推全部账本" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [weakSelf resyncTapped];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.resyncRow;
+    sheet.popoverPresentationController.sourceRect = self.resyncRow.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)pickAutoSyncInterval {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"自动双向同步频率"
+        message:@"微信前台时按此间隔静默上传记账并拉取商城兑换/调账。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSNumber *> *opts = @[@0, @1, @5, @15, @30, @60];
+    NSArray<NSString *> *labels = @[@"关闭（仅手动同步）", @"每 1 分钟", @"每 5 分钟（推荐）", @"每 15 分钟", @"每 30 分钟", @"每 60 分钟"];
+    NSInteger cur = [WXSettings shared].autoSyncIntervalMinutes;
+    __weak typeof(self) weakSelf = self;
+    for (NSUInteger i = 0; i < opts.count; i++) {
+        NSInteger val = opts[i].integerValue;
+        NSString *t = (val == cur) ? [NSString stringWithFormat:@"✓ %@", labels[i]] : labels[i];
+        [ac addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [WXSettings shared].autoSyncIntervalMinutes = val;
+            [[WXSettings shared] save];
+            [weakSelf refreshSyncScheduleSummary];
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = self.resyncRow;
+    ac.popoverPresentationController.sourceRect = self.resyncRow.bounds;
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)pickAutoResyncInterval {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"定时全量校对周期"
+        message:@"定期把本地全部有效记账与云端校对一次，后端按记录去重，防止漏单。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSNumber *> *opts = @[@0, @12, @24, @72, @168];
+    NSArray<NSString *> *labels = @[@"关闭（仅手动重推）", @"每 12 小时", @"每 24 小时（推荐）", @"每 3 天", @"每 7 天"];
+    NSInteger cur = [WXSettings shared].autoResyncIntervalHours;
+    __weak typeof(self) weakSelf = self;
+    for (NSUInteger i = 0; i < opts.count; i++) {
+        NSInteger val = opts[i].integerValue;
+        NSString *t = (val == cur) ? [NSString stringWithFormat:@"✓ %@", labels[i]] : labels[i];
+        [ac addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [WXSettings shared].autoResyncIntervalHours = val;
+            [[WXSettings shared] save];
+            [weakSelf refreshSyncScheduleSummary];
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = self.resyncRow;
+    ac.popoverPresentationController.sourceRect = self.resyncRow.bounds;
+    [self presentViewController:ac animated:YES completion:nil];
 }
 
 /// 点“同步状态 / 立即同步”：未配密钥先弹框让老板输入（只进 Keychain），
@@ -805,7 +938,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
                 self.syncBusy = NO;
                 [self refreshSyncStatus];
                 [self refreshPendingClaimRow];
-                self.resyncRow.summaryLabel.text = @"重新同步账本，更新商城积分和采购米数";
+                [self refreshSyncScheduleSummary];
                 if (!self.viewIfLoaded.window) return;
                 NSUInteger pushed = [result[@"pushed"] unsignedIntegerValue];
                 NSUInteger failed = [result[@"failed"] unsignedIntegerValue];

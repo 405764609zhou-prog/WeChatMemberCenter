@@ -18,25 +18,42 @@ static NSString *WXShippingMatch(NSString *text, NSString *pattern) {
 }
 
 static NSDictionary *WXShippingFromText(NSString *text) {
-    NSString *recipient = WXShippingMatch(text, @"(?:收货人|收件人|姓名)[：:\\s]*([^\\s，,；;]+)");
-    NSString *phone = WXShippingMatch(text, @"(?<![0-9])(1[3-9][0-9]{9})(?![0-9])");
-    NSString *address = WXShippingMatch(text, @"(?:收货地址|收件地址|详细地址|地址)[：:\\s]*(.+)");
+    NSString *clean = [text stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"] ?: @"";
+    NSString *recipient = WXShippingMatch(clean, @"(?:收货人|收件人|姓名)[：:\\s]*([^\\s，,；;]+)");
+    NSString *phone = WXShippingMatch(clean, @"(?<![0-9])(1[3-9][0-9]{9})(?![0-9])");
+    NSString *address = WXShippingMatch(clean, @"(?:收货地址|收件地址|详细地址|地址)[：:\\s]*(.+)");
+    NSCharacterSet *trimSet = [NSCharacterSet characterSetWithCharactersInString:@" \r\n\t，,；;：:"];
     if (phone.length && (!recipient.length || !address.length)) {
-        NSRange number = [text rangeOfString:phone];
-        if (!recipient.length) recipient = WXShippingMatch([text substringToIndex:number.location],
-            @"([\\p{L}·]{2,12})[\\s，,；;]*$");
-        if (!address.length) address = [[text substringFromIndex:NSMaxRange(number)] stringByTrimmingCharactersInSet:
-            [NSCharacterSet characterSetWithCharactersInString:@" \r\n\t，,；;"]];
+        NSRange number = [clean rangeOfString:phone];
+        NSString *before = [[clean substringToIndex:number.location] stringByTrimmingCharactersInSet:trimSet];
+        NSString *after  = [[clean substringFromIndex:NSMaxRange(number)] stringByTrimmingCharactersInSet:trimSet];
+        // 兼容顺丰格式：「地址 + 手机号 + 姓名」（例如 浙江省嘉兴市... 15181168130 杨兵）
+        if (!recipient.length && after.length >= 2 && after.length <= 6 &&
+            ![WXPointsStore shippingProvinceFromAddress:after].length &&
+            [WXPointsStore shippingProvinceFromAddress:before].length) {
+            recipient = after;
+            if (!address.length) address = [before stringByReplacingOccurrencesOfString:@"\n" withString:@""];
+        } else {
+            if (!recipient.length) {
+                recipient = WXShippingMatch(before, @"([\\p{L}·]{2,12})[\\s，,；;]*$");
+                if (recipient.length && [WXPointsStore shippingProvinceFromAddress:recipient].length) recipient = @"";
+            }
+            if (!address.length) {
+                address = [WXPointsStore shippingProvinceFromAddress:after].length ? after :
+                    ([WXPointsStore shippingProvinceFromAddress:before].length ? before : after);
+                address = [address stringByReplacingOccurrencesOfString:@"\n" withString:@""];
+            }
+        }
     }
     if (!address.length) {
-        for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        for (NSString *line in [clean componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
             if (![WXPointsStore shippingProvinceFromAddress:line].length) continue;
-            address = line;
+            address = [line stringByTrimmingCharactersInSet:trimSet];
             break;
         }
     }
-    return @{@"recipient":recipient, @"phone":phone, @"address":address,
-        @"province":[WXPointsStore shippingProvinceFromAddress:address]};
+    return @{@"recipient":recipient ?: @"", @"phone":phone ?: @"", @"address":address ?: @"",
+        @"province":[WXPointsStore shippingProvinceFromAddress:address] ?: @""};
 }
 
 @interface WXShippingImportVC : UIViewController <UITextViewDelegate, UITextFieldDelegate>
@@ -50,18 +67,21 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 @implementation WXShippingImportVC
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"粘贴收货信息";
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.title = self.initialValues.count ? @"编辑收货人" : @"填写收货人";
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    UIColor *brand = [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1.0];
+    self.navigationController.navigationBar.tintColor = brand;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
         style:UIBarButtonItemStyleDone target:self action:@selector(save)];
     self.navigationItem.rightBarButtonItem.enabled = NO;
+
     UIScrollView *scroll = [UIScrollView new];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     [self.view addSubview:scroll];
     UIStackView *stack = [UIStackView new];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 10;
+    stack.spacing = 14;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:stack];
     NSLayoutYAxisAnchor *bottom = self.view.safeAreaLayoutGuide.bottomAnchor;
@@ -71,75 +91,181 @@ static NSDictionary *WXShippingFromText(NSString *text) {
         [scroll.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
         [scroll.bottomAnchor constraintEqualToAnchor:bottom],
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],
-        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-16],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:14],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-20],
         [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
         [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32]
     ]];
-    self.hint = [UILabel new];
-    self.hint.numberOfLines = 0;
-    self.hint.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-    self.hint.textColor = UIColor.secondaryLabelColor;
-    self.hint.text = @"长按下方输入框，粘贴客户发来的收货信息。";
-    [stack addArrangedSubview:self.hint];
+
+    // 顶部顺丰式「智能粘贴识别」浅灰卡片
+    UIView *pasteCard = [UIView new];
+    pasteCard.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    pasteCard.layer.cornerRadius = 14;
+    [stack addArrangedSubview:pasteCard];
+
     self.source = [UITextView new];
+    self.source.translatesAutoresizingMaskIntoConstraints = NO;
     self.source.accessibilityIdentifier = @"shipping-paste-source";
-    self.source.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    self.source.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.source.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.source.backgroundColor = UIColor.tertiarySystemFillColor;
     self.source.layer.cornerRadius = 10;
     self.source.textContainerInset = UIEdgeInsetsMake(10, 10, 10, 10);
     self.source.delegate = self;
-    [stack addArrangedSubview:self.source];
-    [self.source.heightAnchor constraintEqualToConstant:120].active = YES;
+    [pasteCard addSubview:self.source];
+
+    self.hint = [UILabel new];
+    self.hint.translatesAutoresizingMaskIntoConstraints = NO;
+    self.hint.numberOfLines = 0;
+    self.hint.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    self.hint.textColor = UIColor.secondaryLabelColor;
+    self.hint.text = @"粘贴完整收货信息，自动拆出姓名、手机号、省市和地址";
+
+    UIButton *pasteClipBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [pasteClipBtn setTitle:@"粘贴剪贴板" forState:UIControlStateNormal];
+    pasteClipBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    pasteClipBtn.tintColor = brand;
+    [pasteClipBtn addTarget:self action:@selector(pasteFromClipboard) forControlEvents:UIControlEventTouchUpInside];
+
+    UIButton *clearBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [clearBtn setTitle:@"清空" forState:UIControlStateNormal];
+    clearBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    clearBtn.tintColor = UIColor.secondaryLabelColor;
+    [clearBtn addTarget:self action:@selector(clearPasteSource) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *pasteTools = [[UIStackView alloc] initWithArrangedSubviews:@[self.hint, pasteClipBtn, clearBtn]];
+    pasteTools.translatesAutoresizingMaskIntoConstraints = NO;
+    pasteTools.axis = UILayoutConstraintAxisHorizontal;
+    pasteTools.alignment = UIStackViewAlignmentCenter;
+    pasteTools.spacing = 10;
+    [self.hint setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [pasteClipBtn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [clearBtn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [pasteCard addSubview:pasteTools];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [self.source.topAnchor constraintEqualToAnchor:pasteCard.topAnchor constant:12],
+        [self.source.leadingAnchor constraintEqualToAnchor:pasteCard.leadingAnchor constant:12],
+        [self.source.trailingAnchor constraintEqualToAnchor:pasteCard.trailingAnchor constant:-12],
+        [self.source.heightAnchor constraintEqualToConstant:92],
+        [pasteTools.topAnchor constraintEqualToAnchor:self.source.bottomAnchor constant:8],
+        [pasteTools.leadingAnchor constraintEqualToAnchor:pasteCard.leadingAnchor constant:14],
+        [pasteTools.trailingAnchor constraintEqualToAnchor:pasteCard.trailingAnchor constant:-12],
+        [pasteTools.bottomAnchor constraintEqualToAnchor:pasteCard.bottomAnchor constant:-10],
+    ]];
+
+    // 中间顺丰式「左标签 + 右输入」白色分组卡片
+    UIView *formCard = [UIView new];
+    formCard.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    formCard.layer.cornerRadius = 14;
+    UIStackView *formRows = [UIStackView new];
+    formRows.translatesAutoresizingMaskIntoConstraints = NO;
+    formRows.axis = UILayoutConstraintAxisVertical;
+    [formCard addSubview:formRows];
+    [NSLayoutConstraint activateConstraints:@[
+        [formRows.topAnchor constraintEqualToAnchor:formCard.topAnchor constant:4],
+        [formRows.bottomAnchor constraintEqualToAnchor:formCard.bottomAnchor constant:-4],
+        [formRows.leadingAnchor constraintEqualToAnchor:formCard.leadingAnchor constant:14],
+        [formRows.trailingAnchor constraintEqualToAnchor:formCard.trailingAnchor constant:-14],
+    ]];
+    [stack addArrangedSubview:formCard];
+
+    NSArray *names = @[@"姓名", @"手机号", @"地区", @"详细地址"];
+    NSArray *placeholders = @[@"收件人姓名", @"11 位手机号", @"省份（自动识别，选填）", @"省市区街道门牌号"];
     NSMutableArray *fields = [NSMutableArray array];
-    for (NSString *name in @[@"收货人", @"手机号", @"详细地址", @"省份（选填）"]) {
+    for (NSUInteger i = 0; i < names.count; i++) {
+        UIView *row = [UIView new];
+        row.translatesAutoresizingMaskIntoConstraints = NO;
         UILabel *label = [UILabel new];
-        label.text = name;
-        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-        [stack addArrangedSubview:label];
+        label.translatesAutoresizingMaskIntoConstraints = NO;
+        label.text = names[i];
+        label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+        label.textColor = UIColor.secondaryLabelColor;
         UITextField *field = [UITextField new];
-        field.borderStyle = UITextBorderStyleRoundedRect;
-        field.accessibilityLabel = name;
+        field.translatesAutoresizingMaskIntoConstraints = NO;
+        field.borderStyle = UITextBorderStyleNone;
+        field.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        field.placeholder = placeholders[i];
+        field.accessibilityLabel = names[i];
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
         field.delegate = self;
-        [stack addArrangedSubview:field];
-        [field.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+        [row addSubview:label];
+        [row addSubview:field];
+        [NSLayoutConstraint activateConstraints:@[
+            [row.heightAnchor constraintGreaterThanOrEqualToConstant:48],
+            [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+            [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [label.widthAnchor constraintEqualToConstant:72],
+            [field.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:10],
+            [field.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+            [field.topAnchor constraintEqualToAnchor:row.topAnchor constant:8],
+            [field.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-8],
+        ]];
+        [formRows addArrangedSubview:row];
+        if (i + 1 < names.count) {
+            UIView *sep = [UIView new];
+            sep.backgroundColor = UIColor.separatorColor;
+            sep.alpha = 0.45;
+            [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
+            [formRows addArrangedSubview:sep];
+        }
         [fields addObject:field];
     }
     self.fields = [fields copy];
     self.fields[1].keyboardType = UIKeyboardTypePhonePad;
-    [self.fields[2] addTarget:self action:@selector(addressFieldDidChange) forControlEvents:UIControlEventEditingChanged];
+    [self.fields[3] addTarget:self action:@selector(addressFieldDidChange) forControlEvents:UIControlEventEditingChanged];
+
+    // 底部深翡翠绿通栏「完成保存」按钮
+    UIButton *doneBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [doneBtn setTitle:@"完成保存" forState:UIControlStateNormal];
+    doneBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    [doneBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    doneBtn.backgroundColor = brand;
+    doneBtn.layer.cornerRadius = 12;
+    [doneBtn.heightAnchor constraintEqualToConstant:48].active = YES;
+    [doneBtn addTarget:self action:@selector(save) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:doneBtn];
+
     if (self.initialValues.count) {
-        self.title = @"编辑收货信息";
-        NSArray *keys = @[@"recipient", @"phone", @"address", @"province"];
-        for (NSUInteger i = 0; i < keys.count; i++) {
-            self.fields[i].text = self.initialValues[keys[i]] ?: @"";
-        }
+        self.fields[0].text = self.initialValues[@"recipient"] ?: @"";
+        self.fields[1].text = self.initialValues[@"phone"] ?: @"";
+        self.fields[2].text = self.initialValues[@"province"] ?: @"";
+        self.fields[3].text = self.initialValues[@"address"] ?: @"";
         self.navigationItem.rightBarButtonItem.enabled = [[self.initialValues[@"address"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length] > 0;
-        self.hint.text = @"可直接修改下方字段，或粘贴新文本重新识别。";
+        self.hint.text = @"可直接修改下方字段，或粘贴新地址重新识别";
     }
 }
+- (void)pasteFromClipboard {
+    NSString *clip = [UIPasteboard generalPasteboard].string ?: @"";
+    if (!clip.length) { self.hint.text = @"剪贴板为空，请先复制客户地址"; return; }
+    self.source.text = clip;
+    [self textViewDidChange:self.source];
+}
+- (void)clearPasteSource {
+    self.source.text = @"";
+    [self textViewDidChange:self.source];
+}
 - (void)addressFieldDidChange {
-    NSString *address = [self.fields[2].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *address = [self.fields[3].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     self.navigationItem.rightBarButtonItem.enabled = address.length > 0;
 }
 - (void)textViewDidChange:(UITextView *)textView {
     NSDictionary *parsed = textView.text.length <= 3000 ? WXShippingFromText(textView.text ?: @"") : @{};
     BOOL recognized = [parsed[@"address"] length] > 0 && ([parsed[@"phone"] length] || [parsed[@"province"] length]);
-    NSArray *keys = @[@"recipient", @"phone", @"address", @"province"];
     if (recognized) {
-        for (NSUInteger i = 0; i < keys.count; i++) self.fields[i].text = parsed[keys[i]];
+        self.fields[0].text = parsed[@"recipient"] ?: @"";
+        self.fields[1].text = parsed[@"phone"] ?: @"";
+        self.fields[2].text = parsed[@"province"] ?: @"";
+        self.fields[3].text = parsed[@"address"] ?: @"";
     }
-    NSString *address = [self.fields[2].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *address = [self.fields[3].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     self.navigationItem.rightBarButtonItem.enabled = recognized || address.length > 0;
     if (!textView.text.length) {
-        self.hint.text = self.initialValues.count
-            ? @"可直接修改下方字段，或粘贴新文本重新识别。"
-            : @"长按下方输入框，粘贴客户发来的收货信息。";
+        self.hint.text = @"粘贴完整收货信息，自动拆出姓名、手机号、省市和地址";
     } else {
         self.hint.text = recognized
-            ? @"请核对识别结果，确认后保存。"
-            : (address.length > 0 ? @"未识别到有效地址，已保留当前字段，可直接修改或粘贴完整信息。" : @"未识别到有效地址，请粘贴完整的收货信息。");
+            ? @"已自动拆解，请核对后点保存"
+            : (address.length > 0 ? @"未识别到新地址，已保留当前字段" : @"未识别到有效地址，请粘贴完整收货信息");
     }
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
@@ -147,13 +273,13 @@ static NSDictionary *WXShippingFromText(NSString *text) {
     return YES;
 }
 - (void)save {
-    NSString *address = [self.fields[2].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *address = [self.fields[3].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!address.length) {
-        self.hint.text = @"请填写详细地址。";
-        [self.fields[2] becomeFirstResponder];
+        self.hint.text = @"请填写详细地址";
+        [self.fields[3] becomeFirstResponder];
         return;
     }
-    NSString *province = [WXPointsStore shippingProvinceFromAddress:self.fields[3].text];
+    NSString *province = [WXPointsStore shippingProvinceFromAddress:self.fields[2].text];
     if (!province.length) province = [WXPointsStore shippingProvinceFromAddress:address];
     NSString *city = [WXPointsStore cityFromAddress:address] ?: @"";
     NSDictionary *data = @{@"recipient":self.fields[0].text ?: @"", @"phone":self.fields[1].text ?: @"",
@@ -238,6 +364,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 @property (nonatomic, copy) NSString *wxid;
 @property (nonatomic, copy) NSArray<NSArray<NSArray<NSString *> *> *> *sections;
 @property (nonatomic, assign) BOOL hasAppeared;
+@property (nonatomic, assign) BOOL ledgerExpanded;
 @end
 
 @implementation WXMemberCustomerVC
@@ -459,7 +586,17 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     [WXUIHelper presentMemberLinkPopupForWxid:self.wxid fromViewController:self];
 }
 - (void)quickCopySummary {
-    [self tableView:self.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
+    if (!self.wxid.length) return;
+    NSString *reply = [[WXPointsStore sharedStore] customerQueryReplyForWxid:self.wxid];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客户积分查询"
+        message:reply preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"复制查询结果" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *copy) {
+        [UIPasteboard generalPasteboard].string = reply;
+        [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)quickResendClaim {
     if (!self.wxid.length) return;
@@ -491,26 +628,27 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
                             [WXRepCommon formatDate:customer.lastPurchase], cycle]]];
     }
 
+    NSString *tags = [WXRepCommon customerTagsForWxid:self.wxid];
+    [followUp addObject:@[@"customer-tags", @"常拿面料 / 偏好标签",
+        tags.length ? tags : @"点击记录常拿品名或偏好（自动带入 AI 提示词）"]];
+
     NSInteger meters = [store metersForWxid:self.wxid], points = [store pointsForWxid:self.wxid];
     NSString *level = [[WXSettings shared] levelForMeters:meters][@"name"] ?: @"未分级";
     NSUInteger redemptions = [store redemptionCountForWxid:self.wxid];
     NSUInteger referrals = [store referralCountForWxid:self.wxid];
     [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions referrals:referrals];
-    NSString *copySubtitle = referrals > 0
-        ? [NSString stringWithFormat:@"%@ · 积分 %ld · 采购 %ld 米 · 已兑换 %lu 次 · 推荐 %lu 人",
-           level, (long)points, (long)meters, (unsigned long)redemptions, (unsigned long)referrals]
-        : [NSString stringWithFormat:@"%@ · 积分 %ld · 采购 %ld 米 · 已兑换 %lu 次",
-           level, (long)points, (long)meters, (unsigned long)redemptions];
-    NSMutableArray *ledger = [NSMutableArray arrayWithObject:@[@"customer-copy-summary", @"复制积分概览（发给客户）",
-        copySubtitle]];
-    [ledger addObject:@[@"customer-resend-claim", @"补发认领码", @"重新生成认领码并显示，老客户重发也走这里"]];
-    [ledger addObject:@[@"customer-member-link", @"会员专链", @"显示该客户的专属链接，复制发给客户"]];
+
+    // 精简会员账本：去掉和顶部快捷栏重复的 3 行，只保留权限与推荐 + 可折叠交易流水（默认 3 笔）
+    NSMutableArray *ledger = [NSMutableArray array];
     [ledger addObject:@[@"customer-query-permission", @"客户查询权限",
         [store queryAllowedForWxid:self.wxid] ? @"已授权 · 客户可查询自己的积分和等级" : @"未授权 · 点此设置"]];
     [ledger addObject:@[@"customer-referrals", @"推荐伙伴",
-        [NSString stringWithFormat:@"累计 %lu 人 · 查看推荐流水", (unsigned long)[store referralCountForWxid:self.wxid]]]];
-    NSArray<WXPointsRecord *> *records = [store recordsForWxid:self.wxid limit:20];
-    for (WXPointsRecord *record in records) {
+        [NSString stringWithFormat:@"累计 %lu 人 · 查看推荐流水", (unsigned long)referrals]]];
+
+    NSArray<WXPointsRecord *> *records = [store recordsForWxid:self.wxid limit:30];
+    NSUInteger visibleLimit = self.ledgerExpanded ? records.count : MIN((NSUInteger)3, records.count);
+    for (NSUInteger idx = 0; idx < visibleLimit; idx++) {
+        WXPointsRecord *record = records[idx];
         NSString *kind = [record.kind isEqualToString:WXMemberRedemptionKind] ? @"兑换"
             : (record.meters < 0 ? @"退货" : (record.meters > 0 ? @"采购" : @"积分调整"));
         if (record.fromCloud) {
@@ -533,6 +671,11 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
             ? [@"reverse:" stringByAppendingString:record.recordID] : @"";
         [ledger addObject:@[action, change, detail ?: @""]];
     }
+    if (records.count > 3) {
+        [ledger addObject:@[@"customer-toggle-ledger",
+            self.ledgerExpanded ? @"收起交易流水" : [NSString stringWithFormat:@"展开全部交易流水（共 %lu 笔）", (unsigned long)records.count],
+            self.ledgerExpanded ? @"点击折叠回最近 3 笔" : @"点击查看全部采购、兑换与奖励明细"]];
+    }
     if (!records.count) [ledger addObject:@[@"", @"暂无交易流水", @"客户产生采购或积分调整后会显示在这里"]];
 
     NSMutableArray *history = [NSMutableArray array];
@@ -541,8 +684,9 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         NSString *note = [record[@"note"] isKindOfClass:[NSString class]] ? record[@"note"] : @"";
         NSString *result = record[@"result"] ?: @"已跟进";
         NSString *stamp = record[@"stamp"] ?: @"";
-        [history addObject:@[@"", result, note.length ? [NSString stringWithFormat:@"%@ · %@", stamp, note] : stamp]];
-        if (history.count == 5) break;
+        NSString *editAction = [@"edit-history:" stringByAppendingString:stamp];
+        [history addObject:@[editAction, result, note.length ? [NSString stringWithFormat:@"%@ · %@（点击编辑）", stamp, note] : [NSString stringWithFormat:@"%@（点击编辑）", stamp], note]];
+        if (history.count == 10) break;
     }
     if (!history.count) [history addObject:@[@"", @"暂无跟进记录", @"联系客户后，在话术页标记已跟进"]];
     NSDictionary *shipping = [store shippingForWxid:self.wxid];
@@ -550,14 +694,14 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     NSString *contact = [@[shipping[@"recipient"] ?: @"", shipping[@"phone"] ?: @""] componentsJoinedByString:@" "];
     contact = [contact stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     NSString *shippingDetail = address.length
-        ? (contact.length ? [NSString stringWithFormat:@"%@\n%@", contact, address] : address) : @"填写或从剪贴板导入";
+        ? (contact.length ? [NSString stringWithFormat:@"%@\n%@", contact, address] : address)
+        : @"点击填写或粘贴智能识别";
     NSArray *delivery = @[
         @[@"customer-shipping-express", @"快递", [shipping[@"express"] length] ? shipping[@"express"] :
             ([shipping[@"method"] isEqualToString:@"快递"] ? @"原发货方式 · 请填写快递名称" : @"填写快递名称")],
         @[@"customer-shipping-logistics", @"物流", [shipping[@"logistics"] length] ? shipping[@"logistics"] :
             ([shipping[@"method"] isEqualToString:@"物流"] ? @"原发货方式 · 请填写物流名称" : @"填写物流名称")],
-        @[@"customer-shipping-address", @"收货信息", shippingDetail],
-        @[@"customer-shipping-import", @"粘贴导入收货信息", @"自动识别收货人、手机号和省份，确认后保存"]
+        @[@"customer-shipping-address", @"收货信息", shippingDetail]
     ];
     self.sections = @[delivery, followUp, ledger, history];
     [self.tableView reloadData];
@@ -566,7 +710,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.sections.count; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.sections[section].count; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return @[@"收货与发货", @"复购跟进", @"会员账本 · 最近 20 笔", @"跟进历史 · 最近 5 次"][section];
+    return @[@"收货与发货", @"复购跟进", @"会员账本与流水", @"跟进历史（点击可编辑）"][section];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -591,6 +735,12 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     else if ([row[0] isEqualToString:@"customer-copy-summary"]) { sym = @"doc.on.doc"; icColor = [UIColor systemBlueColor]; }
     else if ([row[0] isEqualToString:@"customer-resend-claim"]) { sym = @"key.fill"; icColor = [UIColor systemOrangeColor]; }
     else if ([row[0] isEqualToString:@"customer-member-link"]) { sym = @"link"; icColor = [UIColor systemTealColor]; }
+    else if ([row[0] isEqualToString:@"customer-tags"]) { sym = @"tag.fill"; icColor = [UIColor systemOrangeColor]; }
+    else if ([row[0] isEqualToString:@"customer-toggle-ledger"]) {
+        titleColor = WXCustomerBrandColor();
+        sym = self.ledgerExpanded ? @"chevron.up.circle.fill" : @"chevron.down.circle.fill";
+        icColor = WXCustomerBrandColor();
+    }
     else if ([row[0] isEqualToString:@"customer-query-permission"]) { sym = @"checkmark.shield"; icColor = [UIColor systemIndigoColor]; }
     else if ([row[0] isEqualToString:@"customer-referrals"]) { sym = @"person.2.fill"; icColor = [UIColor systemPurpleColor]; }
     else if ([row[0] hasPrefix:@"reverse:"]) {
@@ -629,6 +779,64 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSString *action = self.sections[indexPath.section][indexPath.row][0];
+    if ([action isEqualToString:@"customer-toggle-ledger"]) {
+        self.ledgerExpanded = !self.ledgerExpanded;
+        [self reloadCustomer];
+        return;
+    }
+    if ([action isEqualToString:@"customer-tags"]) {
+        NSString *cur = [WXRepCommon customerTagsForWxid:self.wxid];
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"常拿面料 / 偏好标签"
+            message:@"用空格或顿号分隔（如：雪纺 窗帘纱 现货急单），会自动写入 AI 提示词让话术更精准。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.text = cur;
+            tf.placeholder = @"例如：雪纺 跑量常规 爱看新款";
+        }];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [WXRepCommon setCustomerTags:(ac.textFields.firstObject.text ?: @"") forWxid:self.wxid];
+            [self reloadCustomer];
+        }]];
+        [self presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+    if ([action hasPrefix:@"edit-history:"]) {
+        NSString *stamp = [action substringFromIndex:@"edit-history:".length];
+        NSArray<NSString *> *row = self.sections[indexPath.section][indexPath.row];
+        NSString *curResult = row.count > 1 ? row[1] : @"";
+        NSString *curNote = row.count > 3 ? row[3] : @"";
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"编辑跟进记录"
+            message:stamp preferredStyle:UIAlertControllerStyleAlert];
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = @"跟进结果（如：已跟进 / 等客户回复）";
+            tf.text = curResult;
+        }];
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = @"备注说明";
+            tf.text = curNote;
+        }];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"删除记录" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            if ([WXRepCommon deleteFollowHistoryMatchingWxid:self.wxid stamp:stamp]) {
+                [WXRepurchaseEngine invalidate];
+                [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+                [self reloadCustomer];
+            }
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"保存修改" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            NSString *res = [ac.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (!res.length) res = @"已跟进";
+            NSString *nt = ac.textFields[1].text ?: @"";
+            if ([WXRepCommon updateFollowHistoryMatchingWxid:self.wxid stamp:stamp result:res note:nt]) {
+                [WXRepurchaseEngine invalidate];
+                [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+                [self reloadCustomer];
+            }
+        }]];
+        [self presentViewController:ac animated:YES completion:nil];
+        return;
+    }
     if ([action isEqualToString:@"customer-referrals"]) {
         UITableViewController *controller = [[WXReferralHistoryVC alloc] initWithWxid:self.wxid];
         [self.navigationController pushViewController:controller animated:YES];

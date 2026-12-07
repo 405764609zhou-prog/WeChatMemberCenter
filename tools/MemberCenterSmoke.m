@@ -456,10 +456,13 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             [self check:grouped message:[NSString stringWithFormat:@"Tier groups did not reflect current member levels (top=%@ title=%@ sections=%ld levels=%ld)",
                 NSStringFromClass([groups class]), groups.title, (long)groups.tableView.numberOfSections, (long)[WXSettings shared].levels.count]];
             if (grouped) {
-                NSIndexPath *benefitPath = [NSIndexPath indexPathForRow:0 inSection:0];
+                // v0.20.1：默认折叠，点第 0 行展开后显示「本月福利通知」
+                NSIndexPath *headerPath = [NSIndexPath indexPathForRow:0 inSection:0];
+                [groups tableView:groups.tableView didSelectRowAtIndexPath:headerPath];
+                NSIndexPath *benefitPath = [NSIndexPath indexPathForRow:1 inSection:0];
                 UITableViewCell *benefitRow = [groups.tableView.dataSource tableView:groups.tableView cellForRowAtIndexPath:benefitPath];
                 [self check:[benefitRow.textLabel.text isEqualToString:@"本月福利通知"]
-                    message:@"Tier groups did not expose the monthly benefits notice"];
+                    message:@"Tier groups did not expose the monthly benefits notice after expanding"];
             }
             [navigation popToRootViewControllerAnimated:NO];
             WXMemberCustomerVC *detail = [[WXMemberCustomerVC alloc] initWithWxid:customer];
@@ -473,7 +476,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             [self savePreview:@"05-member-ledger"];
             UIPasteboard.generalPasteboard.string = @"拿货 #加10";
             [UIView performWithoutAnimation:^{
-                [detail tableView:detail.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:3 inSection:0]];
+                // v0.20.1：收货与发货精简为 3 行（快递/物流/收货信息），点第 2 行进入收货表单
+                [detail tableView:detail.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:0]];
                 [navigation.view layoutIfNeeded];
             }];
             UIViewController *form = navigation.topViewController;
@@ -484,12 +488,19 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             source.text = @"拿货 #加10\n兑换 #兑换10";
             [source.delegate textViewDidChange:source];
             [self check:!form.navigationItem.rightBarButtonItem.enabled message:@"Command text was accepted as an address"];
-            source.text = @"收货人：测试收货人\n电话：13800000000\n收货地址：浙江省绍兴市柯桥区测试路";
+            // 先测“地址 + 手机号 + 姓名”新格式（顺丰粘贴场景）
+            source.text = @"浙江省嘉兴市海宁市长安镇工业园区创业路258号7号楼2楼15167365130杨兵";
             [source.delegate textViewDidChange:source];
             NSArray *fields = [form valueForKey:@"fields"];
+            [self check:[[fields[0] text] isEqualToString:@"杨兵"] &&
+                [[fields[1] text] isEqualToString:@"15167365130"] &&
+                [[fields[2] text] isEqualToString:@"浙江"]
+                message:@"Name-after-phone address format did not populate fields"];
+            source.text = @"收货人：测试收货人\n电话：13800000000\n收货地址：浙江省绍兴市柯桥区测试路";
+            [source.delegate textViewDidChange:source];
             [self check:form.navigationItem.rightBarButtonItem.enabled &&
                 [[fields[0] text] isEqualToString:@"测试收货人"] && [[fields[1] text] isEqualToString:@"13800000000"] &&
-                [[fields[3] text] isEqualToString:@"浙江"]
+                [[fields[2] text] isEqualToString:@"浙江"]
                 message:@"Pasted address did not populate the editable fields"];
             [form.view layoutIfNeeded];
             [self savePreview:@"11-shipping-import"];
@@ -598,8 +609,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                 UIButton *aiDraft = (UIButton *)[host.view viewWithTag:8411].subviews.firstObject;
                 UIButton *aiSwap = (UIButton *)[host.view viewWithTag:8502];
                 UIButton *aiTools = (UIButton *)[host.view viewWithTag:8603];
-                [self check:aiSwap && aiTools && !aiSwap.enabled && !aiTools.enabled
-                    message:@"Disconnected AI must show disabled swap and more buttons"];
+                [self check:aiDraft && aiSwap && aiTools && aiSwap.enabled && aiTools.enabled
+                    message:@"Web AI prompt assistant must show enabled copy and site switcher buttons"];
                 UIView *aiBox = [host.view viewWithTag:8411];
                 UIView *localBox = [host.view viewWithTag:8410];
                 UILabel *status = (UILabel *)[host.view viewWithTag:8203];
@@ -608,8 +619,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                     message:@"Follow-up status pill was not centered and fully rounded"];
                 [self check:aiBox && !aiBox.hidden && CGRectGetHeight(aiBox.frame) >= 72 &&
                     fabs(CGRectGetWidth(aiBox.frame) - CGRectGetWidth(localBox.frame)) < 1 &&
-                    [[aiDraft titleForState:UIControlStateDisabled] isEqualToString:@"AI 未连接"]
-                    message:@"Disconnected AI did not keep a complete, labeled draft box"];
+                    [[aiDraft titleForState:UIControlStateNormal] containsString:@"当前客户"]
+                    message:@"Web AI prompt box did not auto-populate the customer context prompt"];
                 [self savePreview:@"03-follow-up"];
                 UIView *panel = FirstViewOfClass(host.view, NSClassFromString(@"WXRepDetailPanel"));
                 [panel setValue:@"老板，想问下上次拿的布料用得顺不顺？" forKey:@"aiText"];
@@ -619,8 +630,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                 [self check:CountIdentifier(host.view, @"follow-up-ai-draft") == 1 &&
                     CountIdentifier(host.view, @"follow-up-draft") == 1
                     message:@"Displaying AI text hid or replaced the local draft"];
-                [self check:aiTools.enabled && [aiTools.menu.children.firstObject.title isEqualToString:@"收藏当前草稿"]
-                    message:@"The AI menu did not expose the AI draft favorite action"];
+                [self check:aiTools.enabled && aiTools.menu.children.count >= 2
+                    message:@"The Web AI menu did not expose quick AI website switching"];
                 [self savePreview:@"09-follow-up-two-drafts"];
                 NSString *edited = @"模拟测试 · 编辑后的 AI 收藏";
                 NSMutableDictionary *editedDrafts = [panel valueForKey:@"editedDrafts"];
@@ -658,9 +669,10 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIViewController *page = navigation.topViewController;
         [page.view layoutIfNeeded];
-        UISegmentedControl *segment = (UISegmentedControl *)FirstViewOfClass(page.view, UISegmentedControl.class);
-        [self check:[page.title isEqualToString:@"商城每周榜单"] && segment.numberOfSegments == 3
-            message:@"Could not exercise weekly ranking navigation"];
+        UISegmentedControl *periodSeg = (UISegmentedControl *)[page valueForKey:@"periodSegment"];
+        UISegmentedControl *segment = (UISegmentedControl *)[page valueForKey:@"presets"];
+        [self check:[page.title isEqualToString:@"商城榜单"] && periodSeg.numberOfSegments == 3 && segment.numberOfSegments == 3
+            message:@"Could not exercise weekly/monthly/yearly ranking navigation"];
         [self check:CGRectGetWidth(segment.bounds) >= CGRectGetWidth(page.view.bounds) - 50
             message:@"The weekly picker collapsed on the phone display"];
         [self savePreview:@"06-weekly-ranking"];
@@ -671,8 +683,14 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             message:@"Accessibility text size collapsed the weekly picker"];
         [self savePreview:@"08-weekly-large-type"];
         [navigation setOverrideTraitCollection:nil forChildViewController:page];
-        NSMutableString *audit = [NSMutableString stringWithFormat:@"Weekly ranking screen %.1f pt; week control %.1f pt\n",
+        NSMutableString *audit = [NSMutableString stringWithFormat:@"Ranking screen %.1f pt; preset control %.1f pt\n",
             CGRectGetWidth(page.view.bounds), CGRectGetWidth(segment.bounds)];
+        [periodSeg setSelectedSegmentIndex:1];
+        [periodSeg sendActionsForControlEvents:UIControlEventValueChanged];
+        [periodSeg setSelectedSegmentIndex:2];
+        [periodSeg sendActionsForControlEvents:UIControlEventValueChanged];
+        [periodSeg setSelectedSegmentIndex:0];
+        [periodSeg sendActionsForControlEvents:UIControlEventValueChanged];
         [segment setSelectedSegmentIndex:1];
         [segment sendActionsForControlEvents:UIControlEventValueChanged];
         [segment setSelectedSegmentIndex:2];
@@ -786,13 +804,13 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                     destination.title ?: @"missing", opened ? @"opened" : @"failed"];
                 if ([destination.title isEqualToString:@"客户通知"]) {
                     [UIView performWithoutAnimation:^{
-                        NSIndexPath *queryIndex = [NSIndexPath indexPathForRow:8 inSection:0];
+                        NSIndexPath *queryIndex = [NSIndexPath indexPathForRow:10 inSection:0];
                         UITableViewCell *queryCell = [childTable.dataSource tableView:childTable cellForRowAtIndexPath:queryIndex];
                         [self check:[queryCell.textLabel.text isEqualToString:@"客户查询回复"] &&
                             [queryCell.detailTextLabel.text containsString:@"自动发送已暂停"] &&
                             !queryCell.accessoryView
                             message:@"Customer notifications still exposed the paused automatic sending"];
-                        NSIndexPath *salutationIndex = [NSIndexPath indexPathForRow:2 inSection:0];
+                        NSIndexPath *salutationIndex = [NSIndexPath indexPathForRow:3 inSection:0];
                         [childTable.delegate tableView:childTable didSelectRowAtIndexPath:salutationIndex];
                         UITableViewController *salutation = (UITableViewController *)navigation.topViewController;
                         [salutation loadViewIfNeeded];
@@ -808,7 +826,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                         [settings save];
                         [navigation popViewControllerAnimated:NO];
 
-                        NSIndexPath *copyIndex = [NSIndexPath indexPathForRow:5 inSection:0];
+                        NSIndexPath *copyIndex = [NSIndexPath indexPathForRow:7 inSection:0];
                         [childTable.delegate tableView:childTable didSelectRowAtIndexPath:copyIndex];
                         UITableViewController *copySettings = (UITableViewController *)navigation.topViewController;
                         [copySettings loadViewIfNeeded];
@@ -910,8 +928,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         message:@"Purchase template or manually arranged order did not persist"];
     NSString *preview = [settings previewNoticeText];
     [self check:![preview containsString:@"当前积分排名"] &&
-        [preview rangeOfString:@"会员福利"].location < [preview rangeOfString:@"积分排名"].location &&
-        [preview rangeOfString:@"积分排名"].location < [preview rangeOfString:@"当前积分 2400"].location
+        [preview rangeOfString:@"会员福利"].location < [preview rangeOfString:@"目前排名"].location &&
+        [preview rangeOfString:@"目前排名"].location < [preview rangeOfString:@"当前积分 2400"].location
         message:@"Rank did not follow the chosen notification order"];
 
     NSString *activePreset = settings.activeTemplateName;
@@ -922,7 +940,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         [[settings purchaseNoticeTemplate] isEqualToString:ordered] &&
         ![settings updatePurchasePresetNamed:activePreset text:@" \n "]
         message:@"Editing an inactive or empty preset changed the active message"];
-    NSString *editedPreset = @"本次  {本次米数} 米\n\n{排名行}\n推荐伙伴：{累计推荐人数} 人 🤝\n{自定义内容}\n会员福利：{等级福利}";
+    NSString *editedPreset = @"本次  {本次米数} 米\n\n{排名行}\n伙伴推荐：{累计推荐人数} 人 [握手]\n{自定义内容}\n会员福利：{等级福利}";
     [self check:[settings updatePurchasePresetNamed:activePreset text:editedPreset] &&
         [[settings purchaseNoticeTemplate] isEqualToString:editedPreset]
         message:@"The saved active preset and purchase editor did not synchronize"];
@@ -930,16 +948,16 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     settings.customBlocks = @[];
     settings.showRankInNotice = YES;
     settings.showReferralCountInNotice = YES;
-    [self check:[[settings previewNoticeText] containsString:@"积分排名：第 8 名 🏆\n推荐伙伴：3 人 🤝"]
+    [self check:[[settings previewNoticeText] containsString:@"目前排名：第 8 名[强]\n伙伴推荐：3 人 [握手]"]
         message:@"Referral and ranking rows did not render in the purchase notice"];
     settings.showReferralCountInNotice = NO;
-    [self check:[[settings previewNoticeText] containsString:@"本次  2000 米\n\n积分排名：第 8 名 🏆\n会员福利"]
+    [self check:[[settings previewNoticeText] containsString:@"本次  2000 米\n\n目前排名：第 8 名[强]\n会员福利"]
         message:@"Rank label, manual spaces, or the blank line were lost in preview"];
     settings.noticeRankTitle = @"会员积分榜";
     NSString *rankedLive = [settings memberNoticeForKind:WXMemberPurchaseKind customer:@"fixture-member-merged"
         delta:10 meters:10 preview:NO];
-    [self check:[[settings previewNoticeText] containsString:@"会员积分榜：第 8 名"] &&
-        [rankedLive containsString:@"会员积分榜：第 "] && ![rankedLive containsString:@"积分排名"]
+    [self check:[[settings previewNoticeText] containsString:@"会员积分榜：第 8 名[强]"] &&
+        [rankedLive containsString:@"会员积分榜：第 "] && ![rankedLive containsString:@"目前排名"]
         message:@"Custom rank title was not shared by preview and live notices"];
     settings.showRankInNotice = NO;
     NSString *live = [settings memberNoticeForKind:WXMemberPurchaseKind customer:@"fixture-member-merged"
@@ -1311,6 +1329,24 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [store deleteWxid:new18Wxid];
     [store deleteWxid:sampleBulkWxid];
     [WXRepurchaseEngine invalidate];
+
+    // v0.20.1: Follow-up edit/delete, monthly/yearly ranking, recovery stats
+    NSString *histWxid = @"fixture-v0201-hist";
+    [WXRepCommon saveFollowUpForWxid:histWxid name:@"测试编辑" result:@"已发微信" note:@"初版备注" nextDate:nil];
+    NSDictionary *latestH = [WXRepCommon latestFollowUpForWxid:histWxid];
+    NSString *hStamp = latestH[@"stamp"];
+    BOOL updatedH = hStamp.length && [WXRepCommon updateFollowHistoryMatchingWxid:histWxid stamp:hStamp result:@"已约看样" note:@"修改后备注"];
+    NSDictionary *afterEditH = [WXRepCommon latestFollowUpForWxid:histWxid];
+    BOOL deletedH = hStamp.length && [WXRepCommon deleteFollowHistoryMatchingWxid:histWxid stamp:hStamp];
+    NSDictionary *afterDelH = [WXRepCommon latestFollowUpForWxid:histWxid];
+    [self check:updatedH && [afterEditH[@"result"] isEqualToString:@"已约看样"] && [afterEditH[@"note"] isEqualToString:@"修改后备注"] && deletedH && !afterDelH
+        message:@"v0.20.1: Follow-up history edit or delete failed"];
+
+    NSDictionary *monthRank = [store rankingForPeriod:@"month" date:[NSDate date] error:NULL];
+    NSDictionary *yearRank = [store rankingForPeriod:@"year" date:[NSDate date] error:NULL];
+    NSDictionary *recStats = [WXRepurchaseEngine recoveryStats];
+    [self check:[monthRank[@"period"] isEqualToString:@"month"] && [yearRank[@"period"] isEqualToString:@"year"] && recStats[@"followedCount"] != nil
+        message:@"v0.20.1: Monthly/yearly ranking or recoveryStats failed"];
 }
 
 - (void)verifyR2SafeAreaHeaders:(UINavigationController *)navigation {

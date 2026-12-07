@@ -579,9 +579,47 @@ static void WXPopOrDismiss(UIViewController *vc) {
 
 #pragma mark - 设置面板
 
+static UIColor *WXTierCardColorForLevel(NSDictionary *level, NSInteger index) {
+    NSString *name = [level[@"name"] isKindOfClass:[NSString class]] ? level[@"name"] : @"";
+    if ([name containsString:@"至尊"] || [name containsString:@"VIP"] || [name containsString:@"黑金"])
+        return [UIColor colorWithRed:0.42 green:0.18 blue:0.78 alpha:1.0];
+    if ([name containsString:@"钻石"])
+        return [UIColor colorWithRed:0.14 green:0.39 blue:0.86 alpha:1.0];
+    if ([name containsString:@"金"])
+        return [UIColor colorWithRed:0.77 green:0.53 blue:0.10 alpha:1.0];
+    if ([name containsString:@"银"])
+        return [UIColor colorWithRed:0.36 green:0.45 blue:0.54 alpha:1.0];
+    if ([name containsString:@"普通"])
+        return [UIColor colorWithRed:0.10 green:0.42 blue:0.35 alpha:1.0];
+    // 新增自定义等级扩展高级色板（8 色循环，确保新等级绝不撞色）
+    NSArray<UIColor *> *palette = @[
+        [UIColor colorWithRed:0.86 green:0.32 blue:0.25 alpha:1.0],
+        [UIColor colorWithRed:0.06 green:0.52 blue:0.58 alpha:1.0],
+        [UIColor colorWithRed:0.76 green:0.24 blue:0.52 alpha:1.0],
+        [UIColor colorWithRed:0.24 green:0.36 blue:0.74 alpha:1.0],
+        [UIColor colorWithRed:0.65 green:0.40 blue:0.16 alpha:1.0],
+        [UIColor colorWithRed:0.16 green:0.55 blue:0.34 alpha:1.0],
+        [UIColor colorWithRed:0.55 green:0.26 blue:0.68 alpha:1.0],
+        [UIColor colorWithRed:0.82 green:0.45 blue:0.12 alpha:1.0]
+    ];
+    return palette[(NSUInteger)(MAX(0, index) % (NSInteger)palette.count)];
+}
+
+static NSString *WXTierSymbolForLevel(NSDictionary *level, NSInteger index) {
+    NSString *name = [level[@"name"] isKindOfClass:[NSString class]] ? level[@"name"] : @"";
+    if ([name containsString:@"至尊"] || [name containsString:@"VIP"]) return @"crown.fill";
+    if ([name containsString:@"钻石"]) return @"diamond.fill";
+    if ([name containsString:@"金"]) return @"star.circle.fill";
+    if ([name containsString:@"银"]) return @"medal.fill";
+    if ([name containsString:@"普通"]) return @"person.crop.circle.fill";
+    NSArray *syms = @[@"rosette", @"seal.fill", @"sparkles", @"shield.lefthalf.filled", @"flame.fill", @"leaf.fill"];
+    return syms[(NSUInteger)(MAX(0, index) % (NSInteger)syms.count)];
+}
+
 @interface WXLevelCustomersVC : UITableViewController
 @property (nonatomic, copy) NSArray<NSDictionary *> *levels;
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSArray<NSString *> *> *groups;
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *expandedSections;
 @end
 
 @implementation WXLevelCustomersVC
@@ -589,13 +627,17 @@ static void WXPopOrDismiss(UIViewController *vc) {
     if (self = [super initWithStyle:style]) {
         self.title = @"按会员等级查看";
         _levels = [WXSettings shared].levels;
+        _expandedSections = [NSMutableSet set];
     }
     return self;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 58;
+    self.tableView.estimatedRowHeight = 60;
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 56, 0, 0);
+    if (@available(iOS 15.0, *)) self.tableView.sectionHeaderTopPadding = 10;
+    self.navigationController.navigationBar.tintColor = WXSettingsBrandColor();
     [self reloadGroups];
 }
 - (void)viewWillAppear:(BOOL)animated {
@@ -620,25 +662,57 @@ static void WXPopOrDismiss(UIViewController *vc) {
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.levels.count; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return 1 + self.groups[self.levels[section][@"min"]].count;
-}
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    NSDictionary *level = self.levels[section];
-    return [NSString stringWithFormat:@"%@ · %lu 人", level[@"name"], (unsigned long)self.groups[level[@"min"]].count];
+    // Row 0 始终为该等级的彩色卡片头（点它展开/收纳客户与福利通知）
+    if (![self.expandedSections containsObject:@(section)]) return 1;
+    return 2 + self.groups[self.levels[section][@"min"]].count;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    NSDictionary *level = self.levels[path.section];
+    UIColor *tierColor = WXTierCardColorForLevel(level, path.section);
+    if (path.row == 0) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"tier-banner"] ?:
+            [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"tier-banner"];
+        BOOL open = [self.expandedSections containsObject:@(path.section)];
+        NSUInteger count = self.groups[level[@"min"]].count;
+        NSInteger minM = [level[@"min"] integerValue];
+        cell.backgroundColor = tierColor;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightSemibold];
+        cell.imageView.image = [[UIImage systemImageNamed:WXTierSymbolForLevel(level, path.section) withConfiguration:symCfg]
+                                imageWithTintColor:[UIColor whiteColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
+        cell.textLabel.text = [NSString stringWithFormat:@"%@  ·  %lu 人", level[@"name"] ?: @"会员", (unsigned long)count];
+        cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+        cell.textLabel.textColor = [UIColor whiteColor];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"满 %ld 米达标 · %@", (long)minM, open ? @"点击收起客户" : @"点击展开查看客户与福利"];
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        cell.detailTextLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.86];
+        UIImageView *chev = [[UIImageView alloc] initWithImage:[[UIImage systemImageNamed:(open ? @"chevron.up.circle.fill" : @"chevron.down.circle.fill")
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium]]
+            imageWithTintColor:[[UIColor whiteColor] colorWithAlphaComponent:0.90] renderingMode:UIImageRenderingModeAlwaysOriginal]];
+        cell.accessoryView = chev;
+        cell.accessoryType = UITableViewCellAccessoryNone;
+        return cell;
+    }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"tier-customer"] ?:
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"tier-customer"];
-    NSDictionary *level = self.levels[path.section];
+    cell.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    cell.accessoryView = nil;
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    cell.textLabel.textColor = [UIColor labelColor];
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
-    if (!path.row) {
+    if (path.row == 1) {
+        cell.imageView.image = WXSettingsRowIcon(@"megaphone.fill", tierColor);
         cell.textLabel.text = @"本月福利通知";
         cell.detailTextLabel.text = [level[@"monthlyBenefit"] length] ? @"编辑或复制该等级通知" : @"尚未填写";
         return cell;
     }
-    NSString *wxid = self.groups[level[@"min"]][path.row - 1];
+    NSString *wxid = self.groups[level[@"min"]][path.row - 2];
     WXPointsStore *store = [WXPointsStore sharedStore];
+    cell.imageView.image = WXSettingsRowIcon(@"person.fill", tierColor);
     cell.textLabel.text = [store aliasForWxid:wxid];
     cell.detailTextLabel.text = [NSString stringWithFormat:@"累计采购 %ld 米 · %ld 积分",
         (long)[store metersForWxid:wxid], (long)[store pointsForWxid:wxid]];
@@ -646,10 +720,17 @@ static void WXPopOrDismiss(UIViewController *vc) {
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
+    if (path.row == 0) {
+        NSNumber *sec = @(path.section);
+        if ([self.expandedSections containsObject:sec]) [self.expandedSections removeObject:sec];
+        else [self.expandedSections addObject:sec];
+        [tableView reloadSections:[NSIndexSet indexSetWithIndex:(NSUInteger)path.section] withRowAnimation:UITableViewRowAnimationAutomatic];
+        return;
+    }
     NSDictionary *level = self.levels[path.section];
-    if (path.row) {
+    if (path.row >= 2) {
         [self.navigationController pushViewController:[[WXMemberCustomerVC alloc]
-            initWithWxid:self.groups[level[@"min"]][path.row - 1]] animated:YES];
+            initWithWxid:self.groups[level[@"min"]][path.row - 2]] animated:YES];
         return;
     }
     NSString *message = level[@"monthlyBenefit"] ?: @"";
@@ -1665,10 +1746,10 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     switch (real) {
         case 0: return self.visibleSettingsSections.count ? 1 : 2;
         case 1: return 6;
-        case 2: return [self.settingsTitle isEqualToString:@"记账指令"] ? 9 : 10;
+        case 2: return 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
-            return [self.settingsTitle isEqualToString:@"客户通知"] ? 11 : 12;
+            return [self.settingsTitle isEqualToString:@"客户通知"] ? 13 : 12;
         case 4: return self.cfg.customBlocks.count + 1;
         case 5: return self.cfg.levels.count + 3;   // 等级列表 + 添加 + 升级提醒模板 + 升级福利模板
         case 6: return self.visibleSettingsSections.count ? 8 : 9;
@@ -1676,7 +1757,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             if (!self.visibleSettingsSections.count) return 12 + [WXPluginBridge extensionEntries].count;
             if ([self.settingsTitle isEqualToString:@"运行诊断"]) return 2;
             if ([self.settingsTitle isEqualToString:@"开发者工具"]) return 3 + [WXPluginBridge extensionEntries].count;
-            if ([self.settingsTitle isEqualToString:@"数据与安全"]) return 10;
+            if ([self.settingsTitle isEqualToString:@"数据与安全"]) return 11;
             return 8;
         case 8: return [self customerList].count;          // 客户管理
         case 9:
@@ -1693,11 +1774,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (NSInteger)settingsRowForDisplay:(NSInteger)row section:(NSInteger)section {
     if (section == 0 && self.visibleSettingsSections.count) return 1;
     if (section == 2 && [self.settingsTitle isEqualToString:@"记账指令"])
-        return [@[@0, @1, @2, @9, @7, @8, @3, @4, @5][row] integerValue];
+        return [@[@10, @0, @1, @2, @9, @7, @8, @3, @4, @5][row] integerValue];
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户称呼方式"]) return 50 + row;
-    if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"]) return [@[@0,@12,@1,@3,@41,@13,@4,@10,@40,@5,@2][row] integerValue];
+    if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"]) return [@[@0,@9,@12,@1,@3,@41,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
     if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@1,@7,@2,@4,@5,@6,@3][row] integerValue];
-    if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-3),@0,@1,@2,@3,@4,@5,@6,@7][row] integerValue];
+    if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-4),@(-3),@0,@1,@2,@3,@4,@5,@6,@7][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 11 : -1;
     if (section == 7 && [self.settingsTitle isEqualToString:@"开发者工具"]) return row + (row < 3 ? 8 : 9);
     return row;
@@ -1837,12 +1918,15 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             [self setDetail:[NSString stringWithFormat:@"客户 %@ 位 · 总积分 %@ · 累计采购 %@ 米",
                              st[@"customers"], st[@"totalPoints"], st[@"totalMeters"]] forCell:cell];
         } else {
-            cell.textLabel.text = @"等级分布";
+            cell.textLabel.text = @"按等级查看客户分布";
+            cell.textLabel.textColor = WXSettingsBrandColor();
             cell.imageView.image = WXSettingsRowIcon(@"chart.pie.fill", [UIColor systemOrangeColor]);
             NSDictionary *lv = st[@"levels"];
             NSMutableArray *parts = [NSMutableArray array];
             for (NSString *k in lv) [parts addObject:[NSString stringWithFormat:@"%@ %@人", k, lv[k]]];
-            [self setDetail:(parts.count > 0 ? [parts componentsJoinedByString:@"  "] : @"暂无数据") forCell:cell];
+            [self setDetail:(parts.count > 0 ? [parts componentsJoinedByString:@"  "] : @"暂无数据 · 点击按等级查看") forCell:cell];
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
     }
     else if (sec == 1) {
@@ -1896,6 +1980,14 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         }
     }
     else if (sec == 2) {
+        if (row == 10) {
+            cell.textLabel.text = @"常用指令速查";
+            cell.textLabel.textColor = WXSettingsBrandColor();
+            cell.imageView.image = WXSettingsRowIcon(@"book.fill", WXSettingsBrandColor());
+            [self setDetail:[NSString stringWithFormat:@"%@下单100米 / %@退货50米 / %@兑换200 / %@推荐1 / %@会员",
+                             self.cfg.prefix, self.cfg.prefix, self.cfg.prefix, self.cfg.prefix, self.cfg.prefix] forCell:cell];
+            return cell;
+        }
         NSArray *titles = @[@"指令前缀", @"下单指令", @"积分指令", @"查询指令", @"全部客户速览指令", @"设置面板指令", @"快捷备注标签", @"兑换指令", @"退货指令", @"推荐伙伴奖励积分"];
         NSArray *icons = @[@"number", @"bag.badge.plus", @"plus.circle", @"magnifyingglass", @"list.bullet.rectangle", @"gearshape", @"tag", @"gift", @"arrow.uturn.backward", @"person.2.fill"];
         cell.textLabel.text = titles[row];
@@ -1926,10 +2018,16 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             cell.imageView.image = WXSettingsRowIcon(@"crown.fill", [UIColor systemOrangeColor]);
             [self setDetail:self.cfg.topTierNotice.length ? self.cfg.topTierNotice : @"已达最高等级时显示" forCell:cell];
         } else if (!titlePage && row == 41) {
-            cell.textLabel.text = @"显示累计推荐人数";
-            cell.imageView.image = WXSettingsRowIcon(@"person.2", WXSettingsBrandColor());
-            [self setDetail:@"在拿货通知中显示「推荐伙伴」" forCell:cell];
+            cell.textLabel.text = @"显示伙伴推荐";
+            cell.imageView.image = WXSettingsRowIcon(@"person.2.fill", WXSettingsBrandColor());
+            [self setDetail:self.cfg.showReferralCountInNotice ? @"已开启 · 显示「伙伴推荐：X 人 [握手]」" : @"已关闭 · 通知中隐藏伙伴推荐行" forCell:cell];
             UISwitch *sw = [UISwitch new]; sw.on = self.cfg.showReferralCountInNotice; sw.tag = 310;
+            [self addSwitch:sw toCell:cell];
+        } else if (!titlePage && row == 43) {
+            cell.textLabel.text = @"下单后弹出粘贴地址横幅";
+            cell.imageView.image = WXSettingsRowIcon(@"shippingbox.fill", [UIColor systemTealColor]);
+            [self setDetail:self.cfg.alwaysShowShippingBanner ? @"已开启 · 新老客下单均提示核对/粘贴新地址" : @"仅无地址新客弹出" forCell:cell];
+            UISwitch *sw = [UISwitch new]; sw.on = self.cfg.alwaysShowShippingBanner; sw.tag = 311;
             [self addSwitch:sw toCell:cell];
         } else if (!titlePage && row == 40) {
             cell.textLabel.text = @"客户查询回复";
@@ -1988,9 +2086,9 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             cell.imageView.image = WXSettingsRowIcon(@"person.fill.questionmark", [UIColor systemGrayColor]);
             [self setDetail:self.cfg.salutationFallback forCell:cell];
         } else if (row == 3) {
-            cell.textLabel.text = @"客户通知显示排名";
+            cell.textLabel.text = @"显示当前排名";
             cell.imageView.image = WXSettingsRowIcon(@"trophy.fill", [UIColor systemOrangeColor]);
-            [self setDetail:self.cfg.showRankInNotice ? @"已开启" : @"已关闭（推荐）" forCell:cell];
+            [self setDetail:self.cfg.showRankInNotice ? @"已开启 · 显示「目前排名：第 X 名[强]」" : @"已关闭 · 通知中隐藏排名行" forCell:cell];
             UISwitch *sw = [[UISwitch alloc] init]; sw.on = self.cfg.showRankInNotice; sw.tag = 301;
             [self addSwitch:sw toCell:cell];
         } else if (row == 4) {
@@ -2023,10 +2121,10 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
                 : @"当前为整段模板模式，点此开启分块" forCell:cell];
             cell.textLabel.textColor = [UIColor systemBlueColor];
         } else if (row == 9) {
-            cell.textLabel.text = @"模板预览";
+            cell.textLabel.text = @"预览通知效果";
             cell.imageView.image = WXSettingsRowIcon(@"eye.fill", WXSettingsBrandColor());
-            [self setDetail:@"用示例数据看客户最终看到什么" forCell:cell];
-            cell.textLabel.textColor = [UIColor systemBlueColor];
+            [self setDetail:@"实时查看客户最终收到的分段通知效果" forCell:cell];
+            cell.textLabel.textColor = WXSettingsBrandColor();
         } else if (row == 10) {
             cell.textLabel.text = @"通知模板库";
             cell.imageView.image = WXSettingsRowIcon(@"books.vertical.fill", [UIColor systemIndigoColor]);
@@ -2141,6 +2239,15 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         }
     }
     else if (sec == 7) {
+        if (row == -4) {
+            cell.textLabel.text = @"自动同步与全量校对";
+            cell.imageView.image = WXSettingsRowIcon(@"clock.arrow.2.circlepath", [UIColor systemBlueColor]);
+            NSString *sMin = self.cfg.autoSyncIntervalMinutes <= 0 ? @"已关闭" : [NSString stringWithFormat:@"每%ld分", (long)self.cfg.autoSyncIntervalMinutes];
+            NSInteger h = self.cfg.autoResyncIntervalHours;
+            NSString *sHr = h <= 0 ? @"已关闭" : (h >= 24 && h % 24 == 0 ? [NSString stringWithFormat:@"每%ld天", (long)(h / 24)] : [NSString stringWithFormat:@"每%ld时", (long)h]);
+            [self setDetail:[NSString stringWithFormat:@"自动双向同步：%@ · 定时全量校对：%@", sMin, sHr] forCell:cell];
+            return cell;
+        }
         if (row == -1) {
             cell.textLabel.text = @"开发者工具";
             cell.imageView.image = WXSettingsRowIcon(@"wrench.and.screwdriver", [UIColor systemIndigoColor]);
@@ -2394,7 +2501,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)switchChanged:(UISwitch *)sw {
     switch (sw.tag) {
         case 300: self.cfg.autoFillNotice = sw.on; [self.cfg save]; break;
-        case 301: self.cfg.showRankInNotice = sw.on; [self syncRankBlocks]; [self.cfg save]; break;
+        case 301: self.cfg.showRankInNotice = sw.on; [self syncRankBlocks]; [self.cfg save]; [self.tableView reloadData]; break;
         case 302: self.cfg.showUpgradeReminder = sw.on; [self.cfg save]; break;
         case 303: self.cfg.clearCommandInput = sw.on; [self.cfg save]; break;
         case 0:   self.cfg.swallowCommand = sw.on; [self.cfg save]; break;
@@ -2407,6 +2514,12 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         case 310:
             self.cfg.showReferralCountInNotice = sw.on;
             if (![self.cfg save]) { self.cfg.showReferralCountInNotice = !sw.on; sw.on = !sw.on; }
+            else [self.tableView reloadData];
+            break;
+        case 311:
+            self.cfg.alwaysShowShippingBanner = sw.on;
+            if (![self.cfg save]) { self.cfg.alwaysShowShippingBanner = !sw.on; sw.on = !sw.on; }
+            else [self.tableView reloadData];
             break;
         case 309: self.cfg.blockSpacing = sw.on; [self.cfg save]; break;
         default: {
@@ -2451,12 +2564,17 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     BOOL titlePage = [self.settingsTitle isEqualToString:@"占位符文案"];
     row = titlePage ? self.noticeTitleRows[indexPath.section][row].integerValue : [self settingsRowForDisplay:row section:sec];
 
+    if (sec == 0 && row == 1) {
+        [self.navigationController pushViewController:[WXLevelCustomersVC new] animated:YES];
+        return;
+    }
     if (sec == 1 && row == 1) [self editPassword];
     else if (sec == 1 && row == 2) [self editPasswordProtection];
     else if (sec == 1 && row == 3) [self editCustomMallURL];
     else if (sec == 1 && row == 4) [self editCustomSyncAPIURL];
     else if (sec == 1 && row == 5) [self editSyncRepKey];
     else if (sec == 1 && row == 6) [self openSectionOrderEditor];
+    else if (sec == 2 && row == 10) [self showCommandGuide];
     else if (sec == 2 && row == 9) [self editReferralRate];
     else if (sec == 2 && (row == 0 || (row >= 3 && row <= 6))) [self editTextFieldAtIndex:row];
     else if (sec == 3) {
@@ -2470,7 +2588,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                 }];
             return;
         }
-        if (!titlePage && (row == 40 || row == 41)) return;
+        if (!titlePage && (row == 40 || row == 41 || row == 43)) return;
         if (row >= 50) {
             NSArray *options = @[@(WXNoticeSalutationNickname), @(WXNoticeSalutationRemark), @(WXNoticeSalutationGender)];
             NSUInteger previous = self.cfg.salutationOptions;
@@ -2514,6 +2632,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     }
     else if (sec == 7) {
         switch (row) {
+            case -4: [self editAutoSyncSchedule]; break;
             case -3: [self confirmResetPullCursor]; break;
             case -2: [self runBidirectionalSyncFromSettings]; break;
             case -1: [self.navigationController pushViewController:[[self class] editorForTitle:@"开发者工具"
@@ -2643,6 +2762,53 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         }]];
         [self presentViewController:alert animated:YES completion:nil];
     }];
+}
+
+- (void)editAutoSyncSchedule {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"自动同步与全量校对"
+        message:@"前台运行时按周期自动静默双向同步和全量校对，无需频繁手动操作。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"设置自动双向同步频率" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"自动双向同步频率" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        NSArray<NSNumber *> *opts = @[@0, @1, @5, @15, @30, @60];
+        NSArray<NSString *> *labels = @[@"关闭（仅手动）", @"每 1 分钟", @"每 5 分钟（推荐）", @"每 15 分钟", @"每 30 分钟", @"每 60 分钟"];
+        for (NSUInteger i = 0; i < opts.count; i++) {
+            NSInteger v = opts[i].integerValue;
+            NSString *t = (v == weakSelf.cfg.autoSyncIntervalMinutes) ? [NSString stringWithFormat:@"✓ %@", labels[i]] : labels[i];
+            [ac addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *b) {
+                weakSelf.cfg.autoSyncIntervalMinutes = v;
+                [weakSelf.cfg save];
+                [weakSelf.tableView reloadData];
+            }]];
+        }
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        ac.popoverPresentationController.sourceView = weakSelf.tableView;
+        ac.popoverPresentationController.sourceRect = weakSelf.tableView.bounds;
+        [weakSelf presentViewController:ac animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"设置定时全量校对周期" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"定时全量校对周期" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        NSArray<NSNumber *> *opts = @[@0, @12, @24, @72, @168];
+        NSArray<NSString *> *labels = @[@"关闭（仅手动）", @"每 12 小时", @"每 24 小时（推荐）", @"每 3 天", @"每 7 天"];
+        for (NSUInteger i = 0; i < opts.count; i++) {
+            NSInteger v = opts[i].integerValue;
+            NSString *t = (v == weakSelf.cfg.autoResyncIntervalHours) ? [NSString stringWithFormat:@"✓ %@", labels[i]] : labels[i];
+            [ac addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *b) {
+                weakSelf.cfg.autoResyncIntervalHours = v;
+                [weakSelf.cfg save];
+                [weakSelf.tableView reloadData];
+            }]];
+        }
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        ac.popoverPresentationController.sourceView = weakSelf.tableView;
+        ac.popoverPresentationController.sourceRect = weakSelf.tableView.bounds;
+        [weakSelf presentViewController:ac animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.tableView;
+    sheet.popoverPresentationController.sourceRect = self.tableView.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)editSyncRepKey {
@@ -3218,7 +3384,16 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)previewTemplate {
-    [self simpleAlert:[self.cfg previewNoticeText]];
+    NSString *text = [self.cfg previewPurchaseNoticeTemplate:[self.cfg purchaseNoticeTemplate]];
+    if (!text.length) text = [self.cfg previewNoticeText];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"拿货通知预览"
+                                                                message:text
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"复制预览" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [UIPasteboard generalPasteboard].string = text ?: @"";
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
 }
 
 - (void)openTemplateLibrary {

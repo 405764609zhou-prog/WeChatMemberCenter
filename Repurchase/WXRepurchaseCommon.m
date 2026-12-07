@@ -271,11 +271,121 @@ static double WXRepNumSetting(NSString *key, double def) {
     return def;
 }
 
-+ (NSInteger)advanceDays     { NSInteger v = (NSInteger)WXRepNumSetting(@"advanceDays", 3);   return v < 1 ? 1 : (v > 60 ? 60 : v); }
-+ (NSInteger)newVisitDays    { NSInteger v = (NSInteger)WXRepNumSetting(@"newVisitDays", 3);  return v < 1 ? 1 : (v > 30 ? 30 : v); }
-+ (double)sleepMultiplier    { double v = WXRepNumSetting(@"sleepMultiplier", 1.5);          return v < 1.1 ? 1.1 : (v > 5 ? 5 : v); }
-+ (NSInteger)graceDays       { NSInteger v = (NSInteger)WXRepNumSetting(@"graceDays", 3);     return v < 1 ? 1 : (v > 30 ? 30 : v); }
-+ (NSInteger)minCycleDays    { NSInteger v = (NSInteger)WXRepNumSetting(@"minCycleDays", 7);  return v < 3 ? 3 : (v > 60 ? 60 : v); }
++ (NSInteger)advanceDays        { NSInteger v = (NSInteger)WXRepNumSetting(@"advanceDays", 3);   return v < 1 ? 1 : (v > 60 ? 60 : v); }
++ (NSInteger)newVisitDays       { NSInteger v = (NSInteger)WXRepNumSetting(@"newVisitDays", 3);  return v < 1 ? 1 : (v > 30 ? 30 : v); }
++ (NSInteger)newSecondOrderDays { NSInteger v = (NSInteger)WXRepNumSetting(@"newSecondOrderDays", 15); return v < 5 ? 5 : (v > 60 ? 60 : v); }
++ (NSInteger)newSleepDays       { NSInteger v = (NSInteger)WXRepNumSetting(@"newSleepDays", 30); return v < 10 ? 10 : (v > 120 ? 120 : v); }
++ (NSInteger)followCooldownDays { NSInteger v = (NSInteger)WXRepNumSetting(@"followCooldownDays", 5); return v < 1 ? 1 : (v > 30 ? 30 : v); }
++ (NSInteger)sleepCooldownDays  { NSInteger v = (NSInteger)WXRepNumSetting(@"sleepCooldownDays", 14); return v < 3 ? 3 : (v > 60 ? 60 : v); }
++ (NSInteger)redeemHintPoints   { NSInteger v = (NSInteger)WXRepNumSetting(@"redeemHintPoints", 500); return v < 0 ? 0 : (v > 100000 ? 100000 : v); }
++ (double)sleepMultiplier       { double v = WXRepNumSetting(@"sleepMultiplier", 1.5);          return v < 1.1 ? 1.1 : (v > 5 ? 5 : v); }
++ (NSInteger)graceDays          { NSInteger v = (NSInteger)WXRepNumSetting(@"graceDays", 3);     return v < 1 ? 1 : (v > 30 ? 30 : v); }
++ (NSInteger)minCycleDays       { NSInteger v = (NSInteger)WXRepNumSetting(@"minCycleDays", 7);  return v < 3 ? 3 : (v > 60 ? 60 : v); }
+
++ (NSString *)monthlyPromoHook {
+    id v = [self readOwnStore][@"monthlyPromoHook"];
+    return [v isKindOfClass:[NSString class]] ? [(NSString *)v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+}
++ (void)setMonthlyPromoHook:(NSString *)hook {
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSString *t = [hook stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+        if (t.length) d[@"monthlyPromoHook"] = t; else [d removeObjectForKey:@"monthlyPromoHook"];
+        [self writeOwnStore:d];
+    }
+}
+
++ (NSString *)aiPromptRequirement {
+    id v = [self readOwnStore][@"aiPromptRequirement"];
+    NSString *s = [v isKindOfClass:[NSString class]] ? [(NSString *)v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    return s.length ? s : @"请帮我写 3 条适合直接发微信的跟进消息（1 条轻松寒暄、1 条自然衔接拿货或权益、1 条极简熟客口吻），每条不超过 40 字，不要官腔推销感。";
+}
++ (void)setAiPromptRequirement:(NSString *)req {
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSString *t = [req stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+        if (t.length) d[@"aiPromptRequirement"] = t; else [d removeObjectForKey:@"aiPromptRequirement"];
+        [self writeOwnStore:d];
+    }
+}
+
++ (NSArray<NSDictionary *> *)defaultAiWebSites {
+    return @[
+        @{@"name": @"DeepSeek 网页版", @"url": @"https://chat.deepseek.com", @"tag": @"推理强 · 免费"},
+        @{@"name": @"豆包 网页版",     @"url": @"https://www.doubao.com/chat/", @"tag": @"中文自然 · 免费"},
+        @{@"name": @"Kimi 网页版",     @"url": @"https://kimi.moonshot.cn", @"tag": @"长上下文 · 免费"},
+        @{@"name": @"腾讯元宝",        @"url": @"https://yuanbao.tencent.com", @"tag": @"国内直连 · 免费"},
+        @{@"name": @"ChatGPT",        @"url": @"https://chatgpt.com", @"tag": @"海外常用"},
+        @{@"name": @"Google Gemini",  @"url": @"https://gemini.google.com", @"tag": @"海外免费"}
+    ];
+}
++ (NSArray<NSDictionary *> *)aiWebSites {
+    id v = [self readOwnStore][@"aiWebSites"];
+    if ([v isKindOfClass:[NSArray class]] && [(NSArray *)v count] > 0) {
+        NSMutableArray *clean = [NSMutableArray array];
+        for (id item in (NSArray *)v) {
+            if ([item isKindOfClass:[NSDictionary class]] && [item[@"url"] isKindOfClass:[NSString class]] && [item[@"url"] length]) {
+                [clean addObject:item];
+            }
+        }
+        if (clean.count) return clean;
+    }
+    return [self defaultAiWebSites];
+}
++ (void)setAiWebSites:(NSArray<NSDictionary *> *)sites {
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        d[@"aiWebSites"] = sites.count ? sites : [self defaultAiWebSites];
+        [self writeOwnStore:d];
+    }
+}
++ (NSInteger)defaultAiWebSiteIndex {
+    NSArray *sites = [self aiWebSites];
+    id v = [self readOwnStore][@"defaultAiWebSiteIndex"];
+    NSInteger idx = [v isKindOfClass:[NSNumber class]] ? [v integerValue] : 0;
+    return (idx >= 0 && idx < (NSInteger)sites.count) ? idx : 0;
+}
++ (void)setDefaultAiWebSiteIndex:(NSInteger)idx {
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        d[@"defaultAiWebSiteIndex"] = @(MAX(0, idx));
+        [self writeOwnStore:d];
+    }
+}
++ (NSDictionary *)defaultAiWebSite {
+    NSArray *sites = [self aiWebSites];
+    NSInteger idx = [self defaultAiWebSiteIndex];
+    return sites.count ? sites[(NSUInteger)MIN(idx, (NSInteger)sites.count - 1)] : @{@"name": @"DeepSeek 网页版", @"url": @"https://chat.deepseek.com"};
+}
+
++ (NSString *)customerTagsForWxid:(NSString *)wxid {
+    if (!wxid.length) return @"";
+    NSDictionary *m = [self readOwnStore][@"customerTags"];
+    id v = [m isKindOfClass:[NSDictionary class]] ? m[wxid] : nil;
+    return [v isKindOfClass:[NSString class]] ? v : @"";
+}
++ (void)setCustomerTags:(NSString *)tags forWxid:(NSString *)wxid {
+    if (!wxid.length) return;
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSMutableDictionary *m = [d[@"customerTags"] isKindOfClass:[NSDictionary class]]
+            ? [d[@"customerTags"] mutableCopy] : [NSMutableDictionary dictionary];
+        NSString *t = [tags stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+        if (t.length) m[wxid] = t; else [m removeObjectForKey:wxid];
+        d[@"customerTags"] = m;
+        [self writeOwnStore:d];
+    }
+}
+
++ (NSArray<NSString *> *)mutedCustomerWxids {
+    NSDictionary *ov = [self readOwnStore][@"overrides"];
+    if (![ov isKindOfClass:[NSDictionary class]]) return @[];
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSString *wxid in ov.allKeys) {
+        if ([self muteDaysLeftForWxid:wxid] != 0) [out addObject:wxid];
+    }
+    return out;
+}
 
 + (void)setNumberSetting:(double)v forKey:(NSString *)key {
     if (!key.length) return;
@@ -485,6 +595,90 @@ static double WXRepNumSetting(NSString *key, double def) {
     return [day isKindOfClass:[NSString class]] ? day : nil;
 }
 
++ (BOOL)updateFollowHistoryMatchingWxid:(NSString *)wxid stamp:(NSString *)stamp
+                                 result:(NSString *)result note:(NSString *)note {
+    if (!wxid.length || !result.length) return NO;
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSMutableArray *h = [d[@"history"] isKindOfClass:[NSArray class]]
+                          ? [d[@"history"] mutableCopy] : [NSMutableArray array];
+        NSInteger target = -1;
+        for (NSUInteger i = 0; i < h.count; i++) {
+            NSDictionary *row = h[i];
+            if (![row isKindOfClass:[NSDictionary class]]) continue;
+            if ([row[@"wxid"] isEqualToString:wxid] && (!stamp.length || [row[@"stamp"] isEqualToString:stamp])) {
+                target = (NSInteger)i;
+                break;
+            }
+        }
+        if (target < 0) return NO;
+        NSMutableDictionary *entry = [h[(NSUInteger)target] mutableCopy];
+        entry[@"result"] = result;
+        entry[@"note"] = note ?: @"";
+        h[(NSUInteger)target] = entry;
+        d[@"history"] = h;
+        return [self writeOwnStore:d];
+    }
+}
+
++ (BOOL)deleteFollowHistoryMatchingWxid:(NSString *)wxid stamp:(NSString *)stamp {
+    if (!wxid.length) return NO;
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        NSMutableArray *h = [d[@"history"] isKindOfClass:[NSArray class]]
+                          ? [d[@"history"] mutableCopy] : [NSMutableArray array];
+        NSInteger target = -1;
+        for (NSUInteger i = 0; i < h.count; i++) {
+            NSDictionary *row = h[i];
+            if (![row isKindOfClass:[NSDictionary class]]) continue;
+            if ([row[@"wxid"] isEqualToString:wxid] && (!stamp.length || [row[@"stamp"] isEqualToString:stamp])) {
+                target = (NSInteger)i;
+                break;
+            }
+        }
+        if (target < 0) return NO;
+        [h removeObjectAtIndex:(NSUInteger)target];
+        d[@"history"] = h;
+        NSString *latestDay = nil;
+        for (NSDictionary *row in h) {
+            if ([row isKindOfClass:[NSDictionary class]] && [row[@"wxid"] isEqualToString:wxid]) {
+                NSString *day = [row[@"day"] isKindOfClass:[NSString class]] ? row[@"day"] : nil;
+                if (day.length) { latestDay = day; break; }
+            }
+        }
+        NSMutableDictionary *f = [d[@"followed"] isKindOfClass:[NSDictionary class]]
+                               ? [d[@"followed"] mutableCopy] : [NSMutableDictionary dictionary];
+        if (latestDay.length) f[wxid] = latestDay;
+        else [f removeObjectForKey:wxid];
+        d[@"followed"] = f;
+        return [self writeOwnStore:d];
+    }
+}
+
++ (NSString *)exportFollowHistoryCSVPath {
+    NSArray *h = [self followHistory];
+    NSMutableString *csv = [NSMutableString stringWithString:@"\xEF\xBB\xBF时间,客户,wxid,跟进结果,备注,预约下次\n"];
+    NSString *(^esc)(NSString *) = ^NSString *(NSString *s) {
+        NSString *v = s ?: @"";
+        if ([v containsString:@","] || [v containsString:@"\""] || [v containsString:@"\n"]) {
+            v = [NSString stringWithFormat:@"\"%@\"", [v stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""]];
+        }
+        return v;
+    };
+    for (id item in h) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *r = item;
+        NSString *wxid = [r[@"wxid"] isKindOfClass:[NSString class]] ? r[@"wxid"] : @"";
+        NSString *name = [r[@"name"] isKindOfClass:[NSString class]] && [r[@"name"] length] ? r[@"name"] : [self nameForHistoryWxid:wxid];
+        [csv appendFormat:@"%@,%@,%@,%@,%@,%@\n",
+            esc(r[@"stamp"]), esc(name), esc(wxid), esc(r[@"result"]), esc(r[@"note"]), esc(r[@"nextDay"])];
+    }
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                      [NSString stringWithFormat:@"repurchase_follow_history_%@.csv", [self todayKey]]];
+    BOOL ok = [csv writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    return ok ? path : nil;
+}
+
 + (NSArray *)followHistory {
     NSArray *h = [self readOwnStore][@"history"];
     return [h isKindOfClass:[NSArray class]] ? h : @[];
@@ -495,7 +689,7 @@ static double WXRepNumSetting(NSString *key, double def) {
     @synchronized ([WXRepCommon class]) {
         NSMutableDictionary *store = [self readOwnStore];
         BOOL changed = NO;
-        for (NSString *key in @[@"followed", @"nextFollowUp", @"overrides", @"names"]) {
+        for (NSString *key in @[@"followed", @"nextFollowUp", @"overrides", @"names", @"customerTags"]) {
             if (![store[key] isKindOfClass:[NSDictionary class]]) continue;
             NSMutableDictionary *rows = [store[key] mutableCopy];
             for (NSString *oldId in aliases) {

@@ -32,10 +32,12 @@
     NSString *code = regenerate ? [store regenerateClaimCodeForWxid:customer]
         : [store claimCodeForWxid:customer];
     NSString *name = [store aliasForWxid:customer] ?: customer;
-    NSMutableString *memberText = [NSMutableString stringWithFormat:@"客户：%@\n", name];
+    NSString *previewText = nil;
+    NSString *copyText = nil;
     if (code.length) {
-        [memberText appendFormat:@"\n会员商城：%@?code=%@\n认领码：%@（10 分钟内有效，在商城输入此码绑定）",
-         [WXSyncService currentMallURL], code, code];
+        copyText = [NSString stringWithFormat:@"您的会员积分商城已开通，拿货积分可免费换好礼👇\n\n商城入口：%@?code=%@\n认领码：%@（10 分钟内有效，点开链接直接绑定）",
+                    [WXSyncService currentMallURL], code, code];
+        previewText = [NSString stringWithFormat:@"客户：%@\n\n%@", name, copyText];
         // 只传码的 SHA-256 哈希，绝不传明文码；推送失败不影响弹窗，进 outbox 下次补推。
         NSString *codeHash = [WXSyncService sha256HexString:code];
         NSDate *codeExpiresAt = [store claimCodeExpiresAtForWxid:customer];
@@ -48,12 +50,13 @@
             [store appendOpLog:@"认领码补发" detail:[NSString stringWithFormat:@"%@ · 已生成新码", customer]];
         }
     } else {
-        [memberText appendFormat:@"\n会员商城：%@\n认领码生成失败，请稍后重试。", [WXSyncService currentMallURL]];
+        copyText = [NSString stringWithFormat:@"会员商城：%@\n认领码生成失败，请稍后重试。", [WXSyncService currentMallURL]];
+        previewText = [NSString stringWithFormat:@"客户：%@\n\n%@", name, copyText];
     }
     NSString *title = regenerate ? [NSString stringWithFormat:@"补发认领码 · %@", name]
         : [NSString stringWithFormat:@"新客户入会 · %@", name];
-    UIAlertController *alert = [self copyAlertWithTitle:title message:memberText
-        copyText:memberText copyButtonTitle:@"复制认领码通知"];
+    UIAlertController *alert = [self copyAlertWithTitle:title message:previewText
+        copyText:copyText copyButtonTitle:@"复制发给客户"];
     [presenter presentViewController:alert animated:YES completion:nil];
     return code;
 }
@@ -97,17 +100,12 @@
             [top presentViewController:failure animated:YES completion:nil];
             return;
         }
-        NSString *codeLine = code.length
-            ? [NSString stringWithFormat:@"\n6位认领码：%@（10 分钟内有效）", code]
-            : @"";
-        NSString *message = [NSString stringWithFormat:
-            @"客户：%@\n\n会员专链（点开直接进）：\n%@%@\n\n复制后发给客户即可。",
-            name, link, codeLine];
         NSString *copyPayload = code.length
-            ? [NSString stringWithFormat:@"会员专链：%@\n6位认领码：%@", link, code]
-            : link;
+            ? [NSString stringWithFormat:@"您的专属会员商城（点开查积分、换好礼）：\n%@\n\n如需绑定，6 位认领码：%@（10 分钟内有效）", link, code]
+            : [NSString stringWithFormat:@"您的专属会员商城（点开查积分、换好礼）：\n%@", link];
+        NSString *message = [NSString stringWithFormat:@"客户：%@\n\n%@", name, copyPayload];
         UIAlertController *alert = [self copyAlertWithTitle:[NSString stringWithFormat:@"会员专链 · %@", name]
-            message:message copyText:copyPayload copyButtonTitle:@"复制专链与认领码"];
+            message:message copyText:copyPayload copyButtonTitle:@"复制发给客户"];
         [top presentViewController:alert animated:YES completion:nil];
         [store appendOpLog:@"发送会员专链" detail:customer];
     }];

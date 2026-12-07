@@ -97,6 +97,9 @@
 - (BOOL)saveMemberLevels:(NSArray<NSDictionary *> *)levels;
 @property (nonatomic, assign) NSInteger referralPointsPerPerson;
 @property (nonatomic, assign) BOOL showReferralCountInNotice;
+@property (nonatomic, assign) BOOL alwaysShowShippingBanner;        // 下单后无论是否已有地址均弹粘贴地址横幅（默认 YES）
+@property (nonatomic, assign) NSInteger autoSyncIntervalMinutes;    // 定时自动双向同步频率（分钟，0=关闭，默认 5）
+@property (nonatomic, assign) NSInteger autoResyncIntervalHours;    // 定时自动全量校对周期（小时，0=关闭，默认 24）
 @property (nonatomic, copy) NSString *topTierNotice;
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *memberNoticeTemplates;
 - (NSString *)memberNoticeTemplateForKind:(NSString *)kind;

@@ -133,38 +133,35 @@ static BOOL const kWXClearCommandInput = YES;
 //   {自定义内容}   -> 后台自定义展示区（标题/内容/链接），按后台排序输出
 //   {备注}         -> 本次备注
 // 注意：这是发给客户看的，排名默认关闭。
-static NSString * const kWXDefaultNoticeTemplate = @"[庆祝][庆祝]{客户名}，感谢您的信任，本次采购已登记完成！\n"
-    @"本次登记：{本次米数} 米\n"
-    @"本次奖励：{本次积分} 积分（已到账）\n"
-    @"累计米数：{累计米数} 米\n"
-    @"当前积分：{当前积分}\n"
+static NSString * const kWXDefaultNoticeTemplate = @"［{客户名}］\n"
+    @"本次拿货已登记 ✅\n\n"
+    @"本次登记：{本次米数} 米（已到账）\n"
+    @"累计积分：{当前积分} 分\n\n"
     @"会员等级：{等级}\n"
-    @"会员福利：{等级福利}\n"
+    @"享受福利：{等级福利}\n"
+    @"{升级提醒}\n\n"
     @"{排名行}\n"
-    @"{升级提醒}\n"
-    @"{升级福利}\n"
+    @"伙伴推荐：{累计推荐人数} 人 [握手]\n\n"
     @"{自定义内容}\n"
-    @"有任何问题随时微信滴滴我，一直都在~";
+    @"感谢支持，有事随时喊我~";
 
 // 减少积分/退货时的客户通知模板，避免显示“奖励”
-static NSString * const kWXDefaultSubNoticeTemplate = @"{客户名}，本次积分调整已完成。\n"
+static NSString * const kWXDefaultSubNoticeTemplate = @"［{客户名}］\n"
+    @"本次调整已完成\n\n"
     @"本次调整：{本次米数} 米 / {本次积分} 积分\n"
-    @"累计米数：{累计米数} 米\n"
-    @"当前积分：{当前积分}\n"
+    @"累计积分：{当前积分} 分\n\n"
     @"会员等级：{等级}\n"
-    @"会员福利：{等级福利}\n"
-    @"{排名行}\n"
     @"{自定义内容}\n"
-    @"有任何问题随时微信滴滴我，一直都在~";
+    @"如有疑问随时微信联系我~";
 
 #pragma mark - 8. 新增强开关默认值
 
 // 称呼方式：0=自动识别性别+失败回退，1=固定回退称呼，2=仅显示名不加后缀
 static NSString * const kWXDefaultSalutationFallback = @"老板";
-static NSString * const kWXDefaultNoticeRankTitle = @"积分排名";
+static NSString * const kWXDefaultNoticeRankTitle = @"目前排名";
 
-// 客户通知里默认不显示排名
-static BOOL const kWXDefaultShowRankInNotice = NO;
+// 客户通知里默认开启排名（可在「客户通知」随时一键关闭）
+static BOOL const kWXDefaultShowRankInNotice = YES;
 
 // 默认显示升级提醒、默认开启重复确认、默认关闭测试模式
 static BOOL const kWXDefaultShowUpgradeReminder = YES;
@@ -190,30 +187,26 @@ static BOOL const kWXDefaultNoticeUseBlocks = YES;
 
 // 默认文案块（加分的；减分场景由 isAdd 决定用 noticeBlocks 还是 subNoticeBlocks）
 #define kWXDefaultNoticeBlocks @[\
-    @{ @"key":@"head",    @"enabled":@YES, @"text":@"[庆祝][庆祝]{客户名}，感谢您的信任，本次采购已登记完成！" },\
-    @{ @"key":@"meters",  @"enabled":@YES, @"text":@"本次登记：{本次米数} 米" },\
-    @{ @"key":@"points",  @"enabled":@YES, @"text":@"本次奖励：{本次积分} 积分（已到账）" },\
-    @{ @"key":@"total",   @"enabled":@YES, @"text":@"累计米数：{累计米数} 米" },\
-    @{ @"key":@"curpts",  @"enabled":@YES, @"text":@"当前积分：{当前积分}" },\
+    @{ @"key":@"head",    @"enabled":@YES, @"text":@"［{客户名}］\n本次拿货已登记 ✅\n" },\
+    @{ @"key":@"meters",  @"enabled":@YES, @"text":@"本次登记：{本次米数} 米（已到账）" },\
+    @{ @"key":@"curpts",  @"enabled":@YES, @"text":@"累计积分：{当前积分} 分\n" },\
     @{ @"key":@"level",   @"enabled":@YES, @"text":@"会员等级：{等级}" },\
-    @{ @"key":@"benefit", @"enabled":@YES, @"text":@"会员福利：{等级福利}" },\
-    @{ @"key":@"rank",    @"enabled":@NO,  @"text":@"{排名行}" },\
-    @{ @"key":@"upgrade", @"enabled":@YES, @"text":@"{升级提醒}\n{升级福利}" },\
+    @{ @"key":@"benefit", @"enabled":@YES, @"text":@"享受福利：{等级福利}" },\
+    @{ @"key":@"upgrade", @"enabled":@YES, @"text":@"{升级提醒}\n" },\
+    @{ @"key":@"rank",    @"enabled":@YES, @"text":@"{排名行}" },\
+    @{ @"key":@"refer",   @"enabled":@YES, @"text":@"伙伴推荐：{累计推荐人数} 人 [握手]\n" },\
     @{ @"key":@"custom",  @"enabled":@YES, @"text":@"{自定义内容}" },\
-    @{ @"key":@"foot",    @"enabled":@YES, @"text":@"有任何问题随时微信滴滴我，一直都在~" }\
+    @{ @"key":@"foot",    @"enabled":@YES, @"text":@"感谢支持，有事随时喊我~" }\
 ]
 
 // 减分/调整场景的默认文案块
 #define kWXDefaultSubNoticeBlocks @[\
-    @{ @"key":@"head",    @"enabled":@YES, @"text":@"{客户名}，本次积分调整已完成。" },\
+    @{ @"key":@"head",    @"enabled":@YES, @"text":@"［{客户名}］\n本次调整已完成\n" },\
     @{ @"key":@"adjust",  @"enabled":@YES, @"text":@"本次调整：{本次米数} 米 / {本次积分} 积分" },\
-    @{ @"key":@"total",   @"enabled":@YES, @"text":@"累计米数：{累计米数} 米" },\
-    @{ @"key":@"curpts",  @"enabled":@YES, @"text":@"当前积分：{当前积分}" },\
-    @{ @"key":@"level",   @"enabled":@YES, @"text":@"会员等级：{等级}" },\
-    @{ @"key":@"benefit", @"enabled":@YES, @"text":@"会员福利：{等级福利}" },\
-    @{ @"key":@"rank",    @"enabled":@NO,  @"text":@"{排名行}" },\
+    @{ @"key":@"curpts",  @"enabled":@YES, @"text":@"累计积分：{当前积分} 分\n" },\
+    @{ @"key":@"level",   @"enabled":@YES, @"text":@"会员等级：{等级}\n" },\
     @{ @"key":@"custom",  @"enabled":@YES, @"text":@"{自定义内容}" },\
-    @{ @"key":@"foot",    @"enabled":@YES, @"text":@"有任何问题随时微信滴滴我，一直都在~" }\
+    @{ @"key":@"foot",    @"enabled":@YES, @"text":@"如有疑问随时微信联系我~" }\
 ]
 
 // 后台板块排序：默认顺序（section 标题）。用户可在后台拖动调整。
@@ -240,16 +233,16 @@ static BOOL const kWXDefaultBlockSpacing = NO;
 //   {当前等级}   -> 当前等级名
 //   {当前米数}   -> 当前累计米数
 // 留空 = 用内置默认文案。
-static NSString * const kWXDefaultUpgradeReminderTemplate = @"温馨提醒：再采购 {差额米数} 米，即可升级为{下一等级}";
+static NSString * const kWXDefaultUpgradeReminderTemplate = @"距离升级：差 {差额米数} 米升级【{下一等级}】";
 static NSString * const kWXDefaultUpgradeBenefitTemplate  = @"升级后可享：\n{下一等级福利}";
 
 #pragma mark - 9. v0.5 新增：版本号 / hook 点 / 密码保护动作
 
 // 插件版本号（后台首页显示，方便一眼确认注入的是不是最新版）
-static NSString * const kWXPluginVersion = @"0.20.0";
+static NSString * const kWXPluginVersion = @"0.20.1";
 
 // 配置结构版本号：升级时若低于此值，执行一次性迁移（如替换旧通知模板、初始化文案块/板块顺序）
-static NSInteger const kWXSettingsSchemaVersion = 5;
+static NSInteger const kWXSettingsSchemaVersion = 6;
 
 #pragma mark - 发送前拦截（方案A：在消息真正发出前识别指令并取消发送）
 // 目标：客户不再收到 #加100 这类原始指令。

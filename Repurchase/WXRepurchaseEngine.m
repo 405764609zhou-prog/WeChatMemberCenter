@@ -197,8 +197,27 @@ static BOOL sSnapNamesHydrated = NO;
     NSInteger advance = [WXRepCommon advanceDays];
     NSInteger visit   = [WXRepCommon newVisitDays];
     double    sleepM  = [WXRepCommon sleepMultiplier];
-    NSInteger grace   = [WXRepCommon graceDays];
-    NSInteger minCyc  = [WXRepCommon minCycleDays];
+    NSInteger grace       = [WXRepCommon graceDays];
+    NSInteger minCyc      = [WXRepCommon minCycleDays];
+    NSInteger newSecond   = [WXRepCommon newSecondOrderDays];
+    NSInteger newSleep    = MAX(newSecond + 5, [WXRepCommon newSleepDays]);
+    NSInteger coolNormal  = [WXRepCommon followCooldownDays];
+    NSInteger coolSleep   = [WXRepCommon sleepCooldownDays];
+    NSInteger redeemHint  = [WXRepCommon redeemHintPoints];
+
+    // 只读读取主设置里的会员等级门槛，用于计算「临门一脚 · 冲级提醒」（零耦合，不 import 主插件头文件）
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSDictionary *mainCfg = docs.length ? [NSDictionary dictionaryWithContentsOfFile:[docs stringByAppendingPathComponent:@"wxpoints_settings.plist"]] : nil;
+    NSArray<NSDictionary *> *levels = [mainCfg[@"levels"] isKindOfClass:[NSArray class]] ? mainCfg[@"levels"] : @[
+        @{@"name": @"普通会员", @"min": @0},
+        @{@"name": @"银牌会员", @"min": @500},
+        @{@"name": @"金牌会员", @"min": @2000},
+        @{@"name": @"钻石会员", @"min": @5000},
+        @{@"name": @"至尊VIP",  @"min": @10000}
+    ];
+    levels = [levels sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [@([a[@"min"] integerValue]) compare:@([b[@"min"] integerValue])];
+    }];
 
     NSMutableArray<WXRepCustomer *> *all = [NSMutableArray array];
     NSMutableDictionary<NSString *, WXRepCustomer *> *byWxid = [NSMutableDictionary dictionary];
@@ -216,6 +235,29 @@ static BOOL sSnapNamesHydrated = NO;
             c.points = [b[@"points"] integerValue];
             c.meters = [b[@"meters"] integerValue];
             c.records = [b[@"records"] isKindOfClass:[NSArray class]] ? b[@"records"] : @[];
+            c.redeemReady = (redeemHint > 0 && c.points >= redeemHint);
+            // 计算当前等级与临门一脚冲级提醒（差额 ≤ 300 米 或 距下级进度 ≥ 80%）
+            NSDictionary *curLv = levels.firstObject;
+            NSDictionary *nextLv = nil;
+            for (NSDictionary *lv in levels) {
+                if (c.meters >= [lv[@"min"] integerValue]) curLv = lv;
+                else { nextLv = lv; break; }
+            }
+            c.currentLevelName = [curLv[@"name"] isKindOfClass:[NSString class]] ? curLv[@"name"] : @"普通会员";
+            if (nextLv) {
+                NSInteger curMin = [curLv[@"min"] integerValue];
+                NSInteger nextMin = [nextLv[@"min"] integerValue];
+                NSInteger gap = MAX(0, nextMin - c.meters);
+                double span = (double)MAX(1, nextMin - curMin);
+                double prog = (double)(c.meters - curMin) / span;
+                if (gap > 0 && (gap <= 300 || prog >= 0.80)) {
+                    c.nearUpgradeGap = gap;
+                    c.nearUpgradeTarget = [nextLv[@"name"] isKindOfClass:[NSString class]] ? nextLv[@"name"] : @"";
+                    NSString *ub = [nextLv[@"upgradeBenefit"] isKindOfClass:[NSString class]] ? nextLv[@"upgradeBenefit"] : @"";
+                    if (!ub.length && [nextLv[@"benefit"] isKindOfClass:[NSString class]]) ub = nextLv[@"benefit"];
+                    c.nearUpgradeBenefit = ub;
+                }
+            }
 
             NSArray<NSString *> *keys = [self purchaseDayKeysFromRecords:c.records];
             NSArray<NSNumber *> *gaps = [self validGapsFromDayKeys:keys];
@@ -272,13 +314,14 @@ static BOOL sSnapNamesHydrated = NO;
                 verdict = [NSString stringWithFormat:@"刚进货 %ld 天 < 免打扰 %ld 天 → 不提醒",
                            (long)c.daysSince, (long)grace];
             } else if (c.purchaseCount == 1) {
-                [why addObject:@"新客：只有 1 个采购日（3 天回访 · 15 天促二单 · 30 天沉睡）"];
-                if (c.daysSince >= 30) {
+                [why addObject:[NSString stringWithFormat:@"新客：只有 1 个采购日（%ld 天回访 · %ld 天促二单 · %ld 天沉睡）",
+                                (long)visit, (long)newSecond, (long)newSleep]];
+                if (c.daysSince >= newSleep) {
                     c.state = WXRepStateSleeping;
-                    verdict = [NSString stringWithFormat:@"新客首单后已 %ld 天未复购（≥ 30 天）→ 沉睡唤醒", (long)c.daysSince];
-                } else if (c.daysSince >= 15) {
+                    verdict = [NSString stringWithFormat:@"新客首单后已 %ld 天未复购（≥ %ld 天）→ 沉睡唤醒", (long)c.daysSince, (long)newSleep];
+                } else if (c.daysSince >= newSecond) {
                     c.state = WXRepStateDue;
-                    verdict = [NSString stringWithFormat:@"新客首单后已 %ld 天未复购（≥ 15 天）→ 促二单跟进", (long)c.daysSince];
+                    verdict = [NSString stringWithFormat:@"新客首单后已 %ld 天未复购（≥ %ld 天）→ 促二单跟进", (long)c.daysSince, (long)newSecond];
                 } else if (c.daysSince >= visit) {
                     c.state = WXRepStateNewVisit;
                     verdict = [NSString stringWithFormat:@"距首单 %ld 天 ≥ 回访 %ld 天 → 新客回访",
@@ -385,11 +428,11 @@ static BOOL sSnapNamesHydrated = NO;
                 NSInteger sinceFollowed = [WXRepCommon calendarDaysFrom:lastFollowed to:now];
                 BOOL newCustomerAlreadyVisited = c.state == WXRepStateNewVisit && lastPurchaseKey.length > 0 && followDay.length > 0
                     && [followDay compare:lastPurchaseKey] != NSOrderedAscending;
-                NSInteger cooldownDays = (c.state == WXRepStateSleeping) ? 14 : 5;
+                NSInteger cooldownDays = (c.state == WXRepStateSleeping) ? coolSleep : coolNormal;
                 if (newCustomerAlreadyVisited || sinceFollowed < cooldownDays) {
                     [recentlyHandled addObject:wxid];
                     [why addObject:newCustomerAlreadyVisited
-                        ? @"本次拿货后已回访（满 15 天未复购将再次提醒）"
+                        ? [NSString stringWithFormat:@"本次拿货后已回访（满 %ld 天未复购将再次提醒）", (long)newSecond]
                         : [NSString stringWithFormat:@"近 %ld 天内已跟进，暂缓提醒", (long)cooldownDays]];
                 }
             }
@@ -564,6 +607,63 @@ static BOOL sSnapNamesHydrated = NO;
         [lines addObject:@""];
     }
     return [lines componentsJoinedByString:@"\n"];
+}
+
++ (NSDictionary *)recoveryStats {
+    NSDate *now = [NSDate date];
+    NSCalendar *cal = [WXRepCommon businessCalendar];
+    NSDate *cutoff = [cal dateByAddingUnit:NSCalendarUnitDay value:-30 toDate:now options:0];
+    NSArray *history = [WXRepCommon followHistory];
+    NSDictionary *db = [WXRepCommon readMainDatabase];
+
+    NSMutableSet<NSString *> *followedCustomers = [NSMutableSet set];
+    NSMutableSet<NSString *> *convertedCustomers = [NSMutableSet set];
+    NSInteger convertedOrders = 0;
+    NSInteger convertedMeters = 0;
+    NSMutableSet<NSString *> *countedRecordKeys = [NSMutableSet set];
+
+    for (id item in history) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *h = item;
+        NSString *wxid = [h[@"wxid"] isKindOfClass:[NSString class]] ? h[@"wxid"] : @"";
+        NSString *day = [h[@"day"] isKindOfClass:[NSString class]] ? h[@"day"] : @"";
+        NSDate *fDate = [WXRepCommon dateFromDayKey:day];
+        if (!wxid.length || !fDate || [fDate compare:cutoff] == NSOrderedAscending) continue;
+        [followedCustomers addObject:wxid];
+
+        NSDictionary *bucket = [db[wxid] isKindOfClass:[NSDictionary class]] ? db[wxid] : nil;
+        NSArray *recs = [bucket[@"records"] isKindOfClass:[NSArray class]] ? bucket[@"records"] : @[];
+        for (id rObj in recs) {
+            if (![rObj isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *r = rObj;
+            if ([r[@"reversed"] boolValue]) continue;
+            NSInteger m = [r[@"meters"] integerValue];
+            if (m <= 0) continue;
+            NSDate *pDate = nil;
+            if ([r[@"stamp"] isKindOfClass:[NSNumber class]] && [r[@"stamp"] doubleValue] > 0) {
+                pDate = [NSDate dateWithTimeIntervalSince1970:[r[@"stamp"] doubleValue]];
+            } else if ([r[@"date"] isKindOfClass:[NSString class]]) {
+                pDate = [WXRepCommon parseDate:r[@"date"]];
+            }
+            if (!pDate) continue;
+            NSInteger diff = [WXRepCommon calendarDaysFrom:fDate to:pDate];
+            if (diff >= 0 && diff <= 7) {
+                NSString *rk = [NSString stringWithFormat:@"%@|%@|%ld", wxid, r[@"date"] ?: @"", (long)m];
+                if (![countedRecordKeys containsObject:rk]) {
+                    [countedRecordKeys addObject:rk];
+                    [convertedCustomers addObject:wxid];
+                    convertedOrders++;
+                    convertedMeters += m;
+                }
+            }
+        }
+    }
+    return @{
+        @"followedCount": @(followedCustomers.count),
+        @"convertedCustomers": @(convertedCustomers.count),
+        @"convertedOrders": @(convertedOrders),
+        @"convertedMeters": @(convertedMeters)
+    };
 }
 
 @end

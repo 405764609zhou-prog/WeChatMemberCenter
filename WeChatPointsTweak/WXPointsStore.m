@@ -1544,8 +1544,9 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     NSString *tier = [settings levelForMeters:[bucket[@"meters"] integerValue]][@"name"] ?: @"普通会员";
     NSString *salutation = [WXContactHelper salutationForWxid:contactWxid options:settings.salutationOptions
         fallback:settings.salutationFallback];
-    NSMutableString *reply = [NSMutableString stringWithFormat:@"%@，您当前有 %ld 积分，会员等级为%@。",
-                              salutation, (long)balance, tier];
+    NSInteger meters = [bucket[@"meters"] integerValue];
+    NSMutableString *reply = [NSMutableString stringWithFormat:@"%@，您当前有 %ld 积分（累计 %ld 米 ·【%@】），积分可在会员商城免费换好礼~",
+                              salutation, (long)balance, (long)meters, tier];
     NSUInteger referralCount = [bucket[@"referralCount"] unsignedIntegerValue];
     if (referralCount > 0) {
         [reply appendFormat:@"您已推荐 %lu 位伙伴，获得 %ld 积分。",
@@ -1730,24 +1731,54 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
                                  withString:@"*" startingAtIndex:0];
 }
 
-- (NSDictionary *)weeklyRankingForDate:(NSDate *)date error:(NSError **)error {
+- (NSDictionary *)rankingForPeriod:(NSString *)period date:(NSDate *)date error:(NSError **)error {
+    NSString *p = ([period isEqualToString:@"month"] || [period isEqualToString:@"year"]) ? period : @"week";
     NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
     calendar.firstWeekday = 2;
+    NSDate *target = date ?: [NSDate date];
     NSDate *start = nil;
-    if (![calendar rangeOfUnit:NSCalendarUnitWeekOfYear startDate:&start interval:NULL forDate:date ?: [NSDate date]]) {
-        if (error) *error = [NSError errorWithDomain:@"WXPointsWeeklyRanking" code:2
-                                           userInfo:@{NSLocalizedDescriptionKey: @"无法计算周次，请重新选择日期。"}];
-        return nil;
-    }
-    NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:7 toDate:start options:0];
+    NSDate *end = nil;
     NSDateFormatter *format = [NSDateFormatter new];
     format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     format.calendar = calendar;
     format.timeZone = calendar.timeZone;
     format.dateFormat = @"yyyy-MM-dd";
-    NSString *monday = [format stringFromDate:start];
-    NSString *followingMonday = [format stringFromDate:end];
+
+    NSString *periodKey = @"";
+    if ([p isEqualToString:@"month"]) {
+        if (![calendar rangeOfUnit:NSCalendarUnitMonth startDate:&start interval:NULL forDate:target]) {
+            if (error) *error = [NSError errorWithDomain:@"WXPointsWeeklyRanking" code:2
+                                               userInfo:@{NSLocalizedDescriptionKey: @"无法计算月份，请重新选择日期。"}];
+            return nil;
+        }
+        end = [calendar dateByAddingUnit:NSCalendarUnitMonth value:1 toDate:start options:0];
+        NSDateFormatter *mf = [NSDateFormatter new];
+        mf.locale = format.locale; mf.calendar = calendar; mf.timeZone = calendar.timeZone;
+        mf.dateFormat = @"yyyy-MM";
+        periodKey = [mf stringFromDate:start] ?: @"";
+    } else if ([p isEqualToString:@"year"]) {
+        if (![calendar rangeOfUnit:NSCalendarUnitYear startDate:&start interval:NULL forDate:target]) {
+            if (error) *error = [NSError errorWithDomain:@"WXPointsWeeklyRanking" code:2
+                                               userInfo:@{NSLocalizedDescriptionKey: @"无法计算年份，请重新选择日期。"}];
+            return nil;
+        }
+        end = [calendar dateByAddingUnit:NSCalendarUnitYear value:1 toDate:start options:0];
+        NSDateFormatter *yf = [NSDateFormatter new];
+        yf.locale = format.locale; yf.calendar = calendar; yf.timeZone = calendar.timeZone;
+        yf.dateFormat = @"yyyy";
+        periodKey = [yf stringFromDate:start] ?: @"";
+    } else {
+        if (![calendar rangeOfUnit:NSCalendarUnitWeekOfYear startDate:&start interval:NULL forDate:target]) {
+            if (error) *error = [NSError errorWithDomain:@"WXPointsWeeklyRanking" code:2
+                                               userInfo:@{NSLocalizedDescriptionKey: @"无法计算周次，请重新选择日期。"}];
+            return nil;
+        }
+        end = [calendar dateByAddingUnit:NSCalendarUnitDay value:7 toDate:start options:0];
+        periodKey = [format stringFromDate:start] ?: @"";
+    }
+    NSString *startDay = [format stringFromDate:start];
+    NSString *endDay = [format stringFromDate:end];
 
     [_lock lock];
     NSMutableDictionary *snapshot = [NSMutableDictionary dictionaryWithCapacity:_db.count];
@@ -1770,7 +1801,7 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
                 NSString *stamp = record[@"date"];
                 if (![stamp isKindOfClass:[NSString class]] || stamp.length < 10) continue;
                 NSString *day = [stamp substringToIndex:10];
-                if ([day compare:monday] == NSOrderedAscending || [day compare:followingMonday] != NSOrderedAscending)
+                if ([day compare:startDay] == NSOrderedAscending || [day compare:endDay] != NSOrderedAscending)
                     continue;
             }
             id meters = record[@"meters"];
@@ -1786,8 +1817,9 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
         return byMeters == NSOrderedSame ? [a[@"id"] compare:b[@"id"]] : byMeters;
     }];
 
+    NSUInteger cap = [p isEqualToString:@"week"] ? 10 : 20;
     NSMutableArray *rows = [NSMutableArray array];
-    for (NSUInteger i = 0; i < MIN((NSUInteger)10, ranked.count); i++) {
+    for (NSUInteger i = 0; i < MIN(cap, ranked.count); i++) {
         NSDictionary *row = ranked[i];
         id alias = row[@"alias"];
         NSString *name = [alias isKindOfClass:[NSString class]] ? alias : @"";
@@ -1805,31 +1837,42 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
         }
         [rows addObject:@{ @"name": WXWeeklyMaskedName(name), @"meters":row[@"meters"], @"province":row[@"province"] }];
     }
-    return @{ @"monday":monday, @"rows":[rows copy], @"start":start, @"end":end };
+    return @{ @"period":p, @"periodKey":periodKey, @"monday":startDay ?: @"", @"rows":[rows copy], @"start":start, @"end":end };
+}
+
+- (NSDictionary *)weeklyRankingForDate:(NSDate *)date error:(NSError **)error {
+    return [self rankingForPeriod:@"week" date:date error:error];
 }
 
 - (NSString *)exportWeeklyRankingCSVPathForDate:(NSDate *)date error:(NSError **)error {
     NSDictionary *ranking = [self weeklyRankingForDate:date error:error];
-    return ranking ? [self exportWeeklyRankingCSV:ranking error:error] : nil;
+    return ranking ? [self exportRankingCSV:ranking error:error] : nil;
 }
 
 - (NSString *)exportWeeklyRankingCSV:(NSDictionary *)ranking error:(NSError **)error {
+    return [self exportRankingCSV:ranking error:error];
+}
+
+- (NSString *)exportRankingCSV:(NSDictionary *)ranking error:(NSError **)error {
     NSArray *rows = ranking[@"rows"];
-    NSString *monday = ranking[@"monday"];
-    if (!rows.count || !monday.length) {
+    NSString *period = [ranking[@"period"] isKindOfClass:[NSString class]] ? ranking[@"period"] : @"week";
+    NSString *periodKey = [ranking[@"periodKey"] isKindOfClass:[NSString class]] ? ranking[@"periodKey"] : ranking[@"monday"];
+    if (!rows.count || !periodKey.length) {
         if (error) *error = [NSError errorWithDomain:@"WXPointsWeeklyRanking" code:1
-            userInfo:@{NSLocalizedDescriptionKey:@"所选周没有可上榜的拿货流水。"}];
+            userInfo:@{NSLocalizedDescriptionKey:@"所选时间段没有可上榜的拿货流水。"}];
         return nil;
     }
-    NSMutableString *csv = [NSMutableString stringWithString:@"\uFEFF周一,姓名,米数,省份\r\n"];
+    NSString *col0 = [period isEqualToString:@"month"] ? @"月份" : ([period isEqualToString:@"year"] ? @"年份" : @"周一");
+    NSString *prefix = [period isEqualToString:@"month"] ? @"商城月榜" : ([period isEqualToString:@"year"] ? @"商城年榜" : @"商城周榜");
+    NSMutableString *csv = [NSMutableString stringWithFormat:@"\uFEFF%@,姓名,米数,省份\r\n", col0];
     for (NSDictionary *row in rows) {
         NSString *province = [WXPointsStore shippingProvinceFromAddress:row[@"province"]];
-        [csv appendFormat:@"%@,%@,%@,%@\r\n", monday, row[@"name"], row[@"meters"], province];
+        [csv appendFormat:@"%@,%@,%@,%@\r\n", periodKey, row[@"name"], row[@"meters"], province];
     }
     NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID UUID].UUIDString];
     if (![[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:error])
         return nil;
-    NSString *path = [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"商城周榜-%@.csv", monday]];
+    NSString *path = [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.csv", prefix, periodKey]];
     return [csv writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:error] ? path : nil;
 }
 

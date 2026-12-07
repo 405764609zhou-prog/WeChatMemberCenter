@@ -49,6 +49,11 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
 @property (nonatomic, strong) NSArray  *records;
 @property (nonatomic, assign) double    urgency;
 @property (nonatomic, copy)   NSString *valueTier;     // v1.2.0 价值分层：高价值/中价值/潜力（只显示，不进判断）
+@property (nonatomic, copy)   NSString *currentLevelName;   // 当前会员等级名（只读展示与提示词）
+@property (nonatomic, assign) NSInteger nearUpgradeGap;     // 距离下一等级差额（米，0 表示已满级或未临近）
+@property (nonatomic, copy)   NSString *nearUpgradeTarget;  // 下一等级名
+@property (nonatomic, copy)   NSString *nearUpgradeBenefit; // 下一等级升级福利
+@property (nonatomic, assign) BOOL      redeemReady;        // 积分达到可兑礼提醒门槛
 @end
 
 @interface WXRepCommon : NSObject
@@ -82,18 +87,34 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
 + (BOOL)writeOwnStore:(NSDictionary *)d;
 
 /// 配置（用户拍板默认值）
-+ (NSInteger)advanceDays;        // 7  提前提醒
++ (NSInteger)advanceDays;        // 3  提前提醒
 + (NSInteger)newVisitDays;       // 3  新客回访（3~4 天）
++ (NSInteger)newSecondOrderDays; // 15 新客促二单
++ (NSInteger)newSleepDays;       // 30 新客沉睡线
++ (NSInteger)followCooldownDays; // 5  跟进防骚扰冷却（普通）
++ (NSInteger)sleepCooldownDays;  // 14 跟进防骚扰冷却（沉睡）
++ (NSInteger)redeemHintPoints;   // 500 积分够换礼提醒门槛（0=关闭）
 + (double)sleepMultiplier;       // 1.5 沉睡线
 + (NSInteger)graceDays;          // 3  刚成交免打扰（最高优先级）
 + (NSInteger)minCycleDays;       // 7  可信周期下限
 + (void)setNumberSetting:(double)v forKey:(NSString *)key;
++ (NSString *)monthlyPromoHook;
++ (void)setMonthlyPromoHook:(NSString *)hook;
++ (NSString *)aiPromptRequirement;
++ (void)setAiPromptRequirement:(NSString *)req;
++ (NSArray<NSDictionary *> *)aiWebSites;
++ (void)setAiWebSites:(NSArray<NSDictionary *> *)sites;
++ (NSInteger)defaultAiWebSiteIndex;
++ (void)setDefaultAiWebSiteIndex:(NSInteger)idx;
++ (NSDictionary *)defaultAiWebSite;
 + (BOOL)ballEnabled;
 + (void)setBallEnabled:(BOOL)b;
 + (BOOL)autoCollapseEnabled;          // v1.1.4 不用时缩到侧边，默认开
 + (void)setAutoCollapseEnabled:(BOOL)b;
 + (NSString *)customNameForWxid:(NSString *)wxid;
 + (void)setCustomName:(NSString *)n forWxid:(NSString *)wxid;
++ (NSString *)customerTagsForWxid:(NSString *)wxid;
++ (void)setCustomerTags:(NSString *)tags forWxid:(NSString *)wxid;
 
 /// 客户级覆盖（只存自有数据，不改主数据、不改算法默认）
 + (double)manualCycleForWxid:(NSString *)wxid;        // 0 = 未设置
@@ -102,12 +123,17 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
 + (NSInteger)muteDaysLeftForWxid:(NSString *)wxid;    // -1 永久 / 0 无 / >0 剩余天数
 + (void)setMuteDays:(NSInteger)days forWxid:(NSString *)wxid;  // <=0 清除；999 永久
 + (void)clearOverrideForWxid:(NSString *)wxid;
++ (NSArray<NSString *> *)mutedCustomerWxids;
 
 /// 跟进标记
 + (BOOL)isFollowedToday:(NSString *)wxid;
 + (BOOL)markFollowed:(NSString *)wxid note:(NSString *)note name:(NSString *)name;
 + (BOOL)saveFollowUpForWxid:(NSString *)wxid name:(NSString *)name result:(NSString *)result
                       note:(NSString *)note nextDate:(NSDate *)nextDate;
++ (BOOL)updateFollowHistoryMatchingWxid:(NSString *)wxid stamp:(NSString *)stamp
+                                 result:(NSString *)result note:(NSString *)note;
++ (BOOL)deleteFollowHistoryMatchingWxid:(NSString *)wxid stamp:(NSString *)stamp;
++ (NSString *)exportFollowHistoryCSVPath;
 + (NSDictionary *)latestFollowUpForWxid:(NSString *)wxid;
 + (BOOL)scheduleFollowUpForWxid:(NSString *)wxid on:(NSDate *)date;
 + (NSString *)scheduledFollowUpDayForWxid:(NSString *)wxid;

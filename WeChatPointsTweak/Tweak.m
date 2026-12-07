@@ -387,11 +387,16 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                     });
                 }
             };
-            BOOL missingArea = !testMode && [kind isEqualToString:WXMemberPurchaseKind] &&
-                [store provinceForWxid:customer].length == 0 && [store cityForWxid:customer].length == 0;
+            BOOL hasSavedArea = [store provinceForWxid:customer].length > 0 || [store cityForWxid:customer].length > 0;
+            BOOL wantBanner = !testMode && [kind isEqualToString:WXMemberPurchaseKind] &&
+                (cfg.alwaysShowShippingBanner || !hasSavedArea);
             UIViewController *topVC = [WXUIHelper topViewController];
             UIWindow *hostWin = topVC.viewIfLoaded.window ?: WXFindActiveWindow();
-            if (missingArea && hostWin) {
+            if (wantBanner && hostWin) {
+                if (hasSavedArea) {
+                    // 老客已有地址：通知立刻回填到输入框不阻塞，顶部横幅仅作 15 秒便捷改地址入口
+                    finishNoticeAndNewMember();
+                }
                 UIView *oldBanner = [hostWin viewWithTag:90581];
                 if (oldBanner) {
                     if ([oldBanner isKindOfClass:[WXAddressPasteBanner class]] &&
@@ -416,14 +421,16 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                 UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(14.0, 10.0, w - 28.0, 22.0)];
                 lbl.font = [UIFont boldSystemFontOfSize:13.5];
                 lbl.textColor = [UIColor whiteColor];
-                lbl.text = @"已记账 · 请复制客户地址后点【粘贴并生成通知】";
+                lbl.text = hasSavedArea
+                    ? @"已记账 · 若换了新地址，复制后点【粘贴更新】"
+                    : @"已记账 · 请复制客户地址后点【粘贴并生成通知】";
                 [banner addSubview:lbl];
                 banner.titleLabel = lbl;
 
                 UIButton *pasteBtn = [UIButton buttonWithType:UIButtonTypeSystem];
                 pasteBtn.frame = CGRectMake(14.0, 42.0, w - 106.0, 36.0);
                 pasteBtn.backgroundColor = [UIColor colorWithRed:0.85 green:0.68 blue:0.30 alpha:1.0];
-                [pasteBtn setTitle:@"粘贴地址并生成通知" forState:UIControlStateNormal];
+                [pasteBtn setTitle:(hasSavedArea ? @"粘贴更新地址" : @"粘贴地址并生成通知") forState:UIControlStateNormal];
                 [pasteBtn setTitleColor:[UIColor colorWithRed:0.08 green:0.18 blue:0.13 alpha:1.0] forState:UIControlStateNormal];
                 pasteBtn.titleLabel.font = [UIFont boldSystemFontOfSize:13.5];
                 pasteBtn.layer.cornerRadius = 9.0;
@@ -433,7 +440,7 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                 UIButton *skipBtn = [UIButton buttonWithType:UIButtonTypeSystem];
                 skipBtn.frame = CGRectMake(w - 82.0, 42.0, 68.0, 36.0);
                 skipBtn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
-                [skipBtn setTitle:@"跳过" forState:UIControlStateNormal];
+                [skipBtn setTitle:(hasSavedArea ? @"关闭" : @"跳过") forState:UIControlStateNormal];
                 [skipBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
                 skipBtn.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
                 skipBtn.layer.cornerRadius = 9.0;
@@ -445,7 +452,7 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                     if (bannerHandled) return;
                     bannerHandled = YES;
                     [b removeFromSuperview];
-                    finishNoticeAndNewMember();
+                    if (!hasSavedArea) finishNoticeAndNewMember();
                 };
                 banner.onPaste = ^(WXAddressPasteBanner *b) {
                     NSString *addr = [[UIPasteboard generalPasteboard].string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
@@ -456,6 +463,18 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                     NSString *prov = [WXPointsStore shippingProvinceFromAddress:addr] ?: @"";
                     NSString *city = [WXPointsStore cityFromAddress:addr] ?: @"";
                     NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+                    NSRegularExpression *phoneRe = [NSRegularExpression regularExpressionWithPattern:@"(?<![0-9])(1[3-9][0-9]{9})(?![0-9])" options:0 error:nil];
+                    NSTextCheckingResult *pm = [phoneRe firstMatchInString:addr options:0 range:NSMakeRange(0, addr.length)];
+                    if (pm) {
+                        NSString *phone = [addr substringWithRange:[pm rangeAtIndex:1]];
+                        fields[@"phone"] = phone;
+                        NSString *after = [[addr substringFromIndex:NSMaxRange(pm.range)] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \r\n\t，,；;"]];
+                        if (after.length >= 2 && after.length <= 6 && ![WXPointsStore shippingProvinceFromAddress:after].length) {
+                            fields[@"recipient"] = after;
+                            NSString *before = [[addr substringToIndex:pm.range.location] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \r\n\t，,；;"]];
+                            if (before.length > 0) addr = before;
+                        }
+                    }
                     fields[@"address"] = addr;
                     if (prov.length > 0) fields[@"province"] = prov;
                     if (city.length > 0) fields[@"city"] = city;
@@ -467,7 +486,8 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                 };
                 [hostWin addSubview:banner];
                 __weak WXAddressPasteBanner *weakBanner = banner;
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                NSTimeInterval bannerTimeout = hasSavedArea ? 15.0 : 60.0;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(bannerTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     WXAddressPasteBanner *strongBanner = weakBanner;
                     if (strongBanner && strongBanner.superview) {
                         dismissAndFinish(strongBanner);
@@ -1342,25 +1362,34 @@ __attribute__((constructor)) static void WXInit(void) {
         UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · %@", name, lvName]
                                                                        message:msg
                                                                 preferredStyle:UIAlertControllerStyleActionSheet];
+        NSString *pfx = cfg.prefix.length ? cfg.prefix : @"#";
         [sheet addAction:[UIAlertAction actionWithTitle:@"快捷记一笔（回填下单指令）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷记账", name]
-                                                                        message:@"输入本次采购米数（自动回填到聊天输入框）"
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷下单", name]
+                                                                        message:[NSString stringWithFormat:@"输入米数，自动回填标准指令：%@下单120米\n（只回填进输入框，核对后你手动发送；也支持手动改 %@退货 / %@兑换）", pfx, pfx, pfx]
                                                                  preferredStyle:UIAlertControllerStyleAlert];
             [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-                tf.placeholder = @"例如 120";
+                tf.placeholder = @"采购米数，例如 120";
                 tf.keyboardType = UIKeyboardTypeNumberPad;
+            }];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                tf.placeholder = @"可选备注，例如 雪纺白色（留空不填）";
             }];
             [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
             [ac addAction:[UIAlertAction actionWithTitle:@"回填到输入框" style:UIAlertActionStyleDefault handler:^(UIAlertAction *b) {
-                NSString *raw = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                NSString *raw = [ac.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
                 NSInteger m = [raw integerValue];
                 if (m <= 0) return;
-                NSString *pfx = cfg.prefix.length ? cfg.prefix : @"#";
-                NSString *kw = cfg.addKeywords.firstObject.length ? cfg.addKeywords.firstObject : @"下单";
-                NSString *cmd = [NSString stringWithFormat:@"%@%@%ld米", pfx, kw, (long)m];
+                NSString *noteStr = ac.textFields.count > 1
+                    ? [ac.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+                    : @"";
+                NSString *cmd = noteStr.length > 0
+                    ? [NSString stringWithFormat:@"%@下单%ld米 %@", pfx, (long)m, noteStr]
+                    : [NSString stringWithFormat:@"%@下单%ld米", pfx, (long)m];
                 [WXInputHelper fillInputWithText:cmd];
             }]];
-            [top presentViewController:ac animated:YES completion:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [top presentViewController:ac animated:NO completion:nil];
+            });
         }]];
         [sheet addAction:[UIAlertAction actionWithTitle:@"查看客户详情与流水" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             WXMemberCustomerVC *vc = [[WXMemberCustomerVC alloc] initWithWxid:resolved];
@@ -1406,14 +1435,63 @@ __attribute__((constructor)) static void WXInit(void) {
                  WXInstallInputHook();
              }];
 
-    // 回前台轻量检查云端兑换与奖励下发（带 30 秒节流）
+    // 自动定时双向同步 + 自动定时全量校对重推（仅在前台静默运行，绝不弹窗打扰）
+    static BOOL sAutoSyncRunning = NO;
+    void (^runScheduledAutoSync)(void) = ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WXSyncService *sync = [WXSyncService sharedService];
+            if (![sync hasRepKey] || sAutoSyncRunning) return;
+            WXSettings *s = [WXSettings shared];
+            NSTimeInterval nowTs = [[NSDate date] timeIntervalSince1970];
+            NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+            // 1. 低频自动全量校对重推
+            if (s.autoResyncIntervalHours > 0) {
+                NSTimeInterval lastResync = [ud doubleForKey:@"WXP_LastAutoResyncAt"];
+                if (nowTs - lastResync >= (NSTimeInterval)s.autoResyncIntervalHours * 3600.0) {
+                    sAutoSyncRunning = YES;
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                        NSArray *events = [[WXPointsStore sharedStore] allSyncEvents];
+                        [sync resyncAllEvents:events completion:^(NSDictionary *res, NSError *err) {
+                            if (!err) [ud setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"WXP_LastAutoResyncAt"];
+                            [sync pullCloudEventsIfNeededWithMinInterval:5.0 completion:^(NSDictionary *pRes, NSError *pErr) {
+                                dispatch_async(dispatch_get_main_queue(), ^{ sAutoSyncRunning = NO; });
+                            }];
+                        }];
+                    });
+                    return;
+                }
+            }
+            // 2. 高频轻量自动双向同步
+            if (s.autoSyncIntervalMinutes > 0) {
+                NSTimeInterval lastBi = [ud doubleForKey:@"WXP_LastAutoBiSyncAt"];
+                NSTimeInterval minGap = MAX(60.0, (NSTimeInterval)s.autoSyncIntervalMinutes * 60.0);
+                if (nowTs - lastBi >= minGap) {
+                    sAutoSyncRunning = YES;
+                    [sync bidirectionalSyncWithCompletion:^(NSDictionary *res, NSError *err) {
+                        if (!err) [ud setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"WXP_LastAutoBiSyncAt"];
+                        dispatch_async(dispatch_get_main_queue(), ^{ sAutoSyncRunning = NO; });
+                    }];
+                }
+            }
+        });
+    };
+
     [[NSNotificationCenter defaultCenter]
      addObserverForName:UIApplicationDidBecomeActiveNotification
                  object:nil
                   queue:[NSOperationQueue mainQueue]
              usingBlock:^(NSNotification *note) {
-                 [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:nil];
+                 runScheduledAutoSync();
              }];
+
+    // 前台运行期间每 60 秒轻量检查一次是否到达设定周期（退到后台不执行）
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSTimer scheduledTimerWithTimeInterval:60.0 repeats:YES block:^(NSTimer *timer) {
+            if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) {
+                runScheduledAutoSync();
+            }
+        }];
+    });
 
     // 微信启动完成后重试：此时微信内部类都已加载
     [[NSNotificationCenter defaultCenter]

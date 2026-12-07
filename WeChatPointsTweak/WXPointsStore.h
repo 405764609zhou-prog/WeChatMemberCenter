@@ -178,7 +178,9 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 /// 导出全部客户积分表为 CSV，返回临时文件路径
 - (NSString *)exportCSVPath;
 
-/// 按所选日期所在周汇总米数，输出只含周一、脱敏姓名、净拿货米数的商城 CSV。
+/// 按所选周期（week / month / year）与日期汇总净拿货米数，输出脱敏榜单与商城 CSV。
+- (NSDictionary *)rankingForPeriod:(NSString *)period date:(NSDate *)date error:(NSError **)error;
+- (NSString *)exportRankingCSV:(NSDictionary *)ranking error:(NSError **)error;
 - (NSString *)exportWeeklyRankingCSVPathForDate:(NSDate *)date error:(NSError **)error;
 - (NSDictionary *)weeklyRankingForDate:(NSDate *)date error:(NSError **)error;
 - (NSString *)exportWeeklyRankingCSV:(NSDictionary *)ranking error:(NSError **)error;

@@ -39,4 +39,7 @@
 /// 算法自检报告：逐客户列出采购日、有效间隔、周期与判定式
 + (NSString *)auditReport;
 
+/// 挽回战果统计：近 30 天跟进客户数、跟进后 7 天内复购单数与成交米数
++ (NSDictionary *)recoveryStats;
+
 @end

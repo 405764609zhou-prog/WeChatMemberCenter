@@ -448,6 +448,53 @@ static NSString *WXRepQueueAction(WXRepState state) {
     }
     return self;
 }
+static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
+    if (!c) return @"";
+    NSDictionary *own = [WXRepCommon readOwnStore];
+    NSString *roleName = [own[@"draftRole"] isKindOfClass:[NSString class]] && [own[@"draftRole"] length]
+        ? own[@"draftRole"] : [WXRepAIService defaultRoleName];
+    NSString *roleFocus = [own[@"draftRoleFocus"] isKindOfClass:[NSString class]] && [own[@"draftRoleFocus"] length]
+        ? own[@"draftRoleFocus"] : [WXRepAIService defaultRoleFocus];
+    NSString *sal = [WXRepCommon renderTemplate:@"{称呼}" forCustomer:c];
+    if (!sal.length) sal = @"老板";
+    NSString *stateTitle = [WXRepCommon stateTitle:c.state];
+    NSString *cycStr = c.cycleTrusted
+        ? [NSString stringWithFormat:@"平时大约每 %.0f 天拿一次货", c.avgCycleDays]
+        : (c.purchaseCount == 1 ? @"刚拿过首单的新客" : @"采购周期观察中");
+    NSString *lastDateStr = c.lastPurchase ? [WXRepCommon shortDate:c.lastPurchase] : @"未知";
+    NSDictionary *latest = [WXRepCommon latestFollowUpForWxid:c.wxid];
+    NSString *lastFollowRes = [latest[@"result"] isKindOfClass:[NSString class]] ? latest[@"result"] : @"";
+    NSString *lastFollowNote = [latest[@"note"] isKindOfClass:[NSString class]] ? latest[@"note"] : @"";
+    NSString *tags = [WXRepCommon customerTagsForWxid:c.wxid];
+    NSString *hook = [WXRepCommon monthlyPromoHook];
+    NSString *req = [WXRepCommon aiPromptRequirement];
+
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    [parts addObject:[NSString stringWithFormat:@"【我的身份与风格】%@：%@", roleName, roleFocus]];
+    NSMutableString *cust = [NSMutableString stringWithFormat:@"【客户情况】称呼：%@（%@），累计采购 %ld 米（共 %ld 次），当前积分 %ld 分；上次拿货 %@（距今 %ld 天），%@；当前跟进阶段：%@。",
+        sal, c.currentLevelName.length ? c.currentLevelName : @"普通会员",
+        (long)c.meters, (long)c.purchaseCount, (long)c.points,
+        lastDateStr, (long)c.daysSince, cycStr, stateTitle];
+    if (c.nearUpgradeGap > 0 && c.nearUpgradeTarget.length) {
+        [cust appendFormat:@" 🔥临门一脚：再拿 %ld 米即可升至「%@」%@。",
+            (long)c.nearUpgradeGap, c.nearUpgradeTarget,
+            c.nearUpgradeBenefit.length ? [NSString stringWithFormat:@"（可享：%@）", c.nearUpgradeBenefit] : @""];
+    }
+    if (c.redeemReady) {
+        [cust appendFormat:@" 🎁积分达标：当前 %ld 分已够在会员商城免费换礼。", (long)c.points];
+    }
+    if (tags.length) [cust appendFormat:@" 常拿面料/偏好：%@。", tags];
+    if (lastFollowRes.length || lastFollowNote.length) {
+        [cust appendFormat:@" 上次跟进：%@%@。", lastFollowRes,
+            lastFollowNote.length ? [NSString stringWithFormat:@"（%@）", lastFollowNote] : @""];
+    }
+    [parts addObject:cust];
+    if (hook.length) [parts addObject:[NSString stringWithFormat:@"【本月活动/复购钩子】%@", hook]];
+    if (extra.length) [parts addObject:[NSString stringWithFormat:@"【补充背景】%@", extra]];
+    [parts addObject:[NSString stringWithFormat:@"【输出要求】%@", req]];
+    return [parts componentsJoinedByString:@"\n"];
+}
+
 - (void)configure:(WXRepCustomer *)c {
     UIColor *col = [WXRepTheme stateColor:c.state];
     _nameL.text = c.name.length ? c.name : @"未命名客户";
@@ -458,7 +505,14 @@ static NSString *WXRepQueueAction(WXRepState state) {
     _stateL.layer.borderColor = [col colorWithAlphaComponent:0.44].CGColor;
     NSString *cycle = c.cycleTrusted ? [NSString stringWithFormat:@"参考周期 %.0f 天", c.avgCycleDays] : @"周期待确认";
     NSString *tier = c.valueTier.length ? [NSString stringWithFormat:@" · %@", c.valueTier] : @"";
-    _infoL.text = [NSString stringWithFormat:@"距上次采购 %ld 天 · %@%@", (long)c.daysSince, cycle, tier];
+    NSMutableString *info = [NSMutableString stringWithFormat:@"距上次采购 %ld 天 · %@%@", (long)c.daysSince, cycle, tier];
+    if (c.nearUpgradeGap > 0 && c.nearUpgradeTarget.length) {
+        [info appendFormat:@" · 🔥差%ld米升%@", (long)c.nearUpgradeGap, c.nearUpgradeTarget];
+    }
+    if (c.redeemReady) {
+        [info appendString:@" · 🎁够换礼"];
+    }
+    _infoL.text = info;
     _actionL.text = WXRepQueueAction(c.state);
     _actionL.hidden = _actionL.text.length == 0;
 }
@@ -820,7 +874,7 @@ static NSString *WXRepQueueAction(WXRepState state) {
         [stack add:followStatus height:48 gap:6];
         UIView *aiHeader = [UIView new];
         aiHeader.tag = 8456;
-        UILabel *aiTitle = [WXRepTheme label:@"AI 草稿（长按直接复制）" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
+        UILabel *aiTitle = [WXRepTheme label:@"AI 网页提示词（点可编辑 · 长按复制）" font:[WXRepTheme f15b] color:[WXRepTheme ink]];
         aiTitle.tag = 8457;
         [aiHeader addSubview:aiTitle];
         UIButton *aiAction = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1002,13 +1056,21 @@ static NSString *WXRepQueueAction(WXRepState state) {
     NSString *cycDesc = self.customer.cycleTrusted
         ? [NSString stringWithFormat:@"周期 %.0f 天", self.customer.avgCycleDays]
         : (self.customer.purchaseCount == 1 ? @"首单新客" : @"周期观察中");
-    NSString *ctxLine = self.customer.lastPurchase
+    NSMutableString *ctxLine = [NSMutableString stringWithString:(self.customer.lastPurchase
         ? [NSString stringWithFormat:@"累计 %ld 米 · 距上次 %ld 天 · %@", (long)self.customer.meters, (long)self.customer.daysSince, cycDesc]
-        : @"暂无采购记录";
+        : @"暂无采购记录")];
+    if (self.customer.nearUpgradeGap > 0 && self.customer.nearUpgradeTarget.length) {
+        [ctxLine appendFormat:@" · 🔥差%ld米升级", (long)self.customer.nearUpgradeGap];
+    } else if (self.customer.redeemReady) {
+        [ctxLine appendString:@" · 🎁够换礼"];
+    }
+    NSString *tags = [WXRepCommon customerTagsForWxid:self.customer.wxid];
     NSString *noteStr = [latest[@"note"] isKindOfClass:[NSString class]] ? latest[@"note"] : @"";
-    NSString *followLine = noteStr.length
-        ? [NSString stringWithFormat:@"%@（%@）· %@", result, noteStr, appointment]
-        : [NSString stringWithFormat:@"%@ · %@", result, appointment];
+    NSString *followLine = tags.length
+        ? [NSString stringWithFormat:@"🏷️ %@ · %@ · %@", tags, result, appointment]
+        : (noteStr.length
+           ? [NSString stringWithFormat:@"%@（%@）· %@", result, noteStr, appointment]
+           : [NSString stringWithFormat:@"%@ · %@", result, appointment]);
     [(UILabel *)[card viewWithTag:8452] setText:[NSString stringWithFormat:@"%@\n%@", ctxLine, followLine]];
     UIButton *action = (UIButton *)[card viewWithTag:8601];
     [action setTitle:latest ? @"更新跟进结果" : @"记录跟进结果" forState:UIControlStateNormal];
@@ -1033,44 +1095,66 @@ static NSString *WXRepQueueAction(WXRepState state) {
     }];
     NSString *local = self.selectedLocalScript ?: (scripts.count ? scripts[self.batch % scripts.count] :
         [WXRepAIService localTemplateFor:self.customer]);
-    self.shownScripts = @[local ?: @"", self.aiText ?: @""];
-    BOOL configured = [self hasAIConfiguration];
-    BOOL failed = [self.aiSource isEqualToString:@"failed"];
-    NSString *lastErr = [WXRepAIService lastErrorMessage];
+    NSString *webPrompt = self.aiText.length ? self.aiText : WXRepBuildWebPrompt(self.customer, nil);
+    self.shownScripts = @[local ?: @"", webPrompt ?: @""];
     for (NSUInteger index = 0; index < self.draftButtons.count; index++) {
         NSString *original = self.shownScripts[index];
         UIButton *button = self.draftButtons[index];
-        NSString *draft = self.editedDrafts[@(index)] ?: [WXRepCommon renderTemplate:original forCustomer:self.customer];
-        if (index == 1 && !original.length) {
-            if (self.aiLoading) draft = @"正在生成拟人破冰草稿…";
-            else if (failed) draft = lastErr.length ? [NSString stringWithFormat:@"生成失败：%@", lastErr] : @"生成失败，请重试";
-            else draft = configured ? @"还没有生成草稿" : @"AI 未连接";
-        }
+        NSString *draft = self.editedDrafts[@(index)] ?: (index == 0 ? [WXRepCommon renderTemplate:original forCustomer:self.customer] : original);
         [button setTitle:draft forState:UIControlStateNormal];
         [button setTitle:draft forState:UIControlStateDisabled];
         button.accessibilityLabel = original.length ? nil : draft;
         button.enabled = original.length > 0;
     }
+    NSDictionary *webSite = [WXRepCommon defaultAiWebSite];
+    NSString *siteName = [webSite[@"name"] isKindOfClass:[NSString class]] && [webSite[@"name"] length] ? webSite[@"name"] : @"AI 网页";
     UIButton *ai = (UIButton *)[card viewWithTag:8454];
-    NSString *title = configured ? @"生成草稿" : @"去设置";
-    if (self.aiLoading) title = @"生成中…";
-    else if (failed) title = @"重试";
-    else if (self.aiText.length) title = @"一键复制";
-    [ai setTitle:title forState:UIControlStateNormal];
-    ai.enabled = !self.aiLoading && title.length;
+    [ai setTitle:@"网页设置" forState:UIControlStateNormal];
+    ai.enabled = YES;
     [(UILabel *)[card viewWithTag:8453] setText:@"本地话术（长按直接复制）"];
     UIButton *aiSwap = (UIButton *)[card viewWithTag:8502];
     UIButton *aiMore = (UIButton *)[card viewWithTag:8603];
-    aiSwap.enabled = configured && !self.aiLoading && self.aiText.length;
-    aiMore.enabled = self.aiText.length > 0;
-    aiSwap.alpha = aiSwap.enabled ? 1 : 0.55;
-    aiMore.alpha = aiMore.enabled ? 1 : 0.55;
-    aiMore.menu = [self followUpMenuForDraft:1];
+    [aiSwap setTitle:@"复制提示词" forState:UIControlStateNormal];
+    aiSwap.enabled = YES;
+    aiSwap.alpha = 1.0;
+    [aiMore setTitle:[NSString stringWithFormat:@"复制并去 %@", siteName] forState:UIControlStateNormal];
+    aiMore.enabled = YES;
+    aiMore.alpha = 1.0;
+    aiMore.menu = [self webAISiteMenu];
+    aiMore.showsMenuAsPrimaryAction = NO;
+    [aiMore removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+    [aiMore addTarget:self action:@selector(onCopyAndOpenWebAI) forControlEvents:UIControlEventTouchUpInside];
     ((UIButton *)[card viewWithTag:8602]).menu = [self followUpMenuForDraft:0];
     CGFloat cardW = MIN(self.bounds.size.width - 28, 440);
     if (cardW > 40) [self updateDraftBoxHeightsForCardWidth:cardW];
     [[card viewWithTag:8206] setNeedsLayout];
     [self setNeedsLayout];
+}
+
+- (UIMenu *)webAISiteMenu {
+    NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+    for (NSDictionary *site in [WXRepCommon aiWebSites]) {
+        NSString *name = [site[@"name"] isKindOfClass:[NSString class]] ? site[@"name"] : @"AI 网页";
+        NSString *url = [site[@"url"] isKindOfClass:[NSString class]] ? site[@"url"] : @"";
+        if (!url.length) continue;
+        [actions addObject:[UIAction actionWithTitle:[NSString stringWithFormat:@"复制并打开 %@", name] image:nil identifier:nil handler:^(__kindof UIAction *act) {
+            [self copyPromptAndOpenURL:url siteName:name];
+        }]];
+    }
+    return [UIMenu menuWithTitle:@"选择要打开的 AI 网页" children:actions];
+}
+
+- (void)copyPromptAndOpenURL:(NSString *)urlStr siteName:(NSString *)siteName {
+    NSString *prompt = self.editedDrafts[@1] ?: (self.shownScripts.count > 1 ? self.shownScripts[1] : WXRepBuildWebPrompt(self.customer, nil));
+    if (prompt.length) [UIPasteboard generalPasteboard].string = prompt;
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    WXRepToast([NSString stringWithFormat:@"已复制提示词，正在打开 %@", siteName ?: @"AI 网页"]);
+    WXRepOpenURLInSafari(urlStr);
+}
+
+- (void)onCopyAndOpenWebAI {
+    NSDictionary *site = [WXRepCommon defaultAiWebSite];
+    [self copyPromptAndOpenURL:(site[@"url"] ?: @"https://chat.deepseek.com") siteName:(site[@"name"] ?: @"DeepSeek")];
 }
 
 - (void)copyDraftAtIndex:(NSUInteger)index {
@@ -1106,21 +1190,13 @@ static NSString *WXRepQueueAction(WXRepState state) {
 }
 
 - (void)onAIAction {
-    if (self.aiText.length && !self.aiLoading && ![self.aiSource isEqualToString:@"failed"]) {
-        [self copyDraftAtIndex:1];
-        return;
-    }
-    if ([self hasAIConfiguration]) {
-        [self generateDraftsUsingCache:!self.aiText.length && !self.aiSource.length];
-        return;
-    }
     [self exitFollowUpThen:^{
         [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallSettingsNotification object:nil userInfo:@{@"AI":@YES}];
     }];
 }
 
 - (void)onAISwap {
-    [self generateDraftsUsingCache:NO];
+    [self copyDraftAtIndex:1];
 }
 
 - (void)exitFollowUpThen:(void (^)(void))completion {
@@ -2690,6 +2766,319 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 @end
 
+#pragma mark - 网页 AI 助手设置与免打扰名单
+
+@interface WXRepWebAIVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UITableView *table;
+@end
+
+@implementation WXRepWebAIVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"AI 网页助手";
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.navigationController.navigationBar.tintColor = [WXRepTheme brand];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+        target:self action:@selector(addCustomSite)];
+    UITableView *t = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+    t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    t.dataSource = self;
+    t.delegate = self;
+    t.rowHeight = UITableViewAutomaticDimension;
+    t.estimatedRowHeight = 58;
+    t.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    if (@available(iOS 15.0, *)) t.sectionHeaderTopPadding = 12;
+    [self.view addSubview:t];
+    self.table = t;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.table reloadData];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? (NSInteger)[WXRepCommon aiWebSites].count + 1 : 3;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? @"常用 AI 网页（点按设默认 / 打开 / 编辑）" : @"提示词自动填入内容";
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 0) {
+        return @"无需填写 API Key，完全免费。点开客户详情后系统会自动拼好完整提示词，一键「复制并去 AI 网页」直接粘贴即可。";
+    }
+    return @"系统会自动把你的说话人设、默认生成要求、本月活动钩子，连同客户的等级、拿货天数、临近冲级与偏好标签拼进提示词。";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *c = [tableView dequeueReusableCellWithIdentifier:@"WebAISite"];
+    if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"WebAISite"];
+    c.textLabel.numberOfLines = 0;
+    c.detailTextLabel.numberOfLines = 0;
+    c.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    c.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    c.textLabel.textColor = [UIColor labelColor];
+    c.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    c.tintColor = [WXRepTheme brand];
+    c.imageView.image = nil;
+
+    if (indexPath.section == 0) {
+        NSArray<NSDictionary *> *sites = [WXRepCommon aiWebSites];
+        if (indexPath.row == (NSInteger)sites.count) {
+            c.textLabel.text = @"+ 添加自定义 AI 网页";
+            c.textLabel.textColor = [WXRepTheme brand];
+            c.detailTextLabel.text = @"支持任意可打开的网页版 AI 地址（https://...）";
+            c.imageView.image = [WXRepTheme badgeIcon:@"plus.circle" tint:[WXRepTheme brand]];
+            c.accessoryType = UITableViewCellAccessoryNone;
+            return c;
+        }
+        NSDictionary *site = sites[indexPath.row];
+        NSInteger defIdx = [WXRepCommon defaultAiWebSiteIndex];
+        BOOL isDef = (indexPath.row == defIdx);
+        NSString *name = WXRepVCStr(site[@"name"]);
+        NSString *url = WXRepVCStr(site[@"url"]);
+        c.textLabel.text = isDef ? [NSString stringWithFormat:@"%@（默认）", name] : name;
+        c.detailTextLabel.text = url;
+        c.imageView.image = [WXRepTheme badgeIcon:isDef ? @"sparkles" : @"globe"
+                                             tint:isDef ? [WXRepTheme brand] : [UIColor systemBlueColor]];
+        c.accessoryType = isDef ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
+        return c;
+    }
+
+    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    if (indexPath.row == 0) {
+        c.textLabel.text = @"我的说话人设";
+        c.detailTextLabel.text = [WXRepCommon readOwnStore][@"draftRole"] ?: [WXRepAIService defaultRoleName];
+        c.imageView.image = [WXRepTheme badgeIcon:@"person.text.rectangle" tint:[WXRepTheme brand]];
+    } else if (indexPath.row == 1) {
+        c.textLabel.text = @"默认生成要求";
+        c.detailTextLabel.text = [WXRepCommon aiPromptRequirement];
+        c.imageView.image = [WXRepTheme badgeIcon:@"text.quote" tint:[UIColor systemIndigoColor]];
+    } else {
+        c.textLabel.text = @"本月复购活动 / 钩子";
+        NSString *hook = [WXRepCommon monthlyPromoHook];
+        c.detailTextLabel.text = hook.length ? hook : @"未设置（可填满赠/上新/样卡活动，自动写进提示词）";
+        c.imageView.image = [WXRepTheme badgeIcon:@"megaphone" tint:[UIColor systemOrangeColor]];
+    }
+    return c;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 0) {
+        NSArray<NSDictionary *> *sites = [WXRepCommon aiWebSites];
+        if (indexPath.row == (NSInteger)sites.count) {
+            [self addCustomSite];
+            return;
+        }
+        NSDictionary *site = sites[indexPath.row];
+        NSString *name = WXRepVCStr(site[@"name"]);
+        NSString *urlStr = WXRepVCStr(site[@"url"]);
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:name
+            message:urlStr preferredStyle:UIAlertControllerStyleActionSheet];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"设为默认 AI 网页" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [WXRepCommon setDefaultAiWebSiteIndex:indexPath.row];
+            [self.table reloadData];
+            WXRepToast([NSString stringWithFormat:@"已将「%@」设为默认", name]);
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"立即在浏览器打开" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            NSURL *u = [NSURL URLWithString:urlStr];
+            if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"编辑名称或网址" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [self editSiteAtIndex:indexPath.row];
+        }]];
+        if (sites.count > 1) {
+            [sheet addAction:[UIAlertAction actionWithTitle:@"删除此网址" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+                NSMutableArray *next = [sites mutableCopy];
+                [next removeObjectAtIndex:indexPath.row];
+                [WXRepCommon setAiWebSites:next];
+                NSInteger def = [WXRepCommon defaultAiWebSiteIndex];
+                if (def >= (NSInteger)next.count) [WXRepCommon setDefaultAiWebSiteIndex:0];
+                else if (indexPath.row < def) [WXRepCommon setDefaultAiWebSiteIndex:def - 1];
+                [self.table reloadData];
+                WXRepToast(@"已删除");
+            }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        sheet.popoverPresentationController.sourceView = self.view;
+        sheet.popoverPresentationController.sourceRect = self.view.bounds;
+        [self presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
+
+    if (indexPath.row == 0) {
+        NSDictionary *store = [WXRepCommon readOwnStore];
+        WXRepRoleEditorVC *editor = [WXRepRoleEditorVC new];
+        editor.role = @[store[@"draftRole"] ?: [WXRepAIService defaultRoleName],
+                        store[@"draftRoleFocus"] ?: [WXRepAIService defaultRoleFocus]];
+        __weak typeof(self) weakSelf = self;
+        editor.didSave = ^{ [weakSelf.table reloadData]; };
+        [self.navigationController pushViewController:editor animated:YES];
+    } else if (indexPath.row == 1) {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"默认生成要求"
+            message:@"每次拼装提示词时会自动附在末尾（留空恢复默认）" preferredStyle:UIAlertControllerStyleAlert];
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.text = [WXRepCommon aiPromptRequirement];
+            tf.placeholder = @"如：请写 2 条自然简短的微信跟进话术…";
+        }];
+        [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [WXRepCommon setAiPromptRequirement:ac.textFields.firstObject.text ?: @""];
+            [self.table reloadData];
+            WXRepToast(@"已保存");
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
+    } else {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"本月复购活动 / 钩子"
+            message:@"填写本月促销、上新或赠品活动，留空则不写入提示词" preferredStyle:UIAlertControllerStyleAlert];
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.text = [WXRepCommon monthlyPromoHook];
+            tf.placeholder = @"如：本月满500米送新版色卡，新到一批弹力棉";
+        }];
+        [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [WXRepCommon setMonthlyPromoHook:ac.textFields.firstObject.text ?: @""];
+            [self.table reloadData];
+            WXRepToast(@"已保存本月活动");
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            [WXRepCommon setMonthlyPromoHook:@""];
+            [self.table reloadData];
+            WXRepToast(@"已清空");
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
+    }
+}
+
+- (void)addCustomSite {
+    [self editSiteAtIndex:-1];
+}
+
+- (void)editSiteAtIndex:(NSInteger)index {
+    NSArray<NSDictionary *> *sites = [WXRepCommon aiWebSites];
+    NSDictionary *existing = (index >= 0 && index < (NSInteger)sites.count) ? sites[index] : nil;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:existing ? @"编辑 AI 网页" : @"添加自定义 AI 网页"
+        message:@"请输入名称和完整网址（以 https:// 开头）" preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"名称（如：通义千问 / Claude）";
+        tf.text = WXRepVCStr(existing[@"name"]);
+    }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"https://...";
+        tf.keyboardType = UIKeyboardTypeURL;
+        tf.text = WXRepVCStr(existing[@"url"]);
+    }];
+    [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+        NSString *name = [ac.textFields[0].text stringByTrimmingCharactersInSet:ws] ?: @"";
+        NSString *url = [ac.textFields[1].text stringByTrimmingCharactersInSet:ws] ?: @"";
+        if (!name.length) { WXRepToast(@"请输入名称"); return; }
+        if (![url hasPrefix:@"http://"] && ![url hasPrefix:@"https://"]) {
+            if (url.length) url = [@"https://" stringByAppendingString:url];
+        }
+        if (![NSURL URLWithString:url] || url.length < 10) {
+            WXRepToast(@"请输入有效的网址");
+            return;
+        }
+        NSMutableArray *next = [sites mutableCopy];
+        NSDictionary *entry = @{@"name": name, @"url": url};
+        if (existing) {
+            next[index] = entry;
+        } else {
+            [next addObject:entry];
+            [WXRepCommon setDefaultAiWebSiteIndex:(NSInteger)next.count - 1];
+        }
+        [WXRepCommon setAiWebSites:next];
+        [self.table reloadData];
+        WXRepToast(existing ? @"已更新" : @"已添加并设为默认");
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+@end
+
+@interface WXRepMutedListVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UITableView *table;
+@property (nonatomic, copy) NSArray<NSString *> *wxids;
+@end
+
+@implementation WXRepMutedListVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"免打扰 / 延后客户";
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.navigationController.navigationBar.tintColor = [WXRepTheme brand];
+    UITableView *t = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+    t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    t.dataSource = self;
+    t.delegate = self;
+    t.rowHeight = UITableViewAutomaticDimension;
+    t.estimatedRowHeight = 56;
+    t.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    [self.view addSubview:t];
+    self.table = t;
+    [self reloadList];
+}
+
+- (void)reloadList {
+    self.wxids = [WXRepCommon mutedCustomerWxids];
+    [self.table reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.wxids.count ?: 1;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *c = [tableView dequeueReusableCellWithIdentifier:@"MutedRow"];
+    if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"MutedRow"];
+    if (!self.wxids.count) {
+        c.textLabel.text = @"当前没有免打扰或延后的客户";
+        c.detailTextLabel.text = @"在客户卡片点「延后/免打扰」后会汇总显示在这里";
+        c.textLabel.textColor = [UIColor secondaryLabelColor];
+        c.detailTextLabel.textColor = [UIColor tertiaryLabelColor];
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+        c.accessoryType = UITableViewCellAccessoryNone;
+        return c;
+    }
+    NSString *wxid = self.wxids[indexPath.row];
+    NSString *name = [WXRepCommon nameForHistoryWxid:wxid];
+    NSInteger left = [WXRepCommon muteDaysLeftForWxid:wxid];
+    c.textLabel.text = name.length ? name : wxid;
+    c.textLabel.textColor = [UIColor labelColor];
+    c.detailTextLabel.text = left < 0 ? @"永久免打扰 · 点此恢复提醒"
+        : [NSString stringWithFormat:@"剩余 %ld 天免打扰 · 点此立即恢复", (long)left];
+    c.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    c.selectionStyle = UITableViewCellSelectionStyleDefault;
+    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return c;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (!self.wxids.count || indexPath.row >= (NSInteger)self.wxids.count) return;
+    NSString *wxid = self.wxids[indexPath.row];
+    NSString *name = [WXRepCommon nameForHistoryWxid:wxid];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"恢复跟进提醒"
+        message:[NSString stringWithFormat:@"要取消「%@」的免打扰/延后设置吗？", name.length ? name : wxid]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"立即恢复" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [WXRepCommon setMuteDays:0 forWxid:wxid];
+        [WXRepurchaseEngine invalidate];
+        [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+        [self reloadList];
+        WXRepToast(@"已恢复提醒");
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+@end
+
 @interface WXRepurchaseSettingsVC () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, copy) NSArray<NSNumber *> *visibleSections;
 @property (nonatomic, assign) BOOL AIConnections;
@@ -2706,12 +3095,12 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         [WXSettingsHubItem item:@"话术库" detail:@"按 8 种客户情形管理和选用话术" icon:@"text.book.closed" open:^{
             return [WXRepLibraryVC new];
         }],
-        [WXSettingsHubItem item:@"AI 草稿" detail:@"本地模板、免费/付费模型配置与口吻" icon:@"sparkles" open:^{
-            return [self editorWithTitle:@"AI 草稿" sections:@[@2] AIConnections:YES];
+        [WXSettingsHubItem item:@"AI 网页助手" detail:@"自定义常用 AI 网址、说话人设与本月活动" icon:@"sparkles" open:^{
+            return [WXRepWebAIVC new];
         }]
     ];
     NSArray *support = @[
-        [WXSettingsHubItem item:@"快捷入口与诊断" detail:@"悬浮球、提醒依据和数据刷新" icon:@"slider.horizontal.3" open:^{
+        [WXSettingsHubItem item:@"快捷入口与诊断" detail:@"悬浮球、免打扰名单、导出记录与刷新" icon:@"slider.horizontal.3" open:^{
             return [self editorWithTitle:@"快捷入口与诊断" sections:@[@3, @4] AIConnections:NO];
         }]
     ];
@@ -2719,7 +3108,8 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     NSDictionary *board = [WXRepurchaseEngine dashboardNumbers];
     NSUInteger todayCount = [board[@"today"] unsignedIntegerValue];
     NSUInteger totalCount = [board[@"total"] unsignedIntegerValue];
-    NSString *aiDesc = [WXRepAIService aiProvider] == 0 ? @"AI 已连接" : @"仅本地模板";
+    NSString *siteName = WXRepVCStr([WXRepCommon defaultAiWebSite][@"name"]);
+    NSString *aiDesc = siteName.length ? [NSString stringWithFormat:@"默认 AI：%@", siteName] : @"网页 AI 提示词";
     NSString *ballDesc = [WXRepCommon ballEnabled] ? @"悬浮球已开启" : @"悬浮球已隐藏";
     hub.headerTitle = [NSString stringWithFormat:@"今日待跟进 %lu 位 · 共 %lu 位客户",
                        (unsigned long)todayCount, (unsigned long)totalCount];
@@ -2728,7 +3118,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     hub.headerAccent = [WXRepTheme brand];
     hub.primaryHeaderTitle = @"跟进与话术配置";
     hub.supportHeaderTitle = @"快捷入口与系统诊断";
-    hub.supportFooterText = @"复购规则只在本地计算；启用 AI 时仅发送脱敏采购摘要。";
+    hub.supportFooterText = @"复购规则全部在本地计算；提示词在本地组装，由你手动复制到常用 AI 网页使用。";
     return hub;
 }
 
@@ -2821,15 +3211,15 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 - (NSIndexPath *)settingsIndexForDisplay:(NSIndexPath *)index {
     NSInteger section = [self settingsSectionForDisplay:index.section];
-    NSInteger row = index.row + ([self showsConnectionMaintenance] && section == 4 ? 5 : 0);
+    NSInteger row = index.row + ([self showsConnectionMaintenance] && section == 4 ? 7 : 0);
     return [NSIndexPath indexPathForRow:row inSection:section];
 }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     if (self.AIConnections) return 3;
     s = [self settingsSectionForDisplay:s];
-    if (s == 4 && self.visibleSections.count) return [self showsConnectionMaintenance] ? 2 : 5;
-    // v1.4.0：话术库统一为 8 情形单入口（旧的按五状态编辑已并入话术库页）
-    return s == 0 ? 6 : (s == 1 ? 1 : (s == 2 ? 4 : (s == 3 ? 2 : 7)));
+    if (s == 4 && self.visibleSections.count) return [self showsConnectionMaintenance] ? 2 : 7;
+    // v1.4.0：话术库统一为 8 情形单入口；v0.20.1 规则细化为 10 项 + 恢复默认
+    return s == 0 ? 11 : (s == 1 ? 1 : (s == 2 ? 4 : (s == 3 ? 2 : 9)));
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     if (self.AIConnections) return s == 0 ? @"AI 服务与上手指引（新手先点第 1 项）" : @"话术风格与缓存";
@@ -2866,12 +3256,23 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     if (ip.section == 0) {
         NSString *val = @"";
         switch (ip.row) {
-            case 0: c.textLabel.text = @"补货前提前提醒";  val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon advanceDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"bell.badge" tint:[WXRepTheme brand]]; break;
-            case 1: c.textLabel.text = @"首次采购后回访";  val = [NSString stringWithFormat:@"%ld 天（15 天未复购促二单）", (long)[WXRepCommon newVisitDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"person.badge.clock" tint:[UIColor systemBlueColor]]; break;
-            case 2: c.textLabel.text = @"沉睡判定";        val = [NSString stringWithFormat:@"超过 %.1f 倍周期（保底 +10 天）", [WXRepCommon sleepMultiplier]]; c.imageView.image = [WXRepTheme badgeIcon:@"moon.zzz" tint:[UIColor systemOrangeColor]]; break;
-            case 3: c.textLabel.text = @"采购后免打扰";    val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon graceDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"hand.raised" tint:[UIColor systemTealColor]]; break;
-            case 4: c.textLabel.text = @"最短可信周期";    val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon minCycleDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"calendar" tint:[UIColor systemIndigoColor]]; break;
-            case 5: c.textLabel.text = @"恢复全部默认参数"; val = @""; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.counterclockwise" tint:[UIColor systemGrayColor]]; break;
+            case 0: c.textLabel.text = @"补货前提前提醒"; val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon advanceDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"bell.badge" tint:[WXRepTheme brand]]; break;
+            case 1: c.textLabel.text = @"首次采购后回访"; val = [NSString stringWithFormat:@"第 %ld 天", (long)[WXRepCommon newVisitDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"person.badge.clock" tint:[UIColor systemBlueColor]]; break;
+            case 2: c.textLabel.text = @"新客促二单天数"; val = [NSString stringWithFormat:@"满 %ld 天未复购提醒", (long)[WXRepCommon newSecondOrderDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"repeat" tint:[UIColor systemTealColor]]; break;
+            case 3: c.textLabel.text = @"新客转沉睡天数"; val = [NSString stringWithFormat:@"满 %ld 天无二单标沉睡", (long)[WXRepCommon newSleepDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"moon.stars" tint:[UIColor systemOrangeColor]]; break;
+            case 4: c.textLabel.text = @"老客沉睡判定";   val = [NSString stringWithFormat:@"超过 %.1f 倍周期（保底 +10 天）", [WXRepCommon sleepMultiplier]]; c.imageView.image = [WXRepTheme badgeIcon:@"moon.zzz" tint:[UIColor systemOrangeColor]]; break;
+            case 5: c.textLabel.text = @"采购后免打扰";   val = [NSString stringWithFormat:@"%ld 天内不提醒", (long)[WXRepCommon graceDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"hand.raised" tint:[UIColor systemTealColor]]; break;
+            case 6: c.textLabel.text = @"最短可信周期";   val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon minCycleDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"calendar" tint:[UIColor systemIndigoColor]]; break;
+            case 7: c.textLabel.text = @"跟进后防骚扰冷却"; val = [NSString stringWithFormat:@"%ld 天（标记跟进后暂缓）", (long)[WXRepCommon followCooldownDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"hourglass" tint:[UIColor systemPurpleColor]]; break;
+            case 8: c.textLabel.text = @"沉睡唤醒冷却";   val = [NSString stringWithFormat:@"%ld 天（唤醒后间隔）", (long)[WXRepCommon sleepCooldownDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"timer" tint:[UIColor systemPinkColor]]; break;
+            case 9: {
+                c.textLabel.text = @"积分够换礼提醒线";
+                NSInteger rp = [WXRepCommon redeemHintPoints];
+                val = rp > 0 ? [NSString stringWithFormat:@"满 %ld 分标「🎁够换礼」", (long)rp] : @"已关闭（填 0 关闭）";
+                c.imageView.image = [WXRepTheme badgeIcon:@"gift" tint:[WXRepTheme brand]];
+                break;
+            }
+            case 10: c.textLabel.text = @"恢复全部默认参数"; val = @""; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.counterclockwise" tint:[UIColor systemGrayColor]]; break;
         }
         c.detailTextLabel.text = val;
         return c;
@@ -2958,15 +3359,27 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         c.accessoryView = s;
         return c;
     }
-    // 诊断与维护（原 section 3，现 section 4）：追加 AI 备用通道/缓存
-    if (ip.row == 5) { c.textLabel.text = @"备用转链接（地址 + Key）"; c.detailTextLabel.text = [WXRepAIService aiBackupKey].length ? @"已填写" : @"未填写"; c.imageView.image = [WXRepTheme badgeIcon:@"link" tint:[UIColor systemOrangeColor]]; return c; }
-    if (ip.row == 6) { c.textLabel.text = @"清空 AI 缓存"; c.detailTextLabel.text = [WXRepAIService cacheInfo]; c.imageView.image = [WXRepTheme badgeIcon:@"trash" tint:[UIColor systemGrayColor]]; return c; }
+    // 诊断与维护（section 4）
+    if (ip.row == 7) { c.textLabel.text = @"备用转链接（地址 + Key）"; c.detailTextLabel.text = [WXRepAIService aiBackupKey].length ? @"已填写" : @"未填写"; c.imageView.image = [WXRepTheme badgeIcon:@"link" tint:[UIColor systemOrangeColor]]; return c; }
+    if (ip.row == 8) { c.textLabel.text = @"清空 AI 缓存"; c.detailTextLabel.text = [WXRepAIService cacheInfo]; c.imageView.image = [WXRepTheme badgeIcon:@"trash" tint:[UIColor systemGrayColor]]; return c; }
     switch (ip.row) {
         case 0: c.textLabel.text = @"算法自检（看每个客户为什么被提醒）"; c.imageView.image = [WXRepTheme badgeIcon:@"stethoscope" tint:[WXRepTheme brand]]; break;
-        case 1: c.textLabel.text = @"查看悬浮球状态"; c.imageView.image = [WXRepTheme badgeIcon:@"info.circle" tint:[UIColor systemBlueColor]]; break;
-        case 2: c.textLabel.text = @"重新挂载悬浮球"; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.triangle.2.circlepath" tint:[UIColor systemOrangeColor]]; break;
-        case 3: c.textLabel.text = @"刷新客户名（改了微信备注后用）"; c.imageView.image = [WXRepTheme badgeIcon:@"person.crop.circle.badge.checkmark" tint:[UIColor systemTealColor]]; break;
-        case 4: c.textLabel.text = @"刷新全部数据"; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.clockwise" tint:[UIColor systemIndigoColor]]; break;
+        case 1: {
+            c.textLabel.text = @"免打扰 / 延后客户名单";
+            NSUInteger mc = [WXRepCommon mutedCustomerWxids].count;
+            c.detailTextLabel.text = mc ? [NSString stringWithFormat:@"当前 %lu 人 · 点此随时恢复提醒", (unsigned long)mc] : @"当前无人免打扰";
+            c.imageView.image = [WXRepTheme badgeIcon:@"bell.slash" tint:[UIColor systemOrangeColor]];
+            break;
+        }
+        case 2:
+            c.textLabel.text = @"导出跟进记录（CSV）";
+            c.detailTextLabel.text = [NSString stringWithFormat:@"共 %lu 条记录 · 可用表格打开复盘", (unsigned long)[WXRepCommon followHistory].count];
+            c.imageView.image = [WXRepTheme badgeIcon:@"square.and.arrow.up" tint:[WXRepTheme brand]];
+            break;
+        case 3: c.textLabel.text = @"查看悬浮球状态"; c.imageView.image = [WXRepTheme badgeIcon:@"info.circle" tint:[UIColor systemBlueColor]]; break;
+        case 4: c.textLabel.text = @"重新挂载悬浮球"; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.triangle.2.circlepath" tint:[UIColor systemOrangeColor]]; break;
+        case 5: c.textLabel.text = @"刷新客户名（改了微信备注后用）"; c.imageView.image = [WXRepTheme badgeIcon:@"person.crop.circle.badge.checkmark" tint:[UIColor systemTealColor]]; break;
+        case 6: c.textLabel.text = @"刷新全部数据"; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.clockwise" tint:[UIColor systemIndigoColor]]; break;
     }
     return c;
 }
@@ -3020,37 +3433,65 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     }
     if (ip.section == 3) return;
     if (ip.section == 4) {
-        if (ip.row >= 5) { [self handleAISetting:ip.row inSection:4 table:t]; return; }
+        if (ip.row >= 7) { [self handleAISetting:ip.row - 2 inSection:4 table:t]; return; }
         [self handleMaintenance:ip.row];
         return;
     }
-    if (ip.row == 5) {
-        [WXRepCommon setNumberSetting:7 forKey:@"advanceDays"];
+    if (ip.row == 10) {
+        [WXRepCommon setNumberSetting:3 forKey:@"advanceDays"];
         [WXRepCommon setNumberSetting:3 forKey:@"newVisitDays"];
+        [WXRepCommon setNumberSetting:15 forKey:@"newSecondOrderDays"];
+        [WXRepCommon setNumberSetting:30 forKey:@"newSleepDays"];
         [WXRepCommon setNumberSetting:1.5 forKey:@"sleepMultiplier"];
         [WXRepCommon setNumberSetting:3 forKey:@"graceDays"];
         [WXRepCommon setNumberSetting:7 forKey:@"minCycleDays"];
+        [WXRepCommon setNumberSetting:5 forKey:@"followCooldownDays"];
+        [WXRepCommon setNumberSetting:14 forKey:@"sleepCooldownDays"];
+        [WXRepCommon setNumberSetting:500 forKey:@"redeemHintPoints"];
         [WXRepurchaseEngine invalidate];
         [t reloadData];
         [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
-        WXRepToast(@"已恢复默认参数");
+        WXRepToast(@"已恢复全部默认参数");
         return;
     }
-    NSArray *titles = @[@"提前提醒天数", @"新客回访天数", @"沉睡线（倍）",
-                        @"刚成交免打扰天数", @"可信周期下限（天）"];
-    NSArray *keys = @[@"advanceDays", @"newVisitDays", @"sleepMultiplier", @"graceDays", @"minCycleDays"];
-    NSArray *notes = @[@"进入周期前多少天开始铺垫提醒", @"新客进货后第几天做售后回访",
-                       @"超过周期多少倍算沉睡", @"刚进货后多少天内一律不提醒",
-                       @"算出的复购周期若短于这个天数，视为补记噪声：客户进入观察中、不自动提醒。最低 3 天，不能再低"];
+    NSArray *titles = @[
+        @"补货前提前提醒（天）", @"首次采购后回访（天）", @"新客促二单天数",
+        @"新客转沉睡天数", @"老客沉睡线（倍）", @"采购后免打扰（天）",
+        @"最短可信周期（天）", @"跟进后防骚扰冷却（天）", @"沉睡唤醒冷却（天）",
+        @"积分够换礼提醒线（分）"
+    ];
+    NSArray *keys = @[
+        @"advanceDays", @"newVisitDays", @"newSecondOrderDays",
+        @"newSleepDays", @"sleepMultiplier", @"graceDays",
+        @"minCycleDays", @"followCooldownDays", @"sleepCooldownDays",
+        @"redeemHintPoints"
+    ];
+    NSArray *notes = @[
+        @"进入复购周期前多少天开始提前铺垫（默认 3 天）",
+        @"新客首次进货后第几天做售后回访（默认 3 天）",
+        @"新客首次拿货后满多少天未下二单触发促二单提醒（默认 15 天）",
+        @"新客首单后满多少天仍未复购归入沉睡（默认 30 天）",
+        @"老客超过平均周期多少倍算沉睡（默认 1.5 倍，保底 +10 天）",
+        @"刚拿货后多少天内一律不打扰（默认 3 天）",
+        @"复购周期短于此天数视为补记噪声，最低 3 天（默认 7 天）",
+        @"普通客户标记跟进后几天内不再重复提醒（默认 5 天）",
+        @"沉睡客户唤醒后几天内不再重复提醒（默认 14 天）",
+        @"积分达到此分数在列表标「🎁够换礼」，填 0 关闭（默认 500）"
+    ];
     double cur = 0;
     double minVal = 1, maxVal = 60;
     BOOL isInt = YES;
     switch (ip.row) {
         case 0: cur = [WXRepCommon advanceDays]; minVal = 1; maxVal = 60; isInt = YES; break;
         case 1: cur = [WXRepCommon newVisitDays]; minVal = 1; maxVal = 30; isInt = YES; break;
-        case 2: cur = [WXRepCommon sleepMultiplier]; minVal = 1.1; maxVal = 5.0; isInt = NO; break;
-        case 3: cur = [WXRepCommon graceDays]; minVal = 1; maxVal = 30; isInt = YES; break;
-        case 4: cur = [WXRepCommon minCycleDays]; minVal = 3; maxVal = 60; isInt = YES; break;
+        case 2: cur = [WXRepCommon newSecondOrderDays]; minVal = 5; maxVal = 60; isInt = YES; break;
+        case 3: cur = [WXRepCommon newSleepDays]; minVal = 15; maxVal = 120; isInt = YES; break;
+        case 4: cur = [WXRepCommon sleepMultiplier]; minVal = 1.1; maxVal = 5.0; isInt = NO; break;
+        case 5: cur = [WXRepCommon graceDays]; minVal = 1; maxVal = 30; isInt = YES; break;
+        case 6: cur = [WXRepCommon minCycleDays]; minVal = 3; maxVal = 60; isInt = YES; break;
+        case 7: cur = [WXRepCommon followCooldownDays]; minVal = 1; maxVal = 30; isInt = YES; break;
+        case 8: cur = [WXRepCommon sleepCooldownDays]; minVal = 3; maxVal = 60; isInt = YES; break;
+        case 9: cur = [WXRepCommon redeemHintPoints]; minVal = 0; maxVal = 100000; isInt = YES; break;
     }
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:titles[ip.row]
                                                                 message:notes[ip.row]
@@ -3216,15 +3657,25 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         if (row == 0) {
             [self.navigationController pushViewController:[WXRepAuditVC new] animated:YES];
         } else if (row == 1) {
+            [self.navigationController pushViewController:[WXRepMutedListVC new] animated:YES];
+        } else if (row == 2) {
+            NSString *path = [WXRepCommon exportFollowHistoryCSVPath];
+            if (!path.length) { WXRepToast(@"暂无跟进记录可导出"); return; }
+            NSURL *url = [NSURL fileURLWithPath:path];
+            UIActivityViewController *avc = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+            avc.popoverPresentationController.sourceView = self.view;
+            avc.popoverPresentationController.sourceRect = self.view.bounds;
+            [self presentViewController:avc animated:YES completion:nil];
+        } else if (row == 3) {
             UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"悬浮球状态"
                                                                        message:[WXRepurchaseBall debugStatus]
                                                                 preferredStyle:UIAlertControllerStyleAlert];
             [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:ac animated:YES completion:nil];
-        } else if (row == 2) {
+        } else if (row == 4) {
             [WXRepurchaseBall reattach];
             WXRepToast(@"已重新挂载，请返回微信主界面查看");
-        } else if (row == 3) {
+        } else if (row == 5) {
             [WXRepurchaseBall refreshNames];
             WXRepToast(@"客户名缓存已清空，重开列表即重新读取");
         } else {
@@ -3255,7 +3706,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @property (nonatomic, strong) UILabel *queueDetail;
 @property (nonatomic, strong) UIButton *sleepingFilter;
 @property (nonatomic, strong) UIButton *allCustomersButton;
-@property (nonatomic, assign) BOOL sleepingOnly;
+@property (nonatomic, assign) NSInteger allFilterMode; // 0=全部 1=沉睡 2=冲级
 @property (nonatomic, strong) NSArray<WXRepCustomer *> *shown;
 @property (nonatomic, strong) NSArray<WXRepCustomer *> *todayOtherCustomers;
 - (void)onSegment:(UISegmentedControl *)sender;
@@ -3268,8 +3719,13 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     [super viewDidLoad];
     self.title = @"复购管家";
     self.view.backgroundColor = [WXRepTheme pageBg];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"设置"
-        style:UIBarButtonItemStylePlain target:self action:@selector(openSettings)];
+    self.navigationController.navigationBar.tintColor = [WXRepTheme brand];
+    UIBarButtonItem *settingsItem = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"gearshape"]
+                style:UIBarButtonItemStylePlain
+               target:self action:@selector(openSettings)];
+    settingsItem.accessibilityLabel = @"设置";
+    self.navigationItem.rightBarButtonItem = settingsItem;
 
     self.page = self.initialPage;
     UISegmentedControl *segment = [[UISegmentedControl alloc] initWithItems:@[@"今日", @"预约", @"全部", @"记录"]];
@@ -3371,14 +3827,28 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         }
         case WXRepQueuePageAll:
             self.todayOtherCustomers = @[];
-            self.shown = self.sleepingOnly ? [self.snapshot.all filteredArrayUsingPredicate:
-                [NSPredicate predicateWithBlock:^BOOL(WXRepCustomer *customer, NSDictionary *bindings) {
-                    return customer.state == WXRepStateSleeping;
-                }]] : self.snapshot.all;
-            self.queueTitle.text = [NSString stringWithFormat:@"%@ · %lu 人",
-                self.sleepingOnly ? @"沉睡客户" : @"采购客户", (unsigned long)self.shown.count];
-            self.queueDetail.text = self.sleepingOnly ? @"可先了解近况，再安排回访" : @"查看采购间隔和跟进记录";
-            [self.sleepingFilter setTitle:self.sleepingOnly ? @"显示全部客户" : @"仅看沉睡客户" forState:UIControlStateNormal];
+            if (self.allFilterMode == 1) {
+                self.shown = [self.snapshot.all filteredArrayUsingPredicate:
+                    [NSPredicate predicateWithBlock:^BOOL(WXRepCustomer *customer, NSDictionary *bindings) {
+                        return customer.state == WXRepStateSleeping;
+                    }]];
+                self.queueTitle.text = [NSString stringWithFormat:@"沉睡客户 · %lu 人", (unsigned long)self.shown.count];
+                self.queueDetail.text = @"可先了解近况，再安排回访";
+                [self.sleepingFilter setTitle:@"仅看沉睡客户 · 点此切冲级" forState:UIControlStateNormal];
+            } else if (self.allFilterMode == 2) {
+                self.shown = [self.snapshot.all filteredArrayUsingPredicate:
+                    [NSPredicate predicateWithBlock:^BOOL(WXRepCustomer *customer, NSDictionary *bindings) {
+                        return customer.nearUpgradeGap > 0;
+                    }]];
+                self.queueTitle.text = [NSString stringWithFormat:@"临门一脚冲级 · %lu 人", (unsigned long)self.shown.count];
+                self.queueDetail.text = @"距离下一会员等级只差一点，最容易凑单升级";
+                [self.sleepingFilter setTitle:@"🔥 仅看冲级客户 · 点此看全部" forState:UIControlStateNormal];
+            } else {
+                self.shown = self.snapshot.all;
+                self.queueTitle.text = [NSString stringWithFormat:@"采购客户 · %lu 人", (unsigned long)self.shown.count];
+                self.queueDetail.text = @"查看采购间隔、冲级机会和跟进记录";
+                [self.sleepingFilter setTitle:@"筛选：全部客户（点此切沉睡 / 冲级）" forState:UIControlStateNormal];
+            }
             break;
         case WXRepQueuePageAppointments: {
             self.todayOtherCustomers = @[];
@@ -3395,12 +3865,18 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             self.queueDetail.text = @"按日期排列，较早的在前";
             break;
         }
-        case WXRepQueuePageHistory:
+        case WXRepQueuePageHistory: {
             self.todayOtherCustomers = @[];
             self.shown = @[];
             self.queueTitle.text = @"跟进记录";
-            self.queueDetail.text = [NSString stringWithFormat:@"本月已记录 %@ 次", self.snapshot.board[@"monthFollowed"] ?: @0];
+            NSDictionary *stats = [WXRepurchaseEngine recoveryStats];
+            NSInteger fc = [stats[@"followedCount"] integerValue];
+            NSInteger co = [stats[@"convertedOrders"] integerValue];
+            NSInteger cm = [stats[@"convertedMeters"] integerValue];
+            self.queueDetail.text = [NSString stringWithFormat:@"近30天跟进 %ld 人 · 7天内复购 %ld 单（%ld 米）· 点记录可改删",
+                (long)fc, (long)co, (long)cm];
             break;
+        }
     }
     self.table.separatorStyle = (self.page == WXRepQueuePageHistory ? self.history.count : (self.shown.count + self.todayOtherCustomers.count))
         ? UITableViewCellSeparatorStyleSingleLine : UITableViewCellSeparatorStyleNone;
@@ -3413,7 +3889,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 
 - (void)toggleSleepingFilter {
-    self.sleepingOnly = !self.sleepingOnly;
+    self.allFilterMode = (self.allFilterMode + 1) % 3;
     [self applySegment];
     [self.table setContentOffset:CGPointZero animated:NO];
 }
@@ -3431,9 +3907,16 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 - (void)addMemberWorkbenchShortcut {
     Class<WXRepMemberWorkbenchRouting> workbench = NSClassFromString(@"WXSettingsVC");
     if (![workbench respondsToSelector:@selector(presentVerifiedFrom:)]) return;
-    UIBarButtonItem *shortcut = [[UIBarButtonItem alloc] initWithTitle:@"会员工作台"
-        style:UIBarButtonItemStylePlain target:self action:@selector(openMemberWorkbench)];
-    self.navigationItem.rightBarButtonItems = @[self.navigationItem.rightBarButtonItem, shortcut];
+    UIBarButtonItem *shortcut = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"square.grid.2x2"]
+                style:UIBarButtonItemStylePlain
+               target:self action:@selector(openMemberWorkbench)];
+    shortcut.accessibilityLabel = @"会员工作台";
+    if (self.navigationItem.rightBarButtonItem) {
+        self.navigationItem.rightBarButtonItems = @[self.navigationItem.rightBarButtonItem, shortcut];
+    } else {
+        self.navigationItem.rightBarButtonItem = shortcut;
+    }
 }
 
 - (void)openMemberWorkbench {
@@ -3479,7 +3962,8 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         if (!name.length) name = [WXRepCommon nameForHistoryWxid:record[@"wxid"]];
         UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"repHistory"];
         if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"repHistory"];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.textLabel.text = [NSString stringWithFormat:@"%@ · %@", name, WXRepHistoryStampText(record[@"stamp"])];
         cell.textLabel.font = [WXRepTheme f15];
         cell.textLabel.textColor = [WXRepTheme ink];
@@ -3535,7 +4019,13 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         }
         return;
     }
-    if (self.page == WXRepQueuePageHistory || indexPath.row >= self.shown.count) return;
+    if (self.page == WXRepQueuePageHistory) {
+        if (indexPath.row < (NSInteger)self.history.count) {
+            [self editOrDeleteHistoryRecord:self.history[indexPath.row]];
+        }
+        return;
+    }
+    if (indexPath.row >= (NSInteger)self.shown.count) return;
     if (self.opensMemberCustomer && self.navigationController) {
         WXMemberCustomerVC *customer = [[WXMemberCustomerVC alloc] initWithWxid:self.shown[indexPath.row].wxid];
         [self.navigationController pushViewController:customer animated:YES];
@@ -3543,6 +4033,58 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     }
     @try { [WXRepDetailPanel showForCustomer:self.shown[indexPath.row] from:self]; }
     @catch (NSException *e) { NSLog(@"[Repurchase] main detail exception: %@", e.reason); }
+}
+
+- (void)editOrDeleteHistoryRecord:(NSDictionary *)record {
+    NSString *wxid = WXRepVCStr(record[@"wxid"]);
+    NSString *stamp = WXRepVCStr(record[@"stamp"]);
+    NSString *name = WXRepVCStr(record[@"name"]);
+    if (!name.length) name = [WXRepCommon nameForHistoryWxid:wxid];
+    NSString *curResult = WXRepVCStr(record[@"result"]);
+    NSString *curNote = WXRepVCStr(record[@"note"]);
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:
+        [NSString stringWithFormat:@"%@ · %@", name, WXRepHistoryStampText(stamp)]
+        message:@"可修改本次跟进结果与备注，或删除误记记录"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"修改结果与备注" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        UIAlertController *ed = [UIAlertController alertControllerWithTitle:@"修改跟进记录"
+            message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [ed addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = @"跟进结果（如：已发消息 / 约下周补货）";
+            tf.text = curResult;
+        }];
+        [ed addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = @"详细备注";
+            tf.text = curNote;
+        }];
+        [ed addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *b) {
+            BOOL ok = [WXRepCommon updateFollowHistoryMatchingWxid:wxid stamp:stamp
+                result:ed.textFields[0].text ?: @"" note:ed.textFields[1].text ?: @""];
+            if (ok) {
+                [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+                [self reload];
+                WXRepToast(@"已更新跟进记录");
+            } else {
+                WXRepToast(@"更新失败");
+            }
+        }]];
+        [ed addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:ed animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"删除此条记录" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        BOOL ok = [WXRepCommon deleteFollowHistoryMatchingWxid:wxid stamp:stamp];
+        if (ok) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+            [self reload];
+            WXRepToast(@"已删除跟进记录");
+        } else {
+            WXRepToast(@"删除失败");
+        }
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = self.view.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 @end
 
@@ -3623,12 +4165,12 @@ static BOOL (^sWXRepBallTapHandler)(void) = nil;
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
     navigation.modalPresentationStyle = UIModalPresentationFullScreen;
     navigation.view.accessibilityIdentifier = @"repurchase-settings-modal";
+    navigation.navigationBar.tintColor = [WXRepTheme brand];
     settings.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
         style:UIBarButtonItemStylePlain target:self action:@selector(closeBallSettings)];
     BOOL openAI = [notification.userInfo[@"AI"] boolValue];
     [presenter presentViewController:navigation animated:YES completion:^{
-        if (openAI) [navigation pushViewController:[WXRepurchaseSettingsVC editorWithTitle:@"AI 草稿"
-            sections:@[@2] AIConnections:YES] animated:YES];
+        if (openAI) [navigation pushViewController:[WXRepWebAIVC new] animated:YES];
     }];
 }
 
@@ -3690,6 +4232,7 @@ static BOOL (^sWXRepBallTapHandler)(void) = nil;
     main.initialPage = initialPage;
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:main];
     nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    nav.navigationBar.tintColor = [WXRepTheme brand];
     nav.view.accessibilityIdentifier = @"repurchase-main-modal";
     [main loadViewIfNeeded];
     main.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
