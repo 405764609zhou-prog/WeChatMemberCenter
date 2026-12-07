@@ -470,7 +470,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             [detail loadViewIfNeeded];
             [detail.tableView layoutIfNeeded];
             [self check:navigation.topViewController == detail &&
-                [detail.title isEqualToString:@"陈测试"] && detail.tableView.numberOfSections == 4
+                [detail.title isEqualToString:@"陈测试"] && detail.tableView.numberOfSections == 3
                 message:[NSString stringWithFormat:@"Customer screen did not render: top=%@ title=%@ sections=%ld",
                     NSStringFromClass([navigation.topViewController class]), detail.title, (long)detail.tableView.numberOfSections]];
             [self savePreview:@"05-member-ledger"];
@@ -506,25 +506,27 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             [form.view layoutIfNeeded];
             [self savePreview:@"11-shipping-import"];
             [navigation popViewControllerAnimated:NO];
-            NSIndexPath *schedule = [NSIndexPath indexPathForRow:1 inSection:1];
-            [detail tableView:detail.tableView didSelectRowAtIndexPath:schedule];
-            UIAlertController *options = (UIAlertController *)detail.presentedViewController;
-            [self check:[options isKindOfClass:UIAlertController.class] &&
-                [options.title isEqualToString:@"安排下一次跟进"] &&
-                [options.actions.firstObject.title isEqualToString:@"明天"]
-                message:@"Customer detail did not open the schedule choices"];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                UIViewController *schedulePresenter = options.presentingViewController ?: detail;
-                [schedulePresenter dismissViewControllerAnimated:NO completion:^{
-                    NSIndexPath *follow = [NSIndexPath indexPathForRow:0 inSection:1];
-                    [detail tableView:detail.tableView didSelectRowAtIndexPath:follow];
-                    UIViewController *composer = navigation.presentedViewController;
-                    [self check:composer && FirstViewOfClass(composer.view, NSClassFromString(@"WXRepDetailPanel"))
-                        message:[NSString stringWithFormat:@"Customer detail did not open the follow-up composer (presented=%@)",
-                            NSStringFromClass(composer.class)]];
-                    [navigation dismissViewControllerAnimated:NO completion:^{
-                        [self exerciseRepeatedUpdatesForCustomer:customer];
-                    }];
+            NSInteger collapsedLedgerRows = [detail.tableView numberOfRowsInSection:1];
+            NSIndexPath *toggleLedger = [NSIndexPath indexPathForRow:2 inSection:1];
+            [detail tableView:detail.tableView didSelectRowAtIndexPath:toggleLedger];
+            NSInteger expandedLedgerRows = [detail.tableView numberOfRowsInSection:1];
+            [self check:collapsedLedgerRows == 3 && expandedLedgerRows > collapsedLedgerRows
+                message:[NSString stringWithFormat:@"Collapsible customer ledger did not expand (before=%ld after=%ld)",
+                    (long)collapsedLedgerRows, (long)expandedLedgerRows]];
+            [detail tableView:detail.tableView didSelectRowAtIndexPath:toggleLedger];
+            [self check:[detail.tableView numberOfRowsInSection:1] == collapsedLedgerRows
+                message:@"Collapsible customer ledger did not collapse back"];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                #pragma clang diagnostic push
+                #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                [detail performSelector:@selector(quickFollowUp)];
+                #pragma clang diagnostic pop
+                UIViewController *composer = navigation.presentedViewController;
+                [self check:composer && FirstViewOfClass(composer.view, NSClassFromString(@"WXRepDetailPanel"))
+                    message:[NSString stringWithFormat:@"Customer detail quickFollowUp did not open composer (presented=%@)",
+                        NSStringFromClass(composer.class)]];
+                [navigation dismissViewControllerAnimated:NO completion:^{
+                    [self exerciseRepeatedUpdatesForCustomer:customer];
                 }];
             });
         });

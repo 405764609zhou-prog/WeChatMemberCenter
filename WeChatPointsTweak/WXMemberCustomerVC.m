@@ -459,15 +459,79 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     return btn;
 }
 
+- (UIView *)headerMetricWithValue:(NSString *)value title:(NSString *)title valueColor:(UIColor *)color fontSize:(CGFloat)fontSize {
+    UILabel *v = [UILabel new];
+    v.text = value;
+    v.font = [UIFont systemFontOfSize:fontSize weight:UIFontWeightBold];
+    v.textColor = color ?: [UIColor whiteColor];
+    v.adjustsFontSizeToFitWidth = YES;
+    v.minimumScaleFactor = 0.72;
+    v.numberOfLines = 1;
+
+    UILabel *t = [UILabel new];
+    t.text = title;
+    t.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    t.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.74];
+    t.numberOfLines = 1;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[v, t]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 2;
+    return stack;
+}
+
 - (void)updateHeaderWithLevel:(NSString *)level points:(NSInteger)points meters:(NSInteger)meters
-                  redemptions:(NSUInteger)redemptions referrals:(NSUInteger)referrals {
-    CGFloat width = MAX(300, self.tableView.bounds.size.width);
-    UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 286)];
+                  redemptions:(NSUInteger)redemptions referrals:(NSUInteger)referrals
+                     customer:(WXRepCustomer *)repCustomer {
+    UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(320, self.view.bounds.size.width), 286)];
     UIView *card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1.0];
-    card.layer.cornerRadius = 18;
+    card.backgroundColor = WXCustomerBrandColor();
+    card.layer.cornerRadius = 20;
     [wrapper addSubview:card];
+
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    NSString *prov = [store provinceForWxid:self.wxid] ?: @"";
+    NSString *city = [store cityForWxid:self.wxid] ?: @"";
+    NSString *region = (prov.length && city.length) ? [NSString stringWithFormat:@"%@ · %@", prov, city] : (prov.length ? prov : city);
+
+    // 统计本月采购米数、采购单数与均单
+    NSCalendar *bjCal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    bjCal.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    NSDateComponents *nowComp = [bjCal components:(NSCalendarUnitYear | NSCalendarUnitMonth) fromDate:[NSDate date]];
+    NSString *monthPrefix = [NSString stringWithFormat:@"%04ld-%02ld", (long)nowComp.year, (long)nowComp.month];
+    NSArray<WXPointsRecord *> *allRecs = [store recordsForWxid:self.wxid limit:500];
+    NSInteger monthMeters = 0;
+    NSInteger orderCount = 0;
+    NSInteger orderMetersSum = 0;
+    for (WXPointsRecord *rec in allRecs) {
+        if (rec.reversed) continue;
+        if (rec.meters > 0) {
+            orderCount++;
+            orderMetersSum += rec.meters;
+        }
+        if (rec.date.length >= 7 && [[rec.date substringToIndex:7] isEqualToString:monthPrefix]) {
+            monthMeters += rec.meters;
+        }
+    }
+    if (monthMeters < 0) monthMeters = 0;
+    NSInteger avgOrder = orderCount > 0 ? (NSInteger)llround((double)orderMetersSum / (double)orderCount) : 0;
+
+    // 计算本月排名（未上本月榜则回落总榜排名）
+    NSUInteger monthRank = 0;
+    NSDictionary *monthBoard = [store rankingForPeriod:@"month" date:[NSDate date] error:nil];
+    NSArray *mEntries = [monthBoard[@"entries"] isKindOfClass:[NSArray class]] ? monthBoard[@"entries"] : @[];
+    for (NSUInteger i = 0; i < mEntries.count; i++) {
+        NSDictionary *row = mEntries[i];
+        if ([row[@"wxid"] isEqualToString:self.wxid]) {
+            monthRank = i + 1;
+            break;
+        }
+    }
+    NSUInteger totalRank = [store rankForWxid:self.wxid];
+    NSString *rankText = monthRank > 0
+        ? [NSString stringWithFormat:@"🏆 本月第 %lu 名", (unsigned long)monthRank]
+        : (totalRank > 0 ? [NSString stringWithFormat:@"总榜第 %lu 名", (unsigned long)totalRank] : @"新晋会员");
 
     UIView *badgeBox = [UIView new];
     badgeBox.translatesAutoresizingMaskIntoConstraints = NO;
@@ -486,30 +550,70 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         [badge.bottomAnchor constraintEqualToAnchor:badgeBox.bottomAnchor constant:-4],
     ]];
 
-    UILabel *sub = [UILabel new];
-    sub.text = @"会员概览";
-    sub.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
-    sub.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75];
+    UILabel *regionLbl = [UILabel new];
+    regionLbl.text = region;
+    regionLbl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    regionLbl.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
+    regionLbl.hidden = (region.length == 0);
 
-    UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[badgeBox, [UIView new], sub]];
+    UIView *rankPill = [UIView new];
+    rankPill.translatesAutoresizingMaskIntoConstraints = NO;
+    rankPill.backgroundColor = [UIColor colorWithRed:0.96 green:0.83 blue:0.48 alpha:0.22];
+    rankPill.layer.cornerRadius = 11;
+    UILabel *rankLbl = [UILabel new];
+    rankLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    rankLbl.text = rankText;
+    rankLbl.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    rankLbl.textColor = [UIColor colorWithRed:0.98 green:0.88 blue:0.59 alpha:1.0];
+    [rankPill addSubview:rankLbl];
+    [NSLayoutConstraint activateConstraints:@[
+        [rankLbl.leadingAnchor constraintEqualToAnchor:rankPill.leadingAnchor constant:9],
+        [rankLbl.trailingAnchor constraintEqualToAnchor:rankPill.trailingAnchor constant:-9],
+        [rankLbl.topAnchor constraintEqualToAnchor:rankPill.topAnchor constant:4],
+        [rankLbl.bottomAnchor constraintEqualToAnchor:rankPill.bottomAnchor constant:-4],
+    ]];
+
+    UIStackView *leftTop = [[UIStackView alloc] initWithArrangedSubviews:region.length ? @[badgeBox, regionLbl] : @[badgeBox]];
+    leftTop.axis = UILayoutConstraintAxisHorizontal;
+    leftTop.alignment = UIStackViewAlignmentCenter;
+    leftTop.spacing = 8;
+
+    UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[leftTop, [UIView new], rankPill]];
     topRow.axis = UILayoutConstraintAxisHorizontal;
     topRow.alignment = UIStackViewAlignmentCenter;
 
+    NSInteger redeemHint = [WXRepCommon redeemHintPoints];
+    NSString *pointsStr = (redeemHint > 0 && points >= redeemHint)
+        ? [NSString stringWithFormat:@"%ld 🎁", (long)points]
+        : [NSString stringWithFormat:@"%ld", (long)points];
     UIStackView *row1 = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self headerMetricWithValue:[NSString stringWithFormat:@"%ld", (long)points] title:@"当前积分"],
-        [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)meters] title:@"累计采购"]
+        [self headerMetricWithValue:pointsStr title:@"当前积分" valueColor:[UIColor whiteColor] fontSize:19],
+        [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)meters] title:@"累计采购" valueColor:[UIColor whiteColor] fontSize:19],
+        [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)monthMeters] title:@"本月采购" valueColor:[UIColor colorWithRed:0.62 green:0.95 blue:0.77 alpha:1.0] fontSize:19]
     ]];
     row1.axis = UILayoutConstraintAxisHorizontal;
     row1.distribution = UIStackViewDistributionFillEqually;
-    row1.spacing = 12;
+    row1.spacing = 8;
 
+    NSString *ordersVal = orderCount > 0
+        ? [NSString stringWithFormat:@"%ld单 均%ld米", (long)orderCount, (long)avgOrder]
+        : @"暂无采购";
+    NSString *lastVal = @"暂无";
+    if (repCustomer && repCustomer.lastPurchase) {
+        NSString *dayStr = repCustomer.daysSince == 0 ? @"今天" : [NSString stringWithFormat:@"%ld天前", (long)repCustomer.daysSince];
+        lastVal = repCustomer.cycleTrusted
+            ? [NSString stringWithFormat:@"%@ 约%.0f天", dayStr, repCustomer.avgCycleDays]
+            : dayStr;
+    }
+    NSString *exRefVal = [NSString stringWithFormat:@"%lu次 · 推%lu人", (unsigned long)redemptions, (unsigned long)referrals];
     UIStackView *row2 = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self headerMetricWithValue:[NSString stringWithFormat:@"%lu 人", (unsigned long)referrals] title:@"推荐伙伴"],
-        [self headerMetricWithValue:[NSString stringWithFormat:@"%lu 次", (unsigned long)redemptions] title:@"已兑换"]
+        [self headerMetricWithValue:ordersVal title:@"采购单数" valueColor:[UIColor whiteColor] fontSize:14.5],
+        [self headerMetricWithValue:lastVal title:@"距上次采购" valueColor:[UIColor whiteColor] fontSize:14.5],
+        [self headerMetricWithValue:exRefVal title:@"已兑换/推荐" valueColor:[UIColor whiteColor] fontSize:14.5]
     ]];
     row2.axis = UILayoutConstraintAxisHorizontal;
     row2.distribution = UIStackViewDistributionFillEqually;
-    row2.spacing = 12;
+    row2.spacing = 8;
 
     // 升级进度条
     WXSettings *cfg = [WXSettings shared];
@@ -526,6 +630,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         progressText = [NSString stringWithFormat:@"%@还差 %ld 米升至「%@」",
                         (gap <= 300 && gap > 0) ? @"🔥 " : @"", (long)gap, nextLv[@"name"] ?: @"下一等级"];
     }
+    NSString *benefitText = [curLv[@"benefit"] isKindOfClass:[NSString class]] ? curLv[@"benefit"] : @"";
     UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     bar.progress = progress;
     bar.progressTintColor = [UIColor colorWithRed:0.45 green:0.92 blue:0.72 alpha:1.0];
@@ -536,10 +641,19 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
     UILabel *progLabel = [UILabel new];
     progLabel.text = progressText;
-    progLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-    progLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.86];
+    progLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
+    progLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.90];
+    UILabel *benLabel = [UILabel new];
+    benLabel.text = benefitText;
+    benLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    benLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72];
+    benLabel.textAlignment = NSTextAlignmentRight;
+    [benLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *progFoot = [[UIStackView alloc] initWithArrangedSubviews:benefitText.length ? @[progLabel, benLabel] : @[progLabel]];
+    progFoot.axis = UILayoutConstraintAxisHorizontal;
+    progFoot.spacing = 8;
 
-    UIStackView *progBox = [[UIStackView alloc] initWithArrangedSubviews:@[bar, progLabel]];
+    UIStackView *progBox = [[UIStackView alloc] initWithArrangedSubviews:@[bar, progFoot]];
     progBox.axis = UILayoutConstraintAxisVertical;
     progBox.spacing = 5;
 
@@ -566,8 +680,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:20],
         [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-20],
         [card.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:12],
-        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
-        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
         [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
         [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14],
         [quickBar.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:20],
@@ -579,7 +693,27 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 }
 
 - (void)quickFollowUp {
-    [self tableView:self.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+    if (!self.wxid.length) return;
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    NSString *wxid = [store resolvedWxidForWxid:self.wxid];
+    WXRepCustomer *customer = [WXRepurchaseEngine customerForWxid:wxid];
+    if (!customer && wxid.length) {
+        [store flush];
+        [WXRepCommon invalidateMainDataCache];
+        [WXRepurchaseEngine invalidate];
+        customer = [WXRepurchaseEngine customerForWxid:wxid];
+    }
+    if (!customer && wxid.length) {
+        customer = [WXRepCustomer new];
+        customer.wxid = wxid;
+        customer.name = [store aliasForWxid:wxid];
+        customer.state = WXRepStateActive;
+        customer.points = [store pointsForWxid:wxid];
+        customer.meters = [store metersForWxid:wxid];
+    }
+    UIViewController *presenter = self.navigationController ?: self;
+    if (![WXRepurchaseRouter openComposerForCustomer:customer from:presenter] && !presenter.presentedViewController)
+        [self shippingAlert:@"无法打开客户跟进" message:@"请返回客户列表后重试。"];
 }
 - (void)quickMemberLink {
     if (!self.wxid.length) return;
@@ -613,70 +747,60 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     WXRepCustomer *customer = [WXRepurchaseEngine customerForWxid:self.wxid];
     self.title = [store aliasForWxid:self.wxid];
 
-    NSString *status = customer ? [WXRepCommon stateTitle:customer.state] : @"等待账本更新";
-    if ([WXRepCommon isFollowedToday:self.wxid]) status = @"今日已跟进";
-    NSString *schedule = [WXRepCommon scheduledFollowUpDayForWxid:self.wxid];
-    NSString *next = schedule.length ? [WXRepCommon formatDate:[WXRepCommon dateFromDayKey:schedule]] : @"选一个日期回到跟进名单";
-    NSMutableArray *followUp = [NSMutableArray arrayWithArray:@[
-        @[@"customer-composer", @"客户跟进", [NSString stringWithFormat:@"%@ · %@", status,
-            [WXRepCommon latestFollowUpForWxid:self.wxid][@"result"] ?: @"查看草稿或更新结果"]],
-        @[@"customer-schedule", @"安排下一次跟进", next]
-    ]];
-    NSString *cycle = customer.cycleTrusted ? [NSString stringWithFormat:@"参考周期 %.0f 天", customer.avgCycleDays] : @"采购周期观察中";
-    if (customer.lastPurchase) {
-        [followUp addObject:@[@"", @"上次采购", [NSString stringWithFormat:@"%@ · %@",
-                            [WXRepCommon formatDate:customer.lastPurchase], cycle]]];
-    }
-
-    NSString *tags = [WXRepCommon customerTagsForWxid:self.wxid];
-    [followUp addObject:@[@"customer-tags", @"常拿面料 / 偏好标签",
-        tags.length ? tags : @"点击记录常拿品名或偏好（自动带入 AI 提示词）"]];
-
     NSInteger meters = [store metersForWxid:self.wxid], points = [store pointsForWxid:self.wxid];
     NSString *level = [[WXSettings shared] levelForMeters:meters][@"name"] ?: @"未分级";
     NSUInteger redemptions = [store redemptionCountForWxid:self.wxid];
     NSUInteger referrals = [store referralCountForWxid:self.wxid];
-    [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions referrals:referrals];
+    [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions referrals:referrals customer:customer];
 
-    // 精简会员账本：去掉和顶部快捷栏重复的 3 行，只保留权限与推荐 + 可折叠交易流水（默认 3 笔）
+    // 会员账本与流水：权限 + 推荐 + 默认折叠的「客户积分流水」入口（点击展开/收起）
     NSMutableArray *ledger = [NSMutableArray array];
     [ledger addObject:@[@"customer-query-permission", @"客户查询权限",
         [store queryAllowedForWxid:self.wxid] ? @"已授权 · 客户可查询自己的积分和等级" : @"未授权 · 点此设置"]];
     [ledger addObject:@[@"customer-referrals", @"推荐伙伴",
         [NSString stringWithFormat:@"累计 %lu 人 · 查看推荐流水", (unsigned long)referrals]]];
 
-    NSArray<WXPointsRecord *> *records = [store recordsForWxid:self.wxid limit:30];
-    NSUInteger visibleLimit = self.ledgerExpanded ? records.count : MIN((NSUInteger)3, records.count);
-    for (NSUInteger idx = 0; idx < visibleLimit; idx++) {
-        WXPointsRecord *record = records[idx];
-        NSString *kind = [record.kind isEqualToString:WXMemberRedemptionKind] ? @"兑换"
-            : (record.meters < 0 ? @"退货" : (record.meters > 0 ? @"采购" : @"积分调整"));
-        if (record.fromCloud) {
-            if ([record.kind isEqualToString:WXMemberRedemptionKind]) kind = @"商城兑换";
-            else if ([record.kind isEqualToString:@"reward"]) kind = @"月榜奖励";
-            else if ([record.kind isEqualToString:@"honor"]) kind = @"荣誉奖励";
-            else if ([record.kind isEqualToString:@"admin"]) kind = @"后台调账";
-            else kind = @"云端同步";
-        }
-        NSString *change = record.meters == 0 ? [NSString stringWithFormat:@"%@ · %+ld 积分", kind, (long)record.delta]
-            : [NSString stringWithFormat:@"%@ · %+ld 米 · %+ld 积分", kind, (long)record.meters, (long)record.delta];
-        NSString *detail = record.note.length ? [NSString stringWithFormat:@"%@ · %@", record.date ?: @"", record.note] : record.date;
-        if (record.fromCloud && record.cloudRep.length) {
-            detail = [NSString stringWithFormat:@"%@ · 云端(%@)", detail ?: @"", record.cloudRep];
-        }
-        if (record.referralCount) change = [NSString stringWithFormat:@"推荐 %lu 人 · %+ld 积分",
-            (unsigned long)record.referralCount, (long)record.delta];
-        if (record.reversed) change = [change stringByAppendingString:@" · 已撤销"];
-        NSString *action = record.recordID.length && !record.reversed && !record.fromCloud
-            ? [@"reverse:" stringByAppendingString:record.recordID] : @"";
-        [ledger addObject:@[action, change, detail ?: @""]];
-    }
-    if (records.count > 3) {
+    NSArray<WXPointsRecord *> *records = [store recordsForWxid:self.wxid limit:50];
+    if (records.count > 0) {
+        WXPointsRecord *firstRec = records.firstObject;
+        NSString *latestBrief = firstRec.meters != 0
+            ? [NSString stringWithFormat:@"最近：%@ %+ld米 / %+ld分", firstRec.date ?: @"", (long)firstRec.meters, (long)firstRec.delta]
+            : [NSString stringWithFormat:@"最近：%@ %+ld分", firstRec.date ?: @"", (long)firstRec.delta];
         [ledger addObject:@[@"customer-toggle-ledger",
-            self.ledgerExpanded ? @"收起交易流水" : [NSString stringWithFormat:@"展开全部交易流水（共 %lu 笔）", (unsigned long)records.count],
-            self.ledgerExpanded ? @"点击折叠回最近 3 笔" : @"点击查看全部采购、兑换与奖励明细"]];
+            self.ledgerExpanded
+                ? [NSString stringWithFormat:@"客户积分流水（共 %lu 笔 · 点此收起）", (unsigned long)records.count]
+                : [NSString stringWithFormat:@"客户积分流水（共 %lu 笔）", (unsigned long)records.count],
+            self.ledgerExpanded
+                ? @"点击收起折叠全部明细"
+                : [NSString stringWithFormat:@"%@ · 点击展开明细", latestBrief]]];
+        if (self.ledgerExpanded) {
+            for (WXPointsRecord *record in records) {
+                NSString *kind = [record.kind isEqualToString:WXMemberRedemptionKind] ? @"兑换"
+                    : (record.meters < 0 ? @"退货" : (record.meters > 0 ? @"采购" : @"积分调整"));
+                if (record.fromCloud) {
+                    if ([record.kind isEqualToString:WXMemberRedemptionKind]) kind = @"商城兑换";
+                    else if ([record.kind isEqualToString:@"reward"]) kind = @"月榜奖励";
+                    else if ([record.kind isEqualToString:@"honor"]) kind = @"荣誉奖励";
+                    else if ([record.kind isEqualToString:@"admin"]) kind = @"后台调账";
+                    else kind = @"云端同步";
+                }
+                NSString *change = record.meters == 0 ? [NSString stringWithFormat:@"%@ · %+ld 积分", kind, (long)record.delta]
+                    : [NSString stringWithFormat:@"%@ · %+ld 米 · %+ld 积分", kind, (long)record.meters, (long)record.delta];
+                NSString *detail = record.note.length ? [NSString stringWithFormat:@"%@ · %@", record.date ?: @"", record.note] : record.date;
+                if (record.fromCloud && record.cloudRep.length) {
+                    detail = [NSString stringWithFormat:@"%@ · 云端(%@)", detail ?: @"", record.cloudRep];
+                }
+                if (record.referralCount) change = [NSString stringWithFormat:@"推荐 %lu 人 · %+ld 积分",
+                    (unsigned long)record.referralCount, (long)record.delta];
+                if (record.reversed) change = [change stringByAppendingString:@" · 已撤销"];
+                NSString *action = record.recordID.length && !record.reversed && !record.fromCloud
+                    ? [@"reverse:" stringByAppendingString:record.recordID] : @"";
+                [ledger addObject:@[action, change, detail ?: @""]];
+            }
+        }
+    } else {
+        [ledger addObject:@[@"", @"客户积分流水（暂无）", @"客户产生采购或积分调整后会显示在这里"]];
     }
-    if (!records.count) [ledger addObject:@[@"", @"暂无交易流水", @"客户产生采购或积分调整后会显示在这里"]];
 
     NSMutableArray *history = [NSMutableArray array];
     for (NSDictionary *record in [WXRepCommon followHistory]) {
@@ -696,21 +820,24 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     NSString *shippingDetail = address.length
         ? (contact.length ? [NSString stringWithFormat:@"%@\n%@", contact, address] : address)
         : @"点击填写或粘贴智能识别";
+    NSString *tags = [WXRepCommon customerTagsForWxid:self.wxid];
     NSArray *delivery = @[
         @[@"customer-shipping-express", @"快递", [shipping[@"express"] length] ? shipping[@"express"] :
             ([shipping[@"method"] isEqualToString:@"快递"] ? @"原发货方式 · 请填写快递名称" : @"填写快递名称")],
         @[@"customer-shipping-logistics", @"物流", [shipping[@"logistics"] length] ? shipping[@"logistics"] :
             ([shipping[@"method"] isEqualToString:@"物流"] ? @"原发货方式 · 请填写物流名称" : @"填写物流名称")],
-        @[@"customer-shipping-address", @"收货信息", shippingDetail]
+        @[@"customer-shipping-address", @"收货信息", shippingDetail],
+        @[@"customer-tags", @"常拿面料 / 偏好标签",
+            tags.length ? tags : @"点击记录常拿品名或偏好（自动带入 AI 提示词）"]
     ];
-    self.sections = @[delivery, followUp, ledger, history];
+    self.sections = @[delivery, ledger, history];
     [self.tableView reloadData];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.sections.count; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.sections[section].count; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return @[@"收货与发货", @"复购跟进", @"会员账本与流水", @"跟进历史（点击可编辑）"][section];
+    return @[@"收货与偏好", @"会员账本与流水", @"跟进历史（点击可编辑）"][section];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -756,10 +883,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         titleColor = isRedeem ? [UIColor systemBlueColor] : [UIColor systemTealColor];
         sym = isRedeem ? @"gift.fill" : @"icloud.and.arrow.down.fill";
         icColor = titleColor;
-    } else if (indexPath.section == 3) {
+    } else if (indexPath.section == 2) {
         sym = @"clock.arrow.circlepath"; icColor = [UIColor systemGrayColor];
-    } else if ([row[1] isEqualToString:@"上次采购"]) {
-        sym = @"bag.fill"; icColor = WXCustomerBrandColor();
     }
     cell.imageView.image = WXCustomerRowIcon(sym, icColor);
     cell.textLabel.textColor = titleColor;

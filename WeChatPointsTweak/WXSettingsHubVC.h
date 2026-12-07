@@ -17,6 +17,7 @@
 @property (nonatomic, copy) NSString *primaryHeaderTitle;
 @property (nonatomic, copy) NSString *supportHeaderTitle;
 @property (nonatomic, copy) NSString *supportFooterText;
+@property (nonatomic, strong) UIView *customHeaderView;
 - (instancetype)initWithTitle:(NSString *)title primary:(NSArray<WXSettingsHubItem *> *)primary
                        support:(NSArray<WXSettingsHubItem *> *)support;
 @end

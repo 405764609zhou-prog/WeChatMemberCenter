@@ -39,7 +39,8 @@
 /// 算法自检报告：逐客户列出采购日、有效间隔、周期与判定式
 + (NSString *)auditReport;
 
-/// 挽回战果统计：近 30 天跟进客户数、跟进后 7 天内复购单数与成交米数
+/// 挽回战果统计：近 30 天（或本月）跟进客户数、跟进后 7 天内复购单数、成交米数、均单与唤醒沉睡老客数
 + (NSDictionary *)recoveryStats;
++ (NSDictionary *)recoveryStatsForMonthOnly:(BOOL)monthOnly;
 
 @end

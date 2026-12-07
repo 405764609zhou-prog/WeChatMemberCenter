@@ -525,17 +525,11 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     self.pendingClaimRow = [[WXWorkbenchRow alloc] initWithTitle:@"待补发认领码"
         summary:@"暂无待补发的认领码" symbol:@"envelope"];
     [self.pendingClaimRow addTarget:self action:@selector(pendingClaimTapped) forControlEvents:UIControlEventTouchUpInside];
-    self.syncKeyRow = [[WXWorkbenchRow alloc] initWithTitle:@"同步密钥"
-        summary:@"未配置，点击设置" symbol:@"key"];
-    [self.syncKeyRow addTarget:self action:@selector(syncKeyTapped) forControlEvents:UIControlEventTouchUpInside];
-    self.resyncRow = [[WXWorkbenchRow alloc] initWithTitle:@"自动同步与全量校对"
-        summary:@"定时静默同步 · 手动全量重推" symbol:@"clock.arrow.2.circlepath"];
-    [self.resyncRow addTarget:self action:@selector(syncScheduleMenuTapped) forControlEvents:UIControlEventTouchUpInside];
     WXWorkbenchRow *settings = [[WXWorkbenchRow alloc] initWithTitle:@"会员设置"
-        summary:@"等级、通知、记账规则、云端网址与备份" symbol:@"gearshape"];
+        summary:@"等级、通知、记账规则、同步密钥与备份" symbol:@"gearshape"];
     [settings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
 
-    UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), self.pendingClaimRow, self.syncKeyRow, self.resyncRow, settings],
+    UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), self.pendingClaimRow, settings],
                                              UILayoutConstraintAxisVertical, 10);
     UIStackView *actions = WXWorkbenchStack(@[dailyGroup, auxGroup], UILayoutConstraintAxisVertical, 18);
     WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, actions], UILayoutConstraintAxisVertical, 18), self.view);

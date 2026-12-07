@@ -107,6 +107,8 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
 + (NSInteger)defaultAiWebSiteIndex;
 + (void)setDefaultAiWebSiteIndex:(NSInteger)idx;
 + (NSDictionary *)defaultAiWebSite;
++ (NSArray<NSDictionary *> *)customPersonas;
++ (void)setCustomPersonas:(NSArray<NSDictionary *> *)personas;
 + (BOOL)ballEnabled;
 + (void)setBallEnabled:(BOOL)b;
 + (BOOL)autoCollapseEnabled;          // v1.1.4 不用时缩到侧边，默认开
@@ -133,6 +135,7 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
 + (BOOL)updateFollowHistoryMatchingWxid:(NSString *)wxid stamp:(NSString *)stamp
                                  result:(NSString *)result note:(NSString *)note;
 + (BOOL)deleteFollowHistoryMatchingWxid:(NSString *)wxid stamp:(NSString *)stamp;
++ (BOOL)clearAllFollowHistory;
 + (NSString *)exportFollowHistoryCSVPath;
 + (NSDictionary *)latestFollowUpForWxid:(NSString *)wxid;
 + (BOOL)scheduleFollowUpForWxid:(NSString *)wxid on:(NSDate *)date;

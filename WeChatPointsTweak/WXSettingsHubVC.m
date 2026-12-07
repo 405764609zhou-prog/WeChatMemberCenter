@@ -101,7 +101,20 @@ static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
         self.tableView.sectionHeaderTopPadding = 12;
     }
 
-    if (self.headerTitle.length > 0) {
+    if (self.customHeaderView) {
+        UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(320, self.view.bounds.size.width), 120)];
+        UIView *card = self.customHeaderView;
+        card.translatesAutoresizingMaskIntoConstraints = NO;
+        [wrapper addSubview:card];
+        [NSLayoutConstraint activateConstraints:@[
+            [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:20],
+            [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-20],
+            [card.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:12],
+            [card.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-4],
+        ]];
+        self.bannerWrapper = wrapper;
+        self.tableView.tableHeaderView = wrapper;
+    } else if (self.headerTitle.length > 0) {
         UIColor *accent = self.headerAccent ?: [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1.0];
         UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(320, self.view.bounds.size.width), 92)];
         UIView *card = [UIView new];

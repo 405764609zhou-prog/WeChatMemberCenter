@@ -1324,15 +1324,125 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             }]
         ];
         WXSettingsHubVC *hub = [[WXSettingsHubVC alloc] initWithTitle:@"会员设置" primary:primary support:support];
-        NSDictionary *stats = [[WXPointsStore sharedStore] statistics];
-        NSUInteger customers = [stats[@"customers"] unsignedIntegerValue];
-        NSInteger meters = [stats[@"totalMeters"] integerValue];
-        NSString *syncNote = [[WXSyncService sharedService] hasRepKey] ? @"云端双向已配置" : @"尚未配置同步密钥";
-        hub.headerTitle = [NSString stringWithFormat:@"%lu 位会员 · 累计 %ld 米",
-                           (unsigned long)customers, (long)meters];
-        hub.headerSubtitle = [NSString stringWithFormat:@"%@ · 点击下方模块管理通知、指令与备份", syncNote];
-        hub.headerIcon = @"crown.fill";
-        hub.headerAccent = [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1.0];
+        WXSyncService *sync = [WXSyncService sharedService];
+        WXSettings *cfg = [WXSettings shared];
+        NSDictionary *rep = [sync cachedRepInfo];
+        NSString *repName = [rep[@"name"] isKindOfClass:[NSString class]] ? rep[@"name"] : @"";
+        NSString *repId = [rep[@"rep_id"] isKindOfClass:[NSString class]] ? rep[@"rep_id"] : (sync.repID ?: @"");
+        NSString *identity = sync.hasRepKey
+            ? (repName.length && repId.length ? [NSString stringWithFormat:@"%@ · %@", repName, repId]
+               : (repName.length ? repName : (repId.length ? repId : @"已配置客服密钥")))
+            : @"未配置同步密钥";
+        NSUInteger pending = [sync pendingCount];
+        BOOL healthy = sync.hasRepKey && pending == 0;
+        NSString *statusTxt = !sync.hasRepKey ? @"● 待配置" : (pending > 0 ? [NSString stringWithFormat:@"● 待传 %lu 条", (unsigned long)pending] : @"● 云端正常");
+
+        NSString *sMin = cfg.autoSyncIntervalMinutes <= 0 ? @"已关闭" : [NSString stringWithFormat:@"每 %ld 分钟", (long)cfg.autoSyncIntervalMinutes];
+        NSInteger h = cfg.autoResyncIntervalHours;
+        NSString *sHr = h <= 0 ? @"校对已关" : (h >= 24 && h % 24 == 0 ? [NSString stringWithFormat:@"校对 每%ld天", (long)(h / 24)] : [NSString stringWithFormat:@"校对 每%ld时", (long)h]);
+        BOOL pwdSet = [WXAppLock shared].isPasswordSet;
+
+        UIView *healthCard = [UIView new];
+        healthCard.backgroundColor = [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1.0];
+        healthCard.layer.cornerRadius = 18;
+        healthCard.clipsToBounds = YES;
+
+        UILabel *idLbl = [UILabel new];
+        idLbl.text = identity;
+        idLbl.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+        idLbl.textColor = [UIColor whiteColor];
+        idLbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
+
+        UIView *stPill = [UIView new];
+        stPill.translatesAutoresizingMaskIntoConstraints = NO;
+        stPill.backgroundColor = healthy
+            ? [UIColor colorWithRed:0.20 green:0.78 blue:0.50 alpha:0.24]
+            : [UIColor colorWithRed:0.95 green:0.65 blue:0.20 alpha:0.26];
+        stPill.layer.cornerRadius = 11;
+        UILabel *stLbl = [UILabel new];
+        stLbl.translatesAutoresizingMaskIntoConstraints = NO;
+        stLbl.text = statusTxt;
+        stLbl.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+        stLbl.textColor = healthy
+            ? [UIColor colorWithRed:0.62 green:0.96 blue:0.78 alpha:1.0]
+            : [UIColor colorWithRed:1.0 green:0.86 blue:0.56 alpha:1.0];
+        [stPill addSubview:stLbl];
+        [NSLayoutConstraint activateConstraints:@[
+            [stLbl.leadingAnchor constraintEqualToAnchor:stPill.leadingAnchor constant:9],
+            [stLbl.trailingAnchor constraintEqualToAnchor:stPill.trailingAnchor constant:-9],
+            [stLbl.topAnchor constraintEqualToAnchor:stPill.topAnchor constant:4],
+            [stLbl.bottomAnchor constraintEqualToAnchor:stPill.bottomAnchor constant:-4],
+        ]];
+        [stPill setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [stPill setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+        UIStackView *topBar = [[UIStackView alloc] initWithArrangedSubviews:@[idLbl, stPill]];
+        topBar.axis = UILayoutConstraintAxisHorizontal;
+        topBar.alignment = UIStackViewAlignmentCenter;
+        topBar.spacing = 8;
+
+        UIView *(^makeCol)(NSString *, NSString *, NSString *) = ^UIView *(NSString *val, NSString *sub, NSString *cap) {
+            UIStackView *col = [UIStackView new];
+            col.axis = UILayoutConstraintAxisVertical;
+            col.alignment = UIStackViewAlignmentLeading;
+            col.spacing = 2;
+            UILabel *vl = [UILabel new];
+            vl.text = val;
+            vl.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightBold];
+            vl.textColor = [UIColor whiteColor];
+            vl.adjustsFontSizeToFitWidth = YES;
+            vl.minimumScaleFactor = 0.78;
+            UILabel *sl = [UILabel new];
+            sl.text = sub;
+            sl.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+            sl.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
+            sl.adjustsFontSizeToFitWidth = YES;
+            sl.minimumScaleFactor = 0.78;
+            UILabel *cl = [UILabel new];
+            cl.text = cap;
+            cl.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+            cl.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.58];
+            [col addArrangedSubview:vl];
+            [col addArrangedSubview:sl];
+            [col addArrangedSubview:cl];
+            return col;
+        };
+        UIStackView *cols = [[UIStackView alloc] initWithArrangedSubviews:@[
+            makeCol(sMin, sHr, @"自动同步"),
+            makeCol(pending == 0 ? @"全部已传" : [NSString stringWithFormat:@"待传 %lu 条", (unsigned long)pending],
+                    sync.hasRepKey ? @"双向同步已启用" : @"请在数据与安全配置", @"同步状态"),
+            makeCol(pwdSet ? @"已开启 🔒" : @"未设置",
+                    pwdSet ? @"敏感操作受保护" : @"建议在数据与安全开启", @"管理密码")
+        ]];
+        cols.axis = UILayoutConstraintAxisHorizontal;
+        cols.distribution = UIStackViewDistributionFillEqually;
+        cols.spacing = 8;
+
+        UIView *sep = [UIView new];
+        sep.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.15];
+        [sep.heightAnchor constraintEqualToConstant:0.6].active = YES;
+
+        UILabel *ruleSummary = [UILabel new];
+        ruleSummary.text = [NSString stringWithFormat:@"指令前缀 %@ · 下单通知%@ · 支持多手机云端双向汇总",
+            cfg.prefix.length ? cfg.prefix : @"#",
+            cfg.autoFillNotice ? @"自动回填" : @"手动复制"];
+        ruleSummary.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+        ruleSummary.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.82];
+        ruleSummary.numberOfLines = 0;
+
+        UIStackView *cardStack = [[UIStackView alloc] initWithArrangedSubviews:@[topBar, cols, sep, ruleSummary]];
+        cardStack.translatesAutoresizingMaskIntoConstraints = NO;
+        cardStack.axis = UILayoutConstraintAxisVertical;
+        cardStack.spacing = 11;
+        [healthCard addSubview:cardStack];
+        [NSLayoutConstraint activateConstraints:@[
+            [cardStack.topAnchor constraintEqualToAnchor:healthCard.topAnchor constant:14],
+            [cardStack.leadingAnchor constraintEqualToAnchor:healthCard.leadingAnchor constant:16],
+            [cardStack.trailingAnchor constraintEqualToAnchor:healthCard.trailingAnchor constant:-16],
+            [cardStack.bottomAnchor constraintEqualToAnchor:healthCard.bottomAnchor constant:-14],
+        ]];
+
+        hub.customHeaderView = healthCard;
         hub.primaryHeaderTitle = @"日常经营配置";
         hub.supportHeaderTitle = @"同步、安全与系统诊断";
         hub.supportFooterText = @"支持手机记账上传与商城兑换/奖励双向拉取；敏感操作受管理密码保护。";

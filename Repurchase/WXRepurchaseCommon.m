@@ -655,6 +655,36 @@ static double WXRepNumSetting(NSString *key, double def) {
     }
 }
 
++ (BOOL)clearAllFollowHistory {
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        d[@"history"] = @[];
+        d[@"followed"] = @{};
+        return [self writeOwnStore:d];
+    }
+}
+
++ (NSArray<NSDictionary *> *)customPersonas {
+    NSArray *raw = [self readOwnStore][@"customPersonas"];
+    if (![raw isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    for (id item in raw) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSString *name = [item[@"name"] isKindOfClass:[NSString class]] ? item[@"name"] : @"";
+        NSString *focus = [item[@"focus"] isKindOfClass:[NSString class]] ? item[@"focus"] : @"";
+        if (name.length && focus.length) [out addObject:@{@"name": name, @"focus": focus}];
+    }
+    return out;
+}
+
++ (void)setCustomPersonas:(NSArray<NSDictionary *> *)personas {
+    @synchronized ([WXRepCommon class]) {
+        NSMutableDictionary *d = [self readOwnStore];
+        d[@"customPersonas"] = [personas isKindOfClass:[NSArray class]] ? personas : @[];
+        [self writeOwnStore:d];
+    }
+}
+
 + (NSString *)exportFollowHistoryCSVPath {
     NSArray *h = [self followHistory];
     NSMutableString *csv = [NSMutableString stringWithString:@"\xEF\xBB\xBF时间,客户,wxid,跟进结果,备注,预约下次\n"];

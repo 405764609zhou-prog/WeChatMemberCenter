@@ -610,16 +610,30 @@ static BOOL sSnapNamesHydrated = NO;
 }
 
 + (NSDictionary *)recoveryStats {
+    return [self recoveryStatsForMonthOnly:NO];
+}
+
++ (NSDictionary *)recoveryStatsForMonthOnly:(BOOL)monthOnly {
     NSDate *now = [NSDate date];
     NSCalendar *cal = [WXRepCommon businessCalendar];
-    NSDate *cutoff = [cal dateByAddingUnit:NSCalendarUnitDay value:-30 toDate:now options:0];
+    NSDate *cutoff = nil;
+    if (monthOnly) {
+        NSDateComponents *comps = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth) fromDate:now];
+        comps.day = 1;
+        cutoff = [cal dateFromComponents:comps] ?: [cal dateByAddingUnit:NSCalendarUnitDay value:-30 toDate:now options:0];
+    } else {
+        cutoff = [cal dateByAddingUnit:NSCalendarUnitDay value:-30 toDate:now options:0];
+    }
     NSArray *history = [WXRepCommon followHistory];
     NSDictionary *db = [WXRepCommon readMainDatabase];
 
     NSMutableSet<NSString *> *followedCustomers = [NSMutableSet set];
     NSMutableSet<NSString *> *convertedCustomers = [NSMutableSet set];
+    NSMutableSet<NSString *> *awakenedSleepers = [NSMutableSet set];
     NSInteger convertedOrders = 0;
     NSInteger convertedMeters = 0;
+    double totalResponseDays = 0;
+    NSInteger responseSamples = 0;
     NSMutableSet<NSString *> *countedRecordKeys = [NSMutableSet set];
 
     for (id item in history) {
@@ -633,6 +647,22 @@ static BOOL sSnapNamesHydrated = NO;
 
         NSDictionary *bucket = [db[wxid] isKindOfClass:[NSDictionary class]] ? db[wxid] : nil;
         NSArray *recs = [bucket[@"records"] isKindOfClass:[NSArray class]] ? bucket[@"records"] : @[];
+        NSDate *lastPurchaseBeforeFollow = nil;
+        for (id rObj in recs) {
+            if (![rObj isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *r = rObj;
+            if ([r[@"reversed"] boolValue] || [r[@"meters"] integerValue] <= 0) continue;
+            NSDate *pDate = ([r[@"stamp"] isKindOfClass:[NSNumber class]] && [r[@"stamp"] doubleValue] > 0)
+                ? [NSDate dateWithTimeIntervalSince1970:[r[@"stamp"] doubleValue]]
+                : ([r[@"date"] isKindOfClass:[NSString class]] ? [WXRepCommon parseDate:r[@"date"]] : nil);
+            if (pDate && [pDate compare:fDate] == NSOrderedAscending) {
+                if (!lastPurchaseBeforeFollow || [pDate compare:lastPurchaseBeforeFollow] == NSOrderedDescending) {
+                    lastPurchaseBeforeFollow = pDate;
+                }
+            }
+        }
+        BOOL wasSleeping = lastPurchaseBeforeFollow && [WXRepCommon calendarDaysFrom:lastPurchaseBeforeFollow to:fDate] >= 25;
+
         for (id rObj in recs) {
             if (![rObj isKindOfClass:[NSDictionary class]]) continue;
             NSDictionary *r = rObj;
@@ -652,17 +682,25 @@ static BOOL sSnapNamesHydrated = NO;
                 if (![countedRecordKeys containsObject:rk]) {
                     [countedRecordKeys addObject:rk];
                     [convertedCustomers addObject:wxid];
+                    if (wasSleeping) [awakenedSleepers addObject:wxid];
                     convertedOrders++;
                     convertedMeters += m;
+                    totalResponseDays += (double)diff;
+                    responseSamples++;
                 }
             }
         }
     }
+    NSInteger avgOrderMeters = convertedOrders > 0 ? (NSInteger)llround((double)convertedMeters / (double)convertedOrders) : 0;
+    double avgDays = responseSamples > 0 ? (totalResponseDays / (double)responseSamples) : 0.0;
     return @{
         @"followedCount": @(followedCustomers.count),
         @"convertedCustomers": @(convertedCustomers.count),
         @"convertedOrders": @(convertedOrders),
-        @"convertedMeters": @(convertedMeters)
+        @"convertedMeters": @(convertedMeters),
+        @"avgOrderMeters": @(avgOrderMeters),
+        @"avgDays": @(avgDays),
+        @"awakenedSleepers": @(awakenedSleepers.count)
     };
 }
 

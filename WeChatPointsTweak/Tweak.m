@@ -393,10 +393,6 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
             UIViewController *topVC = [WXUIHelper topViewController];
             UIWindow *hostWin = topVC.viewIfLoaded.window ?: WXFindActiveWindow();
             if (wantBanner && hostWin) {
-                if (hasSavedArea) {
-                    // 老客已有地址：通知立刻回填到输入框不阻塞，顶部横幅仅作 15 秒便捷改地址入口
-                    finishNoticeAndNewMember();
-                }
                 UIView *oldBanner = [hostWin viewWithTag:90581];
                 if (oldBanner) {
                     if ([oldBanner isKindOfClass:[WXAddressPasteBanner class]] &&
@@ -452,7 +448,7 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                     if (bannerHandled) return;
                     bannerHandled = YES;
                     [b removeFromSuperview];
-                    if (!hasSavedArea) finishNoticeAndNewMember();
+                    finishNoticeAndNewMember();
                 };
                 banner.onPaste = ^(WXAddressPasteBanner *b) {
                     NSString *addr = [[UIPasteboard generalPasteboard].string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
@@ -1363,28 +1359,53 @@ __attribute__((constructor)) static void WXInit(void) {
                                                                        message:msg
                                                                 preferredStyle:UIAlertControllerStyleActionSheet];
         NSString *pfx = cfg.prefix.length ? cfg.prefix : @"#";
-        [sheet addAction:[UIAlertAction actionWithTitle:@"快捷记一笔（回填下单指令）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷下单", name]
-                                                                        message:[NSString stringWithFormat:@"输入米数，自动回填标准指令：%@下单120米\n（只回填进输入框，核对后你手动发送；也支持手动改 %@退货 / %@兑换）", pfx, pfx, pfx]
+        [sheet addAction:[UIAlertAction actionWithTitle:@"快捷记一笔（回填指令）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            NSString *guide = [NSString stringWithFormat:
+                @"只输数字默认下单（如 120 → %@下单120米）\n"
+                @"也可直接输入完整指令：\n"
+                @"• %@下单100　记采购米数并加积分\n"
+                @"• %@退货100　扣减米数并退积分\n"
+                @"• %@积分100　增减积分（负数为扣）\n"
+                @"• %@兑换200　扣除积分兑换礼品\n"
+                @"• %@推荐1　　记老客推荐奖励\n"
+                @"• %@查积分 / %@查米数 / %@查地址",
+                pfx, pfx, pfx, pfx, pfx, pfx, pfx, pfx, pfx];
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷记账", name]
+                                                                        message:guide
                                                                  preferredStyle:UIAlertControllerStyleAlert];
             [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-                tf.placeholder = @"采购米数，例如 120";
-                tf.keyboardType = UIKeyboardTypeNumberPad;
+                tf.placeholder = [NSString stringWithFormat:@"输数字默认下单，或输 %@退货100 等指令", pfx];
+                tf.keyboardType = UIKeyboardTypeDefault;
+                tf.clearButtonMode = UITextFieldViewModeWhileEditing;
             }];
             [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
                 tf.placeholder = @"可选备注，例如 雪纺白色（留空不填）";
+                tf.clearButtonMode = UITextFieldViewModeWhileEditing;
             }];
             [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
             [ac addAction:[UIAlertAction actionWithTitle:@"回填到输入框" style:UIAlertActionStyleDefault handler:^(UIAlertAction *b) {
                 NSString *raw = [ac.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-                NSInteger m = [raw integerValue];
-                if (m <= 0) return;
+                if (raw.length == 0) return;
                 NSString *noteStr = ac.textFields.count > 1
                     ? [ac.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
                     : @"";
+                NSString *baseCmd = nil;
+                NSCharacterSet *nonDigits = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+                if ([raw rangeOfCharacterFromSet:nonDigits].location == NSNotFound && [raw integerValue] > 0) {
+                    baseCmd = [NSString stringWithFormat:@"%@下单%ld米", pfx, (long)[raw integerValue]];
+                } else {
+                    if ([raw hasPrefix:@"＃"] && ![pfx isEqualToString:@"＃"]) {
+                        raw = [pfx stringByAppendingString:[raw substringFromIndex:1]];
+                    }
+                    if ([raw hasPrefix:pfx] || [raw hasPrefix:@"#"]) {
+                        baseCmd = raw;
+                    } else {
+                        baseCmd = [pfx stringByAppendingString:raw];
+                    }
+                }
                 NSString *cmd = noteStr.length > 0
-                    ? [NSString stringWithFormat:@"%@下单%ld米 %@", pfx, (long)m, noteStr]
-                    : [NSString stringWithFormat:@"%@下单%ld米", pfx, (long)m];
+                    ? [NSString stringWithFormat:@"%@ %@", baseCmd, noteStr]
+                    : baseCmd;
                 [WXInputHelper fillInputWithText:cmd];
             }]];
             dispatch_async(dispatch_get_main_queue(), ^{
