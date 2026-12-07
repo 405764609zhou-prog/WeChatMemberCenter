@@ -364,9 +364,9 @@ static BOOL sSnapNamesHydrated = NO;
             NSString *scheduled = schedules[wxid];
             NSDate *scheduledDate = [WXRepCommon dateFromDayKey:scheduled];
             NSString *lastPurchaseKey = c.lastPurchase ? [WXRepCommon dayKey:c.lastPurchase] : nil;
-            // 客户若在预约后又产生了新采购（采购日不早于预约日，或在最近一次跟进后又下单且在免打扰期），旧预约自动失效
+            // 客户若在预约后又产生了新采购（采购日晚于预约日，或在最近一次跟进后又下单且在免打扰期），旧预约自动失效
             BOOL supersededByPurchase = scheduledDate && lastPurchaseKey.length > 0 && scheduled.length > 0 &&
-                ([lastPurchaseKey compare:scheduled] != NSOrderedAscending ||
+                ([lastPurchaseKey compare:scheduled] == NSOrderedDescending ||
                  (followDay.length > 0 && [lastPurchaseKey compare:followDay] == NSOrderedDescending && c.daysSince < grace));
             c.scheduledFollowUp = supersededByPurchase ? nil : scheduledDate;
             BOOL dueAsScheduled = c.scheduledFollowUp && muteLeft == 0 &&

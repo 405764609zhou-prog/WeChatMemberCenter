@@ -1392,7 +1392,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:!passWin.isKeyWindow && topVC != nil && topVC != passWin.rootViewController && ![topVC.view isDescendantOfView:passWin]
         message:@"R2-C3: WXRepPassWindow became keyWindow or WXUIHelper.topViewController returned WXRepPassWindow"];
     [self check:[inputText isEqualToString:@"main-chat-draft"] && ![inputText isEqualToString:@"pass-window-decoy"]
-        message:@"R2-C3: WXInputHelper read from WXRepPassWindow instead of main window"];
+        message:[NSString stringWithFormat:@"R2-C3: WXInputHelper read from WXRepPassWindow instead of main window (got=%@ top=%@)",
+            inputText ?: @"<nil>", NSStringFromClass([topVC class])]];
 
     [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallSettingsNotification object:nil];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
