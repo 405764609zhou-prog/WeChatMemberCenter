@@ -72,10 +72,21 @@ static BOOL WXRepAIIsDeepSeek(NSURLComponents *endpoint) {
            (!endpoint.port || endpoint.port.integerValue == 443);
 }
 
+static BOOL WXRepAIIsGemini(NSURLComponents *endpoint) {
+    return [endpoint.scheme.lowercaseString isEqualToString:@"https"] &&
+           [endpoint.percentEncodedHost.lowercaseString isEqualToString:@"generativelanguage.googleapis.com"];
+}
+
 static NSString *WXRepAIModel(NSString *model, NSURLComponents *endpoint) {
     NSString *selected = WXRepAITrim(model);
+    if (WXRepAIIsGemini(endpoint) && [selected hasPrefix:@"models/"]) {
+        selected = WXRepAITrim([selected substringFromIndex:@"models/".length]);
+    }
     if (!selected.length && WXRepAIIsDeepSeek(endpoint)) {
         return WXRepDeepSeekModel;
+    }
+    if (!selected.length && WXRepAIIsGemini(endpoint)) {
+        return @"gemini-3.5-flash-lite";
     }
     return selected;
 }
@@ -93,6 +104,12 @@ static NSURLComponents *WXRepAICompatibleEndpoint(NSString *address, BOOL listMo
     if (!endpoint) return nil;
     NSString *path = endpoint.percentEncodedPath ?: @"";
     while ([path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
+    // Google Gemini OpenAI 兼容入口必须在 /v1beta/openai 下；若用户只填了根域名或 /v1beta 自动补全，避免 404
+    if (WXRepAIIsGemini(endpoint) && [path rangeOfString:@"/openai" options:NSCaseInsensitiveSearch].location == NSNotFound) {
+        if (!path.length || [path isEqualToString:@"/v1"] || [path isEqualToString:@"/v1beta"]) {
+            path = @"/v1beta/openai";
+        }
+    }
     NSString *suffix = @"/chat/completions";
     if (listModels) {
         if ([path hasSuffix:suffix]) path = [path substringToIndex:path.length - suffix.length];
@@ -403,11 +420,11 @@ static NSInteger WXRepAIProvider(NSDictionary *settings) {
           @"registerURL": @"https://platform.moonshot.cn",
           @"steps": @"1. 打开 platform.moonshot.cn 手机号注册并实名；\n2. 进控制台「API Key 管理」→ 新建并复制密钥；\n3. 回来粘贴进 API Key → 点测试连通性 → 右上角保存。",
           @"tip": @"注册地址：https://platform.moonshot.cn\n新人实名送测试券（3个月有效），在「API Key 管理」创建 Key。"},
-        @{@"group": @"海外接口·免费", @"name": @"Google Gemini-免费", @"tag": @"日常免费层级",
-          @"baseURL": @"https://generativelanguage.googleapis.com/v1beta/openai", @"model": @"gemini-2.5-flash",
+        @{@"group": @"海外接口·免费", @"name": @"Google Gemini-免费", @"tag": @"免费快速 · 推荐",
+          @"baseURL": @"https://generativelanguage.googleapis.com/v1beta/openai", @"model": @"gemini-3.5-flash-lite",
           @"registerURL": @"https://aistudio.google.com/apikey",
-          @"steps": @"1. 需手机可访问 Google，打开 aistudio.google.com/apikey 登录；\n2. 点「Create API key」生成并复制密钥（无需绑卡）；\n3. 回来粘贴进 API Key → 点测试连通性 → 右上角保存。",
-          @"tip": @"申请地址：https://aistudio.google.com/apikey\n日常免费使用无需绑卡（需设备可访问外网）。"},
+          @"steps": @"1. 需手机可访问 Google，打开 aistudio.google.com/apikey 登录；\n2. 点「Create API key」生成并复制密钥（无需绑卡）；\n3. 回来粘贴进 API Key → 点测试连通性 → 右上角保存。\n注：老模型 gemini-2.5-flash 已废弃会报 404，推荐用 gemini-3.5-flash-lite 或 gemini-3.8-flash。",
+          @"tip": @"申请地址：https://aistudio.google.com/apikey\n日常免费使用无需绑卡（需设备可访问外网）。推荐模型：gemini-3.5-flash-lite（快）或 gemini-3.8-flash（更聪明）。"},
         @{@"group": @"海外接口·免费", @"name": @"OpenRouter-免费聚合", @"tag": @":free 免费模型",
           @"baseURL": @"https://openrouter.ai/api/v1", @"model": @"openrouter/free",
           @"registerURL": @"https://openrouter.ai/keys",
@@ -599,20 +616,13 @@ static BOOL WXRepAIFreshCacheEntry(NSDictionary *entry, NSTimeInterval now) {
 }
 
 + (NSString *)defaultRoleName {
-    return @"布料档口老友顾问（全能破冰版）";
+    return @"实诚档口老板（简短直接）";
 }
 
 + (NSString *)defaultRoleFocus {
-    return @"【角色人设】深耕布料批发的靠谱档口老朋友兼面料顾问，懂克重、手感、垂感、缩水、色牢度、缸差与打版排期，说话像老板微信随手发消息，自然松弛有烟火气。\n"
-           @"【情绪基调】真诚、熟络、不卑不亢、不端着也不低声下气；绝对禁用“您好”“随时跟我说”“很高兴为您服务”“如有疑问”“请问有什么可以帮您”等机器人客服套话。\n"
-           @"【分阶段破冰打法】\n"
-           @"1）刚进货期/新客待回访：绝不催补货！从到货包装、上手手感、裁剪缩水顺不顺破冰，帮客户避坑；\n"
-           @"2）新客回访：轻问首单成衣或打样反馈，留一个“顺/挺好”就能回的轻松台阶；\n"
-           @"3）临近补货：借“新缸刚出/留样/近期走量快”自然搭话，不直接逼单；\n"
-           @"4）已到周期（该跟进）：轻松探问是不是换季换款了，或顺嘴聊一句近期热门克重/肌理看对不对路；\n"
-           @"5）沉睡老客：像久未联系的老熟人拉家常，绝不质问“怎么好久没拿货”，聊聊淡旺季节奏或新季色卡，零压力重启对话；\n"
-           @"6）观察中/活跃：日常混脸熟，随手分享一个实用小提醒或档口上新动态，让对方觉得贴心不烦；\n"
-           @"7）上次跟进未果：必须彻底换新切入点，绝不复读上一轮问法。";
+    return @"【我的身份】做布料/面料批发的实诚档口老板，平时和客户像老朋友微信聊天，不端架子、不写长篇大论。\n"
+           @"【说话习惯】简短利落、真诚实在，一次只说 1～2 句自然口语，留一个好回复的小问题；不硬推销、不催单。\n"
+           @"【忌讳词】绝对不说“您好”“随时跟我说”“很高兴为您服务”“如有疑问”“宝子”“亲”等客服套话。";
 }
 
 + (NSString *)lastErrorMessage {
@@ -671,14 +681,14 @@ static NSArray<NSString *> *WXRepAIVariationAngles(void) {
     NSString *focus = WXRepAITrim(store[@"draftRoleFocus"]);
     if (!focus.length) focus = [self defaultRoleFocus];
     return [NSString stringWithFormat:
-        @"【你的身份】%@\n"
-        "【人设、情绪与各阶段策略】\n%@\n"
-        "【本次口吻与情绪要求】%@\n"
-        "【微信真人说话铁律（必须严格遵守）】\n"
-        "1. 写出来必须像老板本人用手机打字给熟人发微信，自然口语、有呼吸感，可分成 2 句短句（用空格或自然停顿衔接），禁止使用 1.2.3. 列表、引号或书面长句。\n"
-        "2. 称呼规范：如需称呼，请在合适位置原样保留占位符 {称呼}（例如「{称呼}，最近...」或「对了我刚想到，{称呼}你那边...」），绝不要写「{称呼}您好」，也绝不要编造手机号、微信号或公司全称。\n"
-        "3. 禁用词黑名单：严禁出现「您好」「随时跟我说」「很高兴为您服务」「如有疑问」「请问有什么可以帮您」「祝您生意兴隆」「宝子」「亲」等客服腔或 AI 套话！\n"
-        "4. 真实边界：绝不编造折扣、具体单价、到货时间或库存数字；只基于提供的脱敏客户阶段与跟进摘要写内容。",
+        @"【我的身份】%@\n"
+        "【说话风格与要求】\n%@\n"
+        "【本次口吻】%@\n"
+        "【微信真人说话底线】\n"
+        "1. 像老板本人手机打字发微信，自然口语 1～2 句短句，禁止 1.2.3. 列表、引号或书面长句。\n"
+        "2. 如需称呼，请原样保留占位符 {称呼}（如「{称呼}，最近...」），不要写「{称呼}您好」，绝不编造手机号、微信号或公司名。\n"
+        "3. 严禁客服腔与 AI 套话（如您好、随时联系我、很高兴为您服务、祝您生意兴隆、亲、宝子）。\n"
+        "4. 严格按用户提供的客户阶段破冰策略来写，绝不编造折扣、单价、到货时间或库存数字。",
         role, focus, WXRepAIToneEmotionGuide([self aiTone])];
 }
 
@@ -887,6 +897,10 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
         @"stream": @NO,
         @"max_tokens": @800
     } mutableCopy];
+    if (WXRepAIIsGemini(endpoint) &&
+        ([selected hasPrefix:@"gemini-3"] || [selected hasPrefix:@"gemini-4"] || [selected hasPrefix:@"gemini-2.5"])) {
+        body[@"reasoning_effort"] = @"low";
+    }
     [self requestJSON:endpoint.URL method:@"POST" secret:key body:body timeout:18.0
            completion:^(id result, NSString *error) {
         if (!completion) return;
@@ -1041,7 +1055,9 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
 
 + (void)fetchModelsWithBaseURL:(NSString *)url key:(NSString *)key
                     completion:(void (^)(NSArray<NSString *> *models, NSString *err))completion {
-    NSURL *endpoint = WXRepAICompatibleEndpoint(url, YES).URL;
+    NSURLComponents *endpointComp = WXRepAICompatibleEndpoint(url, YES);
+    BOOL isGemini = WXRepAIIsGemini(endpointComp);
+    NSURL *endpoint = endpointComp.URL;
     [self requestJSON:endpoint method:@"GET" secret:key body:nil timeout:18.0
            completion:^(id result, NSString *error) {
         if (!completion) return;
@@ -1051,6 +1067,9 @@ static NSString *WXRepAISanitizeDraft(NSString *raw) {
         NSMutableOrderedSet<NSString *> *ids = [NSMutableOrderedSet orderedSet];
         for (id item in (NSArray *)list) {
             NSString *modelID = [item isKindOfClass:[NSString class]] ? item : WXRepAIStr(WXRepAIDict(item)[@"id"]);
+            if (isGemini && [modelID hasPrefix:@"models/"]) {
+                modelID = [modelID substringFromIndex:@"models/".length];
+            }
             if (modelID.length) [ids addObject:modelID];
         }
         completion(ids.count ? ids.array : nil, ids.count ? nil : @"模型列表为空");

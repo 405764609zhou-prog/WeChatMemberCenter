@@ -272,13 +272,19 @@ static BOOL sSnapNamesHydrated = NO;
                 verdict = [NSString stringWithFormat:@"刚进货 %ld 天 < 免打扰 %ld 天 → 不提醒",
                            (long)c.daysSince, (long)grace];
             } else if (c.purchaseCount == 1) {
-                [why addObject:@"新客：只有 1 个采购日，没有周期可算"];
-                if (c.daysSince >= visit) {
+                [why addObject:@"新客：只有 1 个采购日（3 天回访 · 15 天促二单 · 30 天沉睡）"];
+                if (c.daysSince >= 30) {
+                    c.state = WXRepStateSleeping;
+                    verdict = [NSString stringWithFormat:@"新客首单后已 %ld 天未复购（≥ 30 天）→ 沉睡唤醒", (long)c.daysSince];
+                } else if (c.daysSince >= 15) {
+                    c.state = WXRepStateDue;
+                    verdict = [NSString stringWithFormat:@"新客首单后已 %ld 天未复购（≥ 15 天）→ 促二单跟进", (long)c.daysSince];
+                } else if (c.daysSince >= visit) {
                     c.state = WXRepStateNewVisit;
-                    verdict = [NSString stringWithFormat:@"距上次 %ld 天 ≥ 回访 %ld 天 → 新客回访",
+                    verdict = [NSString stringWithFormat:@"距首单 %ld 天 ≥ 回访 %ld 天 → 新客回访",
                                (long)c.daysSince, (long)visit];
                 } else {
-                    verdict = [NSString stringWithFormat:@"距上次 %ld 天 < 回访 %ld 天 → 不提醒",
+                    verdict = [NSString stringWithFormat:@"距首单 %ld 天 < 回访 %ld 天 → 不提醒",
                                (long)c.daysSince, (long)visit];
                 }
             } else if (!c.cycleTrusted) {
@@ -286,7 +292,7 @@ static BOOL sSnapNamesHydrated = NO;
                 if (singleGap >= (double)minCyc) {
                     double effAdvance = MIN((double)advance, MAX(1.0, singleGap / 2.0));
                     double nearStart = MAX((double)grace, singleGap - effAdvance);
-                    double sleepAt = singleGap * sleepM;
+                    double sleepAt = MAX(singleGap * sleepM, singleGap + 10.0);
                     [why addObject:[NSString stringWithFormat:@"周期尚未稳定（仅 1 个有效间隔 %.0f 天 · 提前 %.0f 天 · 临近线第 %.0f 天）",
                                     singleGap, effAdvance, nearStart]];
                     if ((double)c.daysSince < nearStart) {
@@ -306,13 +312,19 @@ static BOOL sSnapNamesHydrated = NO;
                                    (long)c.daysSince, sleepAt];
                     }
                 } else {
-                    double fallbackWindow = (double)MAX(grace, MAX(visit, minCyc));
-                    double fallbackSleep = fallbackWindow * sleepM;
-                    [why addObject:[NSString stringWithFormat:@"周期不可信（有效间隔不足或 < %ld 天 · 兜底观察期 %.0f 天）",
-                                    (long)minCyc, fallbackWindow]];
-                    if ((double)c.daysSince < fallbackWindow) {
-                        verdict = [NSString stringWithFormat:@"周期不可信，观察中（距上次 %ld 天 < %.0f 天）→ 不提醒",
-                                   (long)c.daysSince, fallbackWindow];
+                    // 连日打样+大货等无有效间隔场景：按常规 15 天复购周期兜底，不再误判为 11 天沉睡
+                    double fallbackWindow = MAX(15.0, (double)MAX(grace, MAX(visit, minCyc)));
+                    double fallbackNear = MAX((double)grace, fallbackWindow - MIN((double)advance, fallbackWindow / 2.0));
+                    double fallbackSleep = MAX(fallbackWindow * sleepM, fallbackWindow + 10.0);
+                    [why addObject:[NSString stringWithFormat:@"周期未固定（有效间隔不足 · 按常规 %.0f 天周期兜底，%.0f 天沉睡）",
+                                    fallbackWindow, fallbackSleep]];
+                    if ((double)c.daysSince < fallbackNear) {
+                        verdict = [NSString stringWithFormat:@"周期观察中（距上次 %ld 天 < 临近线 %.0f 天）→ 不提醒",
+                                   (long)c.daysSince, fallbackNear];
+                    } else if ((double)c.daysSince < fallbackWindow) {
+                        c.state = WXRepStateNear;
+                        verdict = [NSString stringWithFormat:@"周期观察中（距上次 %ld 天 ≥ 临近线 %.0f 天）→ 临近铺垫",
+                                   (long)c.daysSince, fallbackNear];
                     } else if ((double)c.daysSince < fallbackSleep) {
                         c.state = WXRepStateDue;
                         verdict = [NSString stringWithFormat:@"周期未固定但已满 %.0f 天未补货（距上次 %ld 天）→ 该跟进",
@@ -326,9 +338,9 @@ static BOOL sSnapNamesHydrated = NO;
             } else {
                 double effAdvance = MIN((double)advance, MAX(1.0, cycle / 2.0));
                 double nearStart = MAX((double)grace, cycle - effAdvance);
-                double sleepAt   = cycle * sleepM;
-                [why addObject:[NSString stringWithFormat:@"%@周期 %.0f 天 · 提前 %.0f 天 · 临近线第 %.0f 天",
-                                manual > 0 ? @"手动" : @"可信", cycle, effAdvance, nearStart]];
+                double sleepAt   = MAX(cycle * sleepM, cycle + 10.0);
+                [why addObject:[NSString stringWithFormat:@"%@周期 %.0f 天 · 提前 %.0f 天 · 临近线第 %.0f 天 · 沉睡第 %.0f 天",
+                                manual > 0 ? @"手动" : @"可信", cycle, effAdvance, nearStart, sleepAt]];
                 if ((double)c.daysSince < nearStart) {
                     verdict = [NSString stringWithFormat:@"距上次 %ld 天 < 临近线 %.0f 天 → 不打扰",
                                (long)c.daysSince, nearStart];
@@ -347,8 +359,16 @@ static BOOL sSnapNamesHydrated = NO;
                 }
             }
 
+            NSString *followDay = followed[wxid];
+            NSDate *lastFollowed = [WXRepCommon dateFromDayKey:followDay];
             NSString *scheduled = schedules[wxid];
-            c.scheduledFollowUp = [WXRepCommon dateFromDayKey:scheduled];
+            NSDate *scheduledDate = [WXRepCommon dateFromDayKey:scheduled];
+            NSString *lastPurchaseKey = c.lastPurchase ? [WXRepCommon dayKey:c.lastPurchase] : nil;
+            // 客户若在预约后又产生了新采购（采购日不早于预约日，或在最近一次跟进后又下单且在免打扰期），旧预约自动失效
+            BOOL supersededByPurchase = scheduledDate && lastPurchaseKey.length > 0 && scheduled.length > 0 &&
+                ([lastPurchaseKey compare:scheduled] != NSOrderedAscending ||
+                 (followDay.length > 0 && [lastPurchaseKey compare:followDay] == NSOrderedDescending && c.daysSince < grace));
+            c.scheduledFollowUp = supersededByPurchase ? nil : scheduledDate;
             BOOL dueAsScheduled = c.scheduledFollowUp && muteLeft == 0 &&
                 [c.scheduledFollowUp compare:now] != NSOrderedDescending;
             if (dueAsScheduled) {
@@ -357,17 +377,20 @@ static BOOL sSnapNamesHydrated = NO;
             } else if (c.scheduledFollowUp) {
                 [recentlyHandled addObject:wxid];
                 [why addObject:[NSString stringWithFormat:@"已安排 %@ 跟进", [WXRepCommon shortDate:c.scheduledFollowUp]]];
+            } else if (supersededByPurchase) {
+                [why addObject:@"客户已重新下单，旧预约自动作废"];
             }
             [why addObject:verdict];
-            NSString *followDay = followed[wxid];
-            NSDate *lastFollowed = [WXRepCommon dateFromDayKey:followDay];
             if (!dueAsScheduled && lastFollowed && c.state != WXRepStateActive) {
                 NSInteger sinceFollowed = [WXRepCommon calendarDaysFrom:lastFollowed to:now];
-                BOOL newCustomerAlreadyVisited = c.state == WXRepStateNewVisit && c.lastPurchase
-                    && [lastFollowed compare:c.lastPurchase] == NSOrderedDescending;
-                if (newCustomerAlreadyVisited || sinceFollowed < 3) {
+                BOOL newCustomerAlreadyVisited = c.state == WXRepStateNewVisit && lastPurchaseKey.length > 0 && followDay.length > 0
+                    && [followDay compare:lastPurchaseKey] != NSOrderedAscending;
+                NSInteger cooldownDays = (c.state == WXRepStateSleeping) ? 14 : 5;
+                if (newCustomerAlreadyVisited || sinceFollowed < cooldownDays) {
                     [recentlyHandled addObject:wxid];
-                    [why addObject:newCustomerAlreadyVisited ? @"本次拿货后已回访" : @"近 3 天内已跟进，暂缓提醒"];
+                    [why addObject:newCustomerAlreadyVisited
+                        ? @"本次拿货后已回访（满 15 天未复购将再次提醒）"
+                        : [NSString stringWithFormat:@"近 %ld 天内已跟进，暂缓提醒", (long)cooldownDays]];
                 }
             }
             c.basis = [why componentsJoinedByString:@"\n"];

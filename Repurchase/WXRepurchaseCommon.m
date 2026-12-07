@@ -271,7 +271,7 @@ static double WXRepNumSetting(NSString *key, double def) {
     return def;
 }
 
-+ (NSInteger)advanceDays     { NSInteger v = (NSInteger)WXRepNumSetting(@"advanceDays", 7);   return v < 1 ? 1 : (v > 60 ? 60 : v); }
++ (NSInteger)advanceDays     { NSInteger v = (NSInteger)WXRepNumSetting(@"advanceDays", 3);   return v < 1 ? 1 : (v > 60 ? 60 : v); }
 + (NSInteger)newVisitDays    { NSInteger v = (NSInteger)WXRepNumSetting(@"newVisitDays", 3);  return v < 1 ? 1 : (v > 30 ? 30 : v); }
 + (double)sleepMultiplier    { double v = WXRepNumSetting(@"sleepMultiplier", 1.5);          return v < 1.1 ? 1.1 : (v > 5 ? 5 : v); }
 + (NSInteger)graceDays       { NSInteger v = (NSInteger)WXRepNumSetting(@"graceDays", 3);     return v < 1 ? 1 : (v > 30 ? 30 : v); }

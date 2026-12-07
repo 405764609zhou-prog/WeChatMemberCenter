@@ -18,9 +18,13 @@
 + (UIColor *)ink2;          // 次文字
 + (UIColor *)ink3;          // 弱化文字
 + (UIColor *)line;          // 分隔线
-+ (UIColor *)accent;        // 主色（v1.4.0 沉稳青绿 #1F6F5C）
-+ (UIColor *)accentDeep;    // 主色深（渐变用 #175548）
-+ (UIColor *)accentSoft;    // 主色浅底
++ (UIColor *)accent;        // 提醒强调色（橙红 #F26A3D，用于角标与警示）
++ (UIColor *)accentDeep;    // 提醒色深
++ (UIColor *)accentSoft;    // 提醒色浅底
++ (UIColor *)brand;         // 全局统一品牌主色（深翡翠绿 #145848）
++ (UIColor *)brandDeep;     // 品牌深色
++ (UIColor *)brandSoft;     // 品牌浅底
++ (UIImage *)badgeIcon:(NSString *)symbol tint:(UIColor *)tint;
 + (UIColor *)cta;           // v1.4.0 行动橙 #E8834A（唯一关键 CTA）
 + (UIColor *)ctaDeep;       // v1.4.0 行动橙深（渐变用）
 + (UIColor *)stateColor:(WXRepState)s;

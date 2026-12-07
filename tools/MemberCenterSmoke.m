@@ -1281,6 +1281,36 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:[lock verifyBackupCode:@"abcd efgh 2345"] && [lock verifyBackupCode:@"ABCDEFGH2345"]
         message:@"R3: WXAppLock backup code normalization failed"];
     [lock removePassword];
+
+    // R4: Repurchase calibration (7-15d cycle, 3-stage new customer funnel, Gemini preset)
+    BOOL geminiUpgraded = NO;
+    for (NSDictionary *p in [WXRepAIService presetTemplates]) {
+        if ([p[@"name"] containsString:@"Gemini"]) {
+            geminiUpgraded = [p[@"model"] isEqualToString:@"gemini-3.5-flash-lite"];
+            break;
+        }
+    }
+    [self check:[WXRepCommon advanceDays] == 3 && geminiUpgraded
+        message:@"R4: Default advanceDays or Gemini preset model was not updated"];
+
+    NSString *new18Wxid = @"fixture-r4-new18";
+    NSString *sampleBulkWxid = @"fixture-r4-sample-bulk";
+    NSCalendar *r4Cal = [WXRepCommon businessCalendar];
+    NSDate *d18 = [r4Cal dateByAddingUnit:NSCalendarUnitDay value:-18 toDate:[NSDate date] options:0];
+    NSDate *d12 = [r4Cal dateByAddingUnit:NSCalendarUnitDay value:-12 toDate:[NSDate date] options:0];
+    NSDate *d11 = [r4Cal dateByAddingUnit:NSCalendarUnitDay value:-11 toDate:[NSDate date] options:0];
+    [store addDelta:50 meters:50 forWxid:new18Wxid note:@"首单" raw:@"r4-new18" kind:WXMemberPurchaseKind error:NULL];
+    [self backdateRecordsForWxid:new18Wxid datesByRaw:@{@"r4-new18": d18} store:store];
+    [store addDelta:5 meters:5 forWxid:sampleBulkWxid note:@"打样" raw:@"r4-sb-1" kind:WXMemberPurchaseKind error:NULL];
+    [store addDelta:100 meters:100 forWxid:sampleBulkWxid note:@"大货" raw:@"r4-sb-2" kind:WXMemberPurchaseKind error:NULL];
+    [self backdateRecordsForWxid:sampleBulkWxid datesByRaw:@{@"r4-sb-1": d12, @"r4-sb-2": d11} store:store];
+    WXRepCustomer *cNew18 = [WXRepurchaseEngine customerForWxid:new18Wxid];
+    WXRepCustomer *cSampleBulk = [WXRepurchaseEngine customerForWxid:sampleBulkWxid];
+    [self check:cNew18 && cNew18.state == WXRepStateDue && cSampleBulk && cSampleBulk.state != WXRepStateSleeping
+        message:@"R4: New customer 15d push or sample+bulk 15d fallback failed"];
+    [store deleteWxid:new18Wxid];
+    [store deleteWxid:sampleBulkWxid];
+    [WXRepurchaseEngine invalidate];
 }
 
 - (void)verifyR2SafeAreaHeaders:(UINavigationController *)navigation {

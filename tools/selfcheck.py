@@ -275,8 +275,8 @@ if ("WXStartRepurchaseModule();" not in entry or "constructor" in tw
 oks.append("单动态库：统一启动、统一包目标、复购与会员共同链接")
 
 # ---------- 6. 定稿参数核对 ----------
-if not re.search(r'advanceDays"\s*,\s*7\s*\)', common):
-    errors.append("提前提醒天数默认值不是 7（用户拍板）")
+if not re.search(r'advanceDays"\s*,\s*3\s*\)', common):
+    errors.append("提前提醒天数默认值不是 3（适配 7-15 天复购节奏）")
 if not re.search(r'newVisitDays"\s*,\s*3\s*\)', common):
     errors.append("新客回访天数默认值不是 3（用户拍板 3~4 天）")
 if not re.search(r'sleepMultiplier"\s*,\s*1\.5\s*\)', common):

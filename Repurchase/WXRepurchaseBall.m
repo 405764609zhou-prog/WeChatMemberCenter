@@ -33,7 +33,7 @@ NSString * const WXRepFollowChangedNotification = @"WXRepFollowChangedNotificati
 static NSString * const kDockSide   = @"rep.ball.dockSide";   // 0 左 1 右
 static NSString * const kDockY      = @"rep.ball.dockY";
 static NSString * const kDockYRatio = @"rep.ball.dockYRatio";
-static CGFloat    const kBallSize   = 56.0;
+static CGFloat    const kBallSize   = 48.0;
 
 // v1.1.5 缩边：只露一条细边（约 12pt），自动收起延时 3 秒（用户反馈 5 秒太长）。
 // 注意：收起只改 center，把球心移到屏幕外，让球的一部分留在屏内可见可点。
@@ -152,8 +152,9 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 @end
 
 @interface WXRepBallView : UIView
+@property (nonatomic, strong) UIVisualEffectView *blurView;
+@property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *numLabel;
-// v1.4.1 回退到 v1.3.0 二元着色：有/无待跟进，避免每次刷新重建渐变层
 @property (nonatomic, assign) BOOL highlighted;
 @end
 
@@ -161,39 +162,59 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if (self = [super initWithFrame:frame]) {
         self.backgroundColor = [UIColor clearColor];
-        self.layer.cornerRadius = kBallSize / 2.0;
+        self.clipsToBounds = NO;
         self.layer.shadowColor = [UIColor blackColor].CGColor;
-        self.layer.shadowOpacity = 0.26;
-        self.layer.shadowRadius = 8;
-        self.layer.shadowOffset = CGSizeMake(0, 3);
-        self.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55].CGColor;
-        self.layer.borderWidth = 1.0;
+        self.layer.shadowOpacity = 0.18;
+        self.layer.shadowRadius = 10;
+        self.layer.shadowOffset = CGSizeMake(0, 4);
         self.alpha = 0.96;
 
-        // 只显示数字：整球居中、大字号，不再放客户名
-        _numLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, kBallSize, kBallSize)];
+        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
+        _blurView = [[UIVisualEffectView alloc] initWithEffect:blur];
+        _blurView.frame = CGRectMake(0, 0, kBallSize, kBallSize);
+        _blurView.layer.cornerRadius = kBallSize / 2.0;
+        _blurView.clipsToBounds = YES;
+        _blurView.layer.borderWidth = 1.2;
+        _blurView.layer.borderColor = [[WXRepTheme brand] colorWithAlphaComponent:0.32].CGColor;
+        _blurView.userInteractionEnabled = NO;
+        [self addSubview:_blurView];
+
+        UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold];
+        _iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"sparkles" withConfiguration:sym]];
+        _iconView.contentMode = UIViewContentModeCenter;
+        _iconView.tintColor = [WXRepTheme brand];
+        _iconView.frame = CGRectMake(0, 0, kBallSize, kBallSize);
+        [self addSubview:_iconView];
+
+        // 右上角精致数字角标（有待跟进时亮橙红显示，为 0 时隐藏，画面干净轻盈）
+        _numLabel = [[UILabel alloc] initWithFrame:CGRectMake(kBallSize - 17, -4, 21, 20)];
         _numLabel.textAlignment = NSTextAlignmentCenter;
         _numLabel.textColor = [UIColor whiteColor];
-        _numLabel.font = [WXRepTheme f26b];
+        _numLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightBold];
+        _numLabel.backgroundColor = [WXRepTheme accent];
+        _numLabel.layer.cornerRadius = 10;
+        _numLabel.clipsToBounds = YES;
+        _numLabel.layer.borderColor = [UIColor whiteColor].CGColor;
+        _numLabel.layer.borderWidth = 1.2;
         _numLabel.text = @"0";
+        _numLabel.hidden = YES;
         [self addSubview:_numLabel];
 
-        [WXRepTheme applyGradientToBall:self
-                                   from:[WXRepTheme accent]
-                                     to:[WXRepTheme accentDeep]];
-        _highlighted = YES;   // 初始渐变即「有待跟进」色，refresh 按状态差异决定是否换色
+        _highlighted = NO;
     }
     return self;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    // 只有尺寸真的变化才改 frame：在 layoutSubviews 里反复设置 frame/layer.frame
-    // 会持续触发下一轮 layout，占满主线程造成界面卡顿。
-    if (!CGRectEqualToRect(_numLabel.frame, self.bounds)) _numLabel.frame = self.bounds;
-    for (CALayer *l in self.layer.sublayers) {
-        if ([l isKindOfClass:[CAGradientLayer class]] &&
-            !CGRectEqualToRect(l.frame, self.bounds)) l.frame = self.bounds;
+    if (!CGRectEqualToRect(_blurView.frame, self.bounds)) {
+        _blurView.frame = self.bounds;
+        _blurView.layer.cornerRadius = self.bounds.size.width / 2.0;
     }
+    if (!CGRectEqualToRect(_iconView.frame, self.bounds)) _iconView.frame = self.bounds;
+    CGSize badgeFit = [_numLabel sizeThatFits:CGSizeMake(44, 20)];
+    CGFloat bw = MAX(20.0, ceil(badgeFit.width) + 10.0);
+    CGRect badgeFrame = CGRectMake(self.bounds.size.width - bw + 3.0, -4.0, bw, 20.0);
+    if (!CGRectEqualToRect(_numLabel.frame, badgeFrame)) _numLabel.frame = badgeFrame;
 }
 @end
 
@@ -306,12 +327,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)];
         UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onDoubleTap)];
         doubleTap.numberOfTapsRequired = 2;
-        UITapGestureRecognizer *tripleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTripleTap)];
-        tripleTap.numberOfTapsRequired = 3;
-        [doubleTap requireGestureRecognizerToFail:tripleTap];
         [tap requireGestureRecognizerToFail:doubleTap];
-        [tap requireGestureRecognizerToFail:tripleTap];
-        [ball addGestureRecognizer:tripleTap];
         [ball addGestureRecognizer:doubleTap];
         [ball addGestureRecognizer:tap];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLongPress:)];
@@ -373,7 +389,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     }
     CGFloat w = bounds.size.width;
     y = MIN(MAX(y, kBallSize / 2 + 24), h - kBallSize / 2 - 24);
-    CGFloat x = (side == 0) ? (kBallSize / 2 + 2) : (w - kBallSize / 2 - 2);
+    CGFloat x = (side == 0) ? (kBallSize / 2 + 6) : (w - kBallSize / 2 - 6);
     return CGPointMake(x, y);
 }
 
@@ -391,7 +407,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         x = (side == 0) ? (kCollapseReveal - kBallSize / 2.0)
                         : (w - kCollapseReveal + kBallSize / 2.0);
     } else {
-        x = (side == 0) ? (kBallSize / 2 + 2) : (w - kBallSize / 2 - 2);
+        x = (side == 0) ? (kBallSize / 2 + 6) : (w - kBallSize / 2 - 6);
     }
     CGPoint target = CGPointMake(x, y);
     if (fabs(self.ball.center.x - target.x) > 0.5 || fabs(self.ball.center.y - target.y) > 0.5) {
@@ -419,25 +435,20 @@ static UIWindowScene *WXRepFindWindowScene(void) {
                 return;
             }
             NSInteger n = (NSInteger)[WXRepurchaseEngine todayList].count;
-            self.ball.numLabel.text = [NSString stringWithFormat:@"%ld", (long)n];
-            // v1.4.1 回退：v1.3.0 的二元着色（有=橙红 / 无=灰），只在翻转时换渐变
+            self.ball.numLabel.text = n > 99 ? @"99+" : [NSString stringWithFormat:@"%ld", (long)n];
+            self.ball.numLabel.hidden = (n <= 0);
             BOOL hi = (n > 0);
             if (self.ball.highlighted != hi) {
                 self.ball.highlighted = hi;
-                if (hi) {
-                    [WXRepTheme applyGradientToBall:self.ball
-                                               from:[WXRepTheme accent]
-                                                 to:[WXRepTheme accentDeep]];
-                } else {
-                    [WXRepTheme applyGradientToBall:self.ball
-                                               from:[WXRepTheme ink3]
-                                                 to:[WXRepTheme ink2]];
-                }
+                self.ball.iconView.tintColor = hi ? [WXRepTheme brand] : [WXRepTheme ink2];
+                self.ball.blurView.layer.borderColor = [(hi ? [WXRepTheme brand] : [WXRepTheme ink3]) colorWithAlphaComponent:(hi ? 0.36 : 0.25)].CGColor;
             }
+            [self.ball setNeedsLayout];
             // 开关被关掉时立即恢复展开态（否则收起的球会一直半藏在屏外）
             if (![WXRepCommon autoCollapseEnabled] && self.collapsed) {
                 self.collapsed = NO;
                 self.ball.center = [self dockedCenter];
+                self.ball.alpha = 0.96;
             }
             self.ball.hidden = (![WXRepCommon ballEnabled] || self.panel != nil);
         });
@@ -459,6 +470,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
                 // 收起态只露细边，拖动即唤回：先瞬间归位到停靠位再跟随手指
                 self.collapsed = NO;
                 self.ball.center = [self dockedCenter];
+                self.ball.alpha = 0.96;
             }
             self.panStart = self.ball.center;
             self.panTouchStart = [g locationInView:self.rootView];
@@ -505,11 +517,13 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     CGFloat w = self.rootView.bounds.size.width;
     CGFloat h = self.rootView.bounds.size.height;
     NSInteger side = (self.ball.center.x < w / 2.0) ? 0 : 1;
-    CGFloat x = (side == 0) ? (kBallSize / 2 + 2) : (w - kBallSize / 2 - 2);
+    CGFloat x = (side == 0) ? (kBallSize / 2 + 6) : (w - kBallSize / 2 - 6);
     CGFloat y = self.ball.center.y;
-    [UIView animateWithDuration:0.22 animations:^{
+    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.4 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.ball.center = CGPointMake(x, y);
-    }];
+        self.ball.alpha = 0.96;
+    } completion:nil];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud setInteger:side forKey:kDockSide];
     [ud setDouble:y forKey:kDockY];
@@ -597,6 +611,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         [[NSUserDefaults standardUserDefaults] setInteger:side forKey:kDockSide];
         [UIView animateWithDuration:0.25 animations:^{
             self.ball.center = CGPointMake(x, self.ball.center.y);
+            self.ball.alpha = 0.72;
         }];
     } @catch (NSException *e) { NSLog(@"[Repurchase] collapse exception: %@", e.reason); }
 }
@@ -607,9 +622,10 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     @try {
         self.collapsed = NO;
         CGPoint target = [self dockedCenter];
-        [UIView animateWithDuration:0.25 animations:^{
+        [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.80 initialSpringVelocity:0.3 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.ball.center = target;
-        }];
+            self.ball.alpha = 0.96;
+        } completion:nil];
         [self scheduleCollapse];
     } @catch (NSException *e) { NSLog(@"[Repurchase] expand exception: %@", e.reason); }
 }
@@ -617,10 +633,11 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 - (void)onTap {
     @try {
         if (self.collapsed) {
-            // 收起态点细边：只唤回，不展开今日列表（避免误触）
+            // 收起态点细边：只唤回，不展开列表（避免误触）
             [self expandBall];
             return;
         }
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
         [self cancelCollapse];
         [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallTappedNotification object:nil];
         // v1.1.6 兜底：若这次点击没弹出面板，计时必须继续；有面板则由 dismissPanel 重排
@@ -630,15 +647,10 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     } @catch (NSException *e) { NSLog(@"[Repurchase] tap exception: %@", e.reason); }
 }
 
+/// 方案 A：双击直达「会员工作台」（取消难按且拖慢单击的三击）
 - (void)onDoubleTap {
     if (self.collapsed) [self expandBall];
-    [self cancelCollapse];
-    [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallSettingsNotification object:nil];
-    [self rescheduleAfterInteraction];
-}
-
-- (void)onTripleTap {
-    if (self.collapsed) [self expandBall];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     [self cancelCollapse];
     [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallWorkbenchNotification object:nil];
     [self rescheduleAfterInteraction];
@@ -646,26 +658,26 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 
 - (void)onLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     [self cancelCollapse];   // 菜单弹出期间不收起，避免菜单错位
     @try {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"复购管家"
-                                                                   message:nil
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"会员与复购快捷入口"
+                                                                   message:@"单击：复购管家 · 双击：会员工作台"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
-        [ac addAction:[UIAlertAction actionWithTitle:@"隐藏悬浮球（设置里可恢复）"
+        [ac addAction:[UIAlertAction actionWithTitle:@"打开会员工作台"
                                                style:UIAlertActionStyleDefault
                                              handler:^(UIAlertAction *a) {
-            [WXRepCommon setBallEnabled:NO];
-            [self refresh];
+            [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallWorkbenchNotification object:nil];
         }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"打开复购管家主页"
+        [ac addAction:[UIAlertAction actionWithTitle:@"打开复购管家"
                                                style:UIAlertActionStyleDefault
                                              handler:^(UIAlertAction *a) {
             [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepOpenMainNotification" object:nil];
         }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"复购设置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [self onDoubleTap];
+        [ac addAction:[UIAlertAction actionWithTitle:@"复购设置与 AI 配置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallSettingsNotification object:nil];
         }]];
-        // v1.1.4 手动缩边 / 唤回（自动缩边关掉时也能手动用）
+        // 手动缩边 / 唤回（自动缩边关掉时也能手动用）
         [ac addAction:[UIAlertAction actionWithTitle:(self.collapsed ? @"展开悬浮球" : @"缩到侧边")
                                                style:UIAlertActionStyleDefault
                                              handler:^(UIAlertAction *a) {
@@ -676,6 +688,12 @@ static UIWindowScene *WXRepFindWindowScene(void) {
                     [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
                 }
             });
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"隐藏悬浮球（设置里可恢复）"
+                                               style:UIAlertActionStyleDestructive
+                                             handler:^(UIAlertAction *a) {
+            [WXRepCommon setBallEnabled:NO];
+            [self refresh];
         }]];
         // v1.1.6：菜单关闭（含点「取消」、点空白、点任一项）后必须重排计时。
         // 旧版取消 handler 是 nil，长按一次就把计时永久杀死 —— 这就是「有时不缩」的主因之一。

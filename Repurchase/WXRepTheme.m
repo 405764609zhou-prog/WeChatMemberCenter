@@ -108,9 +108,37 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 + (UIColor *)ink2        { return WXRGB(105, 113, 128, 1.0); }
 + (UIColor *)ink3        { return WXRGB(155, 162, 174, 1.0); }
 + (UIColor *)line        { return WXRGB(232, 235, 240, 1.0); }
-+ (UIColor *)accent      { return WXRGB(242, 106, 61, 1.0); }   // 橙红主色
++ (UIColor *)accent      { return WXRGB(242, 106, 61, 1.0); }   // 提醒强调色（角标/紧迫提示）
 + (UIColor *)accentDeep  { return WXRGB(224, 78, 42, 1.0); }
 + (UIColor *)accentSoft  { return WXRGB(255, 240, 233, 1.0); }
++ (UIColor *)brand       { return WXRGB(20, 88, 72, 1.0); }     // 全局统一品牌墨绿主色
++ (UIColor *)brandDeep   { return WXRGB(14, 62, 50, 1.0); }
++ (UIColor *)brandSoft   { return WXRGB(232, 245, 240, 1.0); }
+
++ (UIImage *)badgeIcon:(NSString *)symbol tint:(UIColor *)tint {
+    static NSCache<NSString *, UIImage *> *sCache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ sCache = [NSCache new]; });
+    UIColor *color = tint ?: [self brand];
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    NSString *key = [NSString stringWithFormat:@"%@|%.2f-%.2f-%.2f", symbol ?: @"", r, g, b];
+    UIImage *cached = [sCache objectForKey:key];
+    if (cached) return cached;
+    CGSize size = CGSizeMake(28, 28);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:7];
+        [[color colorWithAlphaComponent:0.13] setFill];
+        [bg fill];
+        UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
+        UIImage *img = [[UIImage systemImageNamed:symbol withConfiguration:sym] imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+        CGSize isz = img.size;
+        [img drawInRect:CGRectMake((size.width - isz.width) / 2.0, (size.height - isz.height) / 2.0, isz.width, isz.height)];
+    }];
+    if (out) [sCache setObject:out forKey:key];
+    return out;
+}
 // 以下两个仅为兼容保留定义：值回到橙红，界面已不再调用（v1.4.1 回退 CTA 特化色）
 + (UIColor *)cta         { return [self accent]; }
 + (UIColor *)ctaDeep     { return [self accentDeep]; }
