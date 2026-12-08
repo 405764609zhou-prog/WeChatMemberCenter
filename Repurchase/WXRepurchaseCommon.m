@@ -664,6 +664,32 @@ static double WXRepNumSetting(NSString *key, double def) {
     }
 }
 
++ (BOOL)factoryResetAllData {
+    @synchronized ([WXRepCommon class]) {
+        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/WeChatRepurchase"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if ([fm fileExistsAtPath:dir]) {
+            [fm removeItemAtPath:dir error:nil];
+        }
+        sOwnStore = [NSMutableDictionary dictionary];
+        sMainDB = nil;
+        sMainStamp = nil;
+        sOwnVersion++;
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        NSDictionary *all = [ud dictionaryRepresentation];
+        for (NSString *k in all) {
+            if ([k hasPrefix:@"WXRep"] || [k hasPrefix:@"wxrep_"] || [k hasPrefix:@"WeChatRepurchase"]) {
+                [ud removeObjectForKey:k];
+            }
+        }
+        [ud synchronize];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepFollowChangedNotification" object:nil];
+    });
+    return YES;
+}
+
 + (NSArray<NSDictionary *> *)customPersonas {
     NSArray *raw = [self readOwnStore][@"customPersonas"];
     if (![raw isKindOfClass:[NSArray class]]) return @[];

@@ -10,7 +10,9 @@
 #import "WXContactHelper.h"
 #import "WXMemberCommand.h"
 #import "WXSyncService.h"
+#import "WXAppLock.h"
 #import "WXUIHelper.h"
+#import "../Repurchase/WXRepurchaseCommon.h"
 #import <Security/SecRandom.h>
 #import <UIKit/UIKit.h>
 
@@ -2109,6 +2111,39 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     [[WXSyncService sharedService] clearOutbox];
     [[WXSyncService sharedService] resetPullCursor];
     return YES;
+}
+
+- (BOOL)factoryResetAllLocalData {
+    [_lock lock];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = [self dataDirectory];
+    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:dir error:nil];
+    for (NSString *name in items) {
+        [fm removeItemAtPath:[dir stringByAppendingPathComponent:name] error:nil];
+    }
+    [_db removeAllObjects];
+    self.mergedMap = [NSMutableDictionary dictionary];
+    _cloudSeenIDs = nil;
+    self.cachedOperationLogs = @[];
+    self.dirty = NO;
+    BOOL ok = [self writeDatabase_unlockedWithNotification:YES];
+    [self writeBootstrapVersion];
+    [_lock unlock];
+
+    [[WXSyncService sharedService] factoryResetSyncDefaults];
+    [[WXSettings shared] resetDefaults];
+    [[WXAppLock shared] removePassword];
+    [WXRepCommon factoryResetAllData];
+
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSDictionary *all = [ud dictionaryRepresentation];
+    for (NSString *k in all) {
+        if ([k hasPrefix:@"WXP_"] || [k hasPrefix:@"WXSync"] || [k hasPrefix:@"WXCustom"]) {
+            [ud removeObjectForKey:k];
+        }
+    }
+    [ud synchronize];
+    return ok;
 }
 
 - (BOOL)replaceDatabase_unlocked:(NSDictionary *)database aliases:(NSDictionary *)aliases {

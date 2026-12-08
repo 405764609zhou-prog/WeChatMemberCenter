@@ -525,11 +525,14 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     self.pendingClaimRow = [[WXWorkbenchRow alloc] initWithTitle:@"待补发认领码"
         summary:@"暂无待补发的认领码" symbol:@"envelope"];
     [self.pendingClaimRow addTarget:self action:@selector(pendingClaimTapped) forControlEvents:UIControlEventTouchUpInside];
+    WXWorkbenchRow *adminWeb = [[WXWorkbenchRow alloc] initWithTitle:@"网页管理后台"
+        summary:@"一键进入后台 · 管理客户、榜单氛围与发奖" symbol:@"safari"];
+    [adminWeb addTarget:self action:@selector(openAdminWebPanel) forControlEvents:UIControlEventTouchUpInside];
     WXWorkbenchRow *settings = [[WXWorkbenchRow alloc] initWithTitle:@"会员设置"
         summary:@"等级、通知、记账规则、同步密钥与备份" symbol:@"gearshape"];
     [settings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
 
-    UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), self.pendingClaimRow, settings],
+    UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), adminWeb, self.pendingClaimRow, settings],
                                              UILayoutConstraintAxisVertical, 10);
     UIStackView *actions = WXWorkbenchStack(@[dailyGroup, auxGroup], UILayoutConstraintAxisVertical, 18);
     WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, actions], UILayoutConstraintAxisVertical, 18), self.view);
@@ -693,6 +696,10 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 
 - (void)openSettings {
     [self.navigationController pushViewController:[WXSettingsVC managementPageForCustomers:NO] animated:YES];
+}
+
+- (void)openAdminWebPanel {
+    [WXSyncService presentAdminPanelFrom:self];
 }
 
 - (void)openShopExport {

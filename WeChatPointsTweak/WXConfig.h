@@ -133,7 +133,7 @@ static BOOL const kWXClearCommandInput = YES;
 //   {自定义内容}   -> 后台自定义展示区（标题/内容/链接），按后台排序输出
 //   {备注}         -> 本次备注
 // 注意：这是发给客户看的，排名默认关闭。
-static NSString * const kWXDefaultNoticeTemplate = @"［{客户名}］\n"
+static NSString * const kWXDefaultNoticeTemplate = @"{客户名}\n"
     @"本次拿货已登记 ✅\n\n"
     @"本次登记：{本次米数} 米（已到账）\n"
     @"累计积分：{当前积分} 分\n\n"
@@ -146,7 +146,7 @@ static NSString * const kWXDefaultNoticeTemplate = @"［{客户名}］\n"
     @"感谢支持，有事随时喊我~";
 
 // 减少积分/退货时的客户通知模板，避免显示“奖励”
-static NSString * const kWXDefaultSubNoticeTemplate = @"［{客户名}］\n"
+static NSString * const kWXDefaultSubNoticeTemplate = @"{客户名}\n"
     @"本次调整已完成\n\n"
     @"本次调整：{本次米数} 米 / {本次积分} 积分\n"
     @"累计积分：{当前积分} 分\n\n"
@@ -187,7 +187,7 @@ static BOOL const kWXDefaultNoticeUseBlocks = YES;
 
 // 默认文案块（加分的；减分场景由 isAdd 决定用 noticeBlocks 还是 subNoticeBlocks）
 #define kWXDefaultNoticeBlocks @[\
-    @{ @"key":@"head",    @"enabled":@YES, @"text":@"［{客户名}］\n本次拿货已登记 ✅\n" },\
+    @{ @"key":@"head",    @"enabled":@YES, @"text":@"{客户名}\n本次拿货已登记 ✅\n" },\
     @{ @"key":@"meters",  @"enabled":@YES, @"text":@"本次登记：{本次米数} 米（已到账）" },\
     @{ @"key":@"curpts",  @"enabled":@YES, @"text":@"累计积分：{当前积分} 分\n" },\
     @{ @"key":@"level",   @"enabled":@YES, @"text":@"会员等级：{等级}" },\
@@ -201,7 +201,7 @@ static BOOL const kWXDefaultNoticeUseBlocks = YES;
 
 // 减分/调整场景的默认文案块
 #define kWXDefaultSubNoticeBlocks @[\
-    @{ @"key":@"head",    @"enabled":@YES, @"text":@"［{客户名}］\n本次调整已完成\n" },\
+    @{ @"key":@"head",    @"enabled":@YES, @"text":@"{客户名}\n本次调整已完成\n" },\
     @{ @"key":@"adjust",  @"enabled":@YES, @"text":@"本次调整：{本次米数} 米 / {本次积分} 积分" },\
     @{ @"key":@"curpts",  @"enabled":@YES, @"text":@"累计积分：{当前积分} 分\n" },\
     @{ @"key":@"level",   @"enabled":@YES, @"text":@"会员等级：{等级}\n" },\
@@ -239,10 +239,10 @@ static NSString * const kWXDefaultUpgradeBenefitTemplate  = @"升级后可享：
 #pragma mark - 9. v0.5 新增：版本号 / hook 点 / 密码保护动作
 
 // 插件版本号（后台首页显示，方便一眼确认注入的是不是最新版）
-static NSString * const kWXPluginVersion = @"0.20.1";
+static NSString * const kWXPluginVersion = @"0.20.2";
 
 // 配置结构版本号：升级时若低于此值，执行一次性迁移（如替换旧通知模板、初始化文案块/板块顺序）
-static NSInteger const kWXSettingsSchemaVersion = 6;
+static NSInteger const kWXSettingsSchemaVersion = 7;
 
 #pragma mark - 发送前拦截（方案A：在消息真正发出前识别指令并取消发送）
 // 目标：客户不再收到 #加100 这类原始指令。
@@ -287,6 +287,9 @@ static NSString * const kWXMemberMallURL = @"https://member-gift-center-2026.pag
 
 // 同步接口地址：默认走 Pages 同域反代 /api/v1，国内手机直连稳定不被 workers.dev 污染；备案域名生效后可在“数据与安全”改回自定义域名。
 static NSString * const kWXSyncAPIBaseURL = @"https://member-gift-center-2026.pages.dev/api/v1";
+
+// 网页管理后台地址（手机端一键直达入口 & 管理员清空云端数据用）
+static NSString * const kWXAdminPanelURL = @"https://mall-admin-e8i.pages.dev/";
 
 #endif /* WXConfig_h */
 

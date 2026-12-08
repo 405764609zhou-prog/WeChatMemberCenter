@@ -191,6 +191,9 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 /// 清空所有积分数据（自动先备份，可用备份恢复）
 - (BOOL)clearAllData;
 
+/// 彻底恢复出厂：清空本机全部账本、备份、日志、复购记录/人设/话术、同步密钥与全部插件配置（不可恢复，不动云端）
+- (BOOL)factoryResetAllLocalData;
+
 /// 备份目录路径
 - (NSString *)backupDirectory;
 

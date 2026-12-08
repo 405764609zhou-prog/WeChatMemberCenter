@@ -333,6 +333,36 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         changed = YES;
         NSLog(@"[WeChatPoints] migrated to schema 6: 5-paragraph boss notice template & auto-sync defaults");
     }
+    if (self.schemaVersion < 7) {
+        // v0.20.2：去掉客户通知首行称呼外侧的［ ］方括号
+        NSString *(^stripBrackets)(NSString *) = ^NSString *(NSString *s) {
+            if (![s isKindOfClass:[NSString class]] || !s.length) return s;
+            NSString *r = [s stringByReplacingOccurrencesOfString:@"［{客户名}］" withString:@"{客户名}"];
+            r = [r stringByReplacingOccurrencesOfString:@"［{称呼}］" withString:@"{称呼}"];
+            return r;
+        };
+        self.noticeTemplate = stripBrackets(self.noticeTemplate);
+        self.subNoticeTemplate = stripBrackets(self.subNoticeTemplate);
+        NSArray *(^stripBlocks)(NSArray *) = ^NSArray *(NSArray *arr) {
+            if (![arr isKindOfClass:[NSArray class]]) return arr;
+            NSMutableArray *out = [NSMutableArray arrayWithCapacity:arr.count];
+            for (id item in arr) {
+                if ([item isKindOfClass:[NSDictionary class]] && [item[@"text"] isKindOfClass:[NSString class]]) {
+                    NSMutableDictionary *m = [item mutableCopy];
+                    m[@"text"] = stripBrackets(m[@"text"]);
+                    [out addObject:m];
+                } else {
+                    [out addObject:item];
+                }
+            }
+            return out;
+        };
+        self.noticeBlocks = stripBlocks(self.noticeBlocks);
+        self.subNoticeBlocks = stripBlocks(self.subNoticeBlocks);
+        self.schemaVersion = 7;
+        changed = YES;
+        NSLog(@"[WeChatPoints] migrated to schema 7: stripped fullwidth brackets around salutation");
+    }
     return changed;
 }
 

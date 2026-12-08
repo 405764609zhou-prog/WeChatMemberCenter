@@ -14,6 +14,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
+#import <dlfcn.h>
 
 NSString * const WXSyncServiceErrorDomain = @"WXSyncService";
 NSString * const WXSyncKeychainService = @"com.wechat.membercenter.synckey";
@@ -114,6 +115,7 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
 
 static NSString * const kWXCustomMallURLDefaultsKey = @"WXCustomMemberMallURL";
 static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
+static NSString * const kWXCustomAdminURLDefaultsKey = @"WXCustomAdminPanelURL";
 
 + (NSString *)normalizedURL:(NSString *)raw withTrailingSlash:(BOOL)trailingSlash {
     if (![raw isKindOfClass:[NSString class]]) return @"";
@@ -166,6 +168,128 @@ static NSString * const kWXCustomSyncAPIDefaultsKey = @"WXCustomSyncAPIBaseURL";
     }
     [ud synchronize];
     [self sharedService].baseURL = [self currentSyncAPIBaseURL];
+}
+
++ (NSString *)currentAdminURL {
+    NSString *custom = [[NSUserDefaults standardUserDefaults] stringForKey:kWXCustomAdminURLDefaultsKey];
+    NSString *norm = [self normalizedURL:custom withTrailingSlash:YES];
+    if (norm.length > 0) return norm;
+    return [self normalizedURL:kWXAdminPanelURL withTrailingSlash:YES];
+}
+
++ (void)setCustomAdminURL:(NSString *)url {
+    NSString *norm = [self normalizedURL:url withTrailingSlash:YES];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if (norm.length > 0) {
+        [ud setObject:norm forKey:kWXCustomAdminURLDefaultsKey];
+    } else {
+        [ud removeObjectForKey:kWXCustomAdminURLDefaultsKey];
+    }
+    [ud synchronize];
+}
+
++ (NSString *)currentAdminAPIBaseURL {
+    NSString *base = [self normalizedURL:[self currentAdminURL] withTrailingSlash:NO];
+    return [base stringByAppendingString:@"/api/v1"];
+}
+
++ (void)presentAdminPanelFrom:(UIViewController *)fromVC {
+    NSString *urlStr = [self currentAdminURL];
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        dlopen("/System/Library/Frameworks/SafariServices.framework/SafariServices", RTLD_LAZY);
+        Class sfCls = NSClassFromString(@"SFSafariViewController");
+        if (sfCls && [sfCls instancesRespondToSelector:@selector(initWithURL:)] && fromVC) {
+            UIViewController *sf = [[sfCls alloc] initWithURL:url];
+            if (sf) {
+                [fromVC presentViewController:sf animated:YES completion:nil];
+                return;
+            }
+        }
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    });
+}
+
+- (void)clearCloudCustomersWithAdminPassword:(NSString *)password
+                                  completion:(void (^)(BOOL success, NSString *errorMessage))completion {
+    void (^reply)(BOOL, NSString *) = ^(BOOL ok, NSString *msg) {
+        if (!completion) return;
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(ok, msg); });
+    };
+    NSString *pw = [password isKindOfClass:[NSString class]] ? password : @"";
+    if (!pw.length) {
+        reply(NO, @"请输入网页管理后台的管理员密码");
+        return;
+    }
+    NSString *apiBase = [[self class] currentAdminAPIBaseURL];
+    NSURL *authURL = [NSURL URLWithString:[apiBase stringByAppendingString:@"/admin/auth"]];
+    NSURL *clearURL = [NSURL URLWithString:[apiBase stringByAppendingString:@"/admin/clear-customers"]];
+    if (!authURL || !clearURL) {
+        reply(NO, @"管理后台接口地址无效");
+        return;
+    }
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 20.0;
+    cfg.timeoutIntervalForResource = 30.0;
+    cfg.HTTPCookieStorage = nil;
+    NSURLSession *sess = [NSURLSession sessionWithConfiguration:cfg];
+
+    NSMutableURLRequest *authReq = [NSMutableURLRequest requestWithURL:authURL];
+    authReq.HTTPMethod = @"POST";
+    [authReq setValue:@"application/json; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
+    authReq.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"password": pw} options:0 error:nil];
+
+    [[sess dataTaskWithRequest:authReq completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        if (err) {
+            [sess finishTasksAndInvalidate];
+            reply(NO, [NSString stringWithFormat:@"连接管理后台失败：%@", err.localizedDescription ?: @"网络异常"]);
+            return;
+        }
+        NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+        NSDictionary *obj = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSString *token = [obj isKindOfClass:[NSDictionary class]] && [obj[@"token"] isKindOfClass:[NSString class]] ? obj[@"token"] : nil;
+        if (code != 200 || !token.length) {
+            [sess finishTasksAndInvalidate];
+            NSString *serverMsg = [obj isKindOfClass:[NSDictionary class]] && [obj[@"message"] isKindOfClass:[NSString class]] ? obj[@"message"] : nil;
+            reply(NO, serverMsg.length ? serverMsg : [NSString stringWithFormat:@"管理员验证失败（HTTP %ld）", (long)code]);
+            return;
+        }
+        NSMutableURLRequest *clrReq = [NSMutableURLRequest requestWithURL:clearURL];
+        clrReq.HTTPMethod = @"POST";
+        [clrReq setValue:@"application/json; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
+        [clrReq setValue:token forHTTPHeaderField:@"X-Admin-Key"];
+        clrReq.HTTPBody = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+        [[sess dataTaskWithRequest:clrReq completionHandler:^(NSData *cData, NSURLResponse *cResp, NSError *cErr) {
+            [sess finishTasksAndInvalidate];
+            if (cErr) {
+                reply(NO, [NSString stringWithFormat:@"清空云端失败：%@", cErr.localizedDescription ?: @"网络异常"]);
+                return;
+            }
+            NSInteger cCode = [(NSHTTPURLResponse *)cResp statusCode];
+            NSDictionary *cObj = cData.length ? [NSJSONSerialization JSONObjectWithData:cData options:0 error:nil] : nil;
+            if (cCode == 200 && [cObj isKindOfClass:[NSDictionary class]] && [cObj[@"ok"] boolValue]) {
+                reply(YES, nil);
+            } else {
+                NSString *m = [cObj isKindOfClass:[NSDictionary class]] && [cObj[@"message"] isKindOfClass:[NSString class]] ? cObj[@"message"] : nil;
+                reply(NO, m.length ? m : [NSString stringWithFormat:@"清空云端失败（HTTP %ld）", (long)cCode]);
+            }
+        }] resume];
+    }] resume];
+}
+
+- (void)factoryResetSyncDefaults {
+    [self clearOutbox];
+    [self resetPullCursor];
+    [self clearRepKey];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    for (NSString *k in @[kWXCustomMallURLDefaultsKey, kWXCustomSyncAPIDefaultsKey, kWXCustomAdminURLDefaultsKey,
+                          kWXSyncRepIDDefaultsKey, kWXSyncRepNameDefaultsKey, kWXSyncRepRoleDefaultsKey,
+                          kWXSyncLastArchiveCountDefaultsKey, kWXSyncLastArchivePathDefaultsKey]) {
+        [ud removeObjectForKey:k];
+    }
+    [ud synchronize];
+    self.baseURL = [[self class] currentSyncAPIBaseURL];
 }
 
 - (instancetype)init {

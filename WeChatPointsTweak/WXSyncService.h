@@ -24,6 +24,8 @@
 
 #import <Foundation/Foundation.h>
 
+@class UIViewController;
+
 FOUNDATION_EXPORT NSString * const WXSyncServiceErrorDomain;
 
 /// Keychain 里同步密钥的 service 名（account 固定为 @"repKey"）。
@@ -62,6 +64,21 @@ FOUNDATION_EXPORT const NSTimeInterval WXSyncOutboxMaxAgeSeconds;
 /// 当前生效的同步接口地址（支持用户在「数据与安全」中自定义覆盖，默认跟随客户页网址 + /api/v1）。
 + (NSString *)currentSyncAPIBaseURL;
 + (void)setCustomSyncAPIBaseURL:(NSString *)url;
+
+/// 当前生效的网页管理后台网址（支持自定义覆盖，默认 kWXAdminPanelURL）。
++ (NSString *)currentAdminURL;
++ (void)setCustomAdminURL:(NSString *)url;
+/// 网页管理后台 API 根地址（默认 currentAdminURL + /api/v1）。
++ (NSString *)currentAdminAPIBaseURL;
+/// 一键在应用内（或 Safari）打开网页管理后台。
++ (void)presentAdminPanelFrom:(UIViewController *)fromVC;
+
+/// 使用网页后台管理员密码在线验证并清空云端全部客户与流水（绝不保存密码，回调在主线程）。
+- (void)clearCloudCustomersWithAdminPassword:(NSString *)password
+                                  completion:(void (^)(BOOL success, NSString *errorMessage))completion;
+
+/// 彻底恢复出厂时清理所有同步密钥、本地出站队列、拉取游标与自定义网址缓存。
+- (void)factoryResetSyncDefaults;
 
 /// 本机客服/手机标识：默认 identifierForVendor，多手机各不相同，
 /// 后端按 rep_id 区分来源；同一客户在多部手机记账时后端按 wxid 合并。

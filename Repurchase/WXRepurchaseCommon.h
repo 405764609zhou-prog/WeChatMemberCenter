@@ -136,6 +136,7 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
                                  result:(NSString *)result note:(NSString *)note;
 + (BOOL)deleteFollowHistoryMatchingWxid:(NSString *)wxid stamp:(NSString *)stamp;
 + (BOOL)clearAllFollowHistory;
++ (BOOL)factoryResetAllData;
 + (NSString *)exportFollowHistoryCSVPath;
 + (NSDictionary *)latestFollowUpForWxid:(NSString *)wxid;
 + (BOOL)scheduleFollowUpForWxid:(NSString *)wxid on:(NSDate *)date;

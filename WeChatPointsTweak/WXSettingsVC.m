@@ -1858,7 +1858,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if ([self.collapsed containsObject:@(real)]) return 0;
     switch (real) {
         case 0: return self.visibleSettingsSections.count ? 1 : 2;
-        case 1: return 6;
+        case 1: return [self.settingsTitle isEqualToString:@"数据与安全"] ? 7 : 6;
         case 2: return 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
@@ -1870,7 +1870,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             if (!self.visibleSettingsSections.count) return 12 + [WXPluginBridge extensionEntries].count;
             if ([self.settingsTitle isEqualToString:@"运行诊断"]) return 2;
             if ([self.settingsTitle isEqualToString:@"开发者工具"]) return 3 + [WXPluginBridge extensionEntries].count;
-            if ([self.settingsTitle isEqualToString:@"数据与安全"]) return 11;
+            if ([self.settingsTitle isEqualToString:@"数据与安全"]) return 12;
             return 8;
         case 8: return [self customerList].count;          // 客户管理
         case 9:
@@ -1891,7 +1891,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户称呼方式"]) return 50 + row;
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"]) return [@[@0,@9,@12,@1,@3,@41,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
     if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@1,@7,@2,@4,@5,@6,@3][row] integerValue];
-    if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-4),@(-3),@0,@1,@2,@3,@4,@5,@6,@7][row] integerValue];
+    if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-4),@(-3),@0,@1,@2,@3,@4,@(-5),@5,@6,@7][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 11 : -1;
     if (section == 7 && [self.settingsTitle isEqualToString:@"开发者工具"]) return row + (row < 3 ? 8 : 9);
     return row;
@@ -1918,7 +1918,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             return @"修改客户页网址、接口地址或密钥后，请使用下方「立即双向同步」核验连接状态。";
         }
         if ([secTitle isEqualToString:@"数据管理"]) {
-            return @"备份与清空只作用于本机账本，不会自动删除云端商城历史数据。";
+            return @"「清空所有积分数据」只清本机并自动备份；「一键清理所有数据」可彻底恢复出厂，并支持验证管理员密码后同步清空云端。";
         }
     }
     if ([self.settingsTitle isEqualToString:@"记账指令"] && section == 1) {
@@ -2085,6 +2085,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
                 ? (repName.length ? [NSString stringWithFormat:@"已设置（%@）· 点击更换", repName] : @"已设置 · 点击更换")
                 : @"未设置 · 点击设置";
             [self setDetail:keyDesc forCell:cell];
+        } else if (row == 6 && [self.settingsTitle isEqualToString:@"数据与安全"]) {
+            cell.textLabel.text = @"网页管理后台（一点直达）";
+            cell.textLabel.textColor = WXSettingsBrandColor();
+            cell.imageView.image = WXSettingsRowIcon(@"safari.fill", WXSettingsBrandColor());
+            [self setDetail:[NSString stringWithFormat:@"点击打开或修改网址：%@", [WXSyncService currentAdminURL]] forCell:cell];
         } else {
             cell.textLabel.text = @"板块排序";
             cell.imageView.image = WXSettingsRowIcon(@"arrow.up.arrow.down", WXSettingsBrandColor());
@@ -2352,6 +2357,13 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         }
     }
     else if (sec == 7) {
+        if (row == -5) {
+            cell.textLabel.text = @"一键清理所有数据（恢复出厂）";
+            cell.textLabel.textColor = [UIColor systemRedColor];
+            cell.imageView.image = WXSettingsRowIcon(@"exclamationmark.triangle.fill", [UIColor systemRedColor]);
+            [self setDetail:@"抹掉本机全部数据/备份/复购/设置，可选输管理员密码同步清云端" forCell:cell];
+            return cell;
+        }
         if (row == -4) {
             cell.textLabel.text = @"自动同步与全量校对";
             cell.imageView.image = WXSettingsRowIcon(@"clock.arrow.2.circlepath", [UIColor systemBlueColor]);
@@ -2686,7 +2698,10 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     else if (sec == 1 && row == 3) [self editCustomMallURL];
     else if (sec == 1 && row == 4) [self editCustomSyncAPIURL];
     else if (sec == 1 && row == 5) [self editSyncRepKey];
-    else if (sec == 1 && row == 6) [self openSectionOrderEditor];
+    else if (sec == 1 && row == 6) {
+        if ([self.settingsTitle isEqualToString:@"数据与安全"]) [self openOrEditAdminURL];
+        else [self openSectionOrderEditor];
+    }
     else if (sec == 2 && row == 10) [self showCommandGuide];
     else if (sec == 2 && row == 9) [self editReferralRate];
     else if (sec == 2 && (row == 0 || (row >= 3 && row <= 6))) [self editTextFieldAtIndex:row];
@@ -2745,6 +2760,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     }
     else if (sec == 7) {
         switch (row) {
+            case -5: [self confirmFactoryReset]; break;
             case -4: [self editAutoSyncSchedule]; break;
             case -3: [self confirmResetPullCursor]; break;
             case -2: [self runBidirectionalSyncFromSettings]; break;
@@ -2875,6 +2891,39 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         }]];
         [self presentViewController:alert animated:YES completion:nil];
     }];
+}
+
+- (void)openOrEditAdminURL {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"网页管理后台"
+        message:[WXSyncService currentAdminURL]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"🌐 立即打开网页管理后台" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [WXSyncService presentAdminPanelFrom:weakSelf];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"修改网页后台网址" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf requirePasswordForAction:@"editSettings" then:^{
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"网页管理后台网址"
+                message:@"点击「网页管理后台」入口及手机端清空云端数据时将使用此网址；留空则恢复默认。"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                tf.placeholder = @"如 https://mall-admin-e8i.pages.dev";
+                tf.text = [WXSyncService currentAdminURL];
+                tf.keyboardType = UIKeyboardTypeURL;
+                tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+            }];
+            [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                [WXSyncService setCustomAdminURL:alert.textFields.firstObject.text];
+                [weakSelf.tableView reloadData];
+            }]];
+            [weakSelf presentViewController:alert animated:YES completion:nil];
+        }];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.tableView;
+    sheet.popoverPresentationController.sourceRect = self.tableView.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)editAutoSyncSchedule {
@@ -3264,6 +3313,79 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             [self simpleAlert:cleared ? @"已清空，可从备份恢复" : @"清空失败，原账本已保留"];
         }]];
         [self presentViewController:ac animated:YES completion:nil];
+    }];
+}
+
+- (void)confirmFactoryReset {
+    [self requirePasswordForAction:@"clearData" then:^{
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"⚠️ 一键清理所有数据（恢复出厂）"
+            message:@"彻底抹掉本机所有客户账本、历史备份、操作日志、复购跟进/人设/话术、同步密钥及全部插件设置（不可恢复）。请选择清理范围："
+            preferredStyle:UIAlertControllerStyleActionSheet];
+        __weak typeof(self) weakSelf = self;
+        [sheet addAction:[UIAlertAction actionWithTitle:@"仅彻底清空本机所有数据" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"确认恢复出厂（仅本机）"
+                message:@"此操作不可恢复，不会删除云端数据。\n请输入「彻底清空」四字确认："
+                preferredStyle:UIAlertControllerStyleAlert];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"输入 彻底清空"; }];
+            [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"确认彻底清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *b) {
+                if (![ac.textFields.firstObject.text isEqualToString:@"彻底清空"]) {
+                    [weakSelf simpleAlert:@"输入不匹配，已取消"]; return;
+                }
+                BOOL ok = [[WXPointsStore sharedStore] factoryResetAllLocalData];
+                [weakSelf reloadLogs];
+                [weakSelf reloadCustomers];
+                [weakSelf.tableView reloadData];
+                [weakSelf simpleAlert:ok ? @"本机全部数据与配置已彻底清空并恢复出厂" : @"清理过程中出现异常，请重试"];
+            }]];
+            [weakSelf presentViewController:ac animated:YES completion:nil];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"清空本机 + 云端全部客户与流水" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"⚠️ 双端彻底清空（本机 + 云端）"
+                message:@"将先验证网页后台管理员密码并清空云端全部客户、流水、勋章、认领码、专链与结算记录（保留商品、页面装修与客服密钥），云端成功后再彻底清空本机所有数据。\n\n管理员密码仅本次校验，绝不保存。"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                tf.placeholder = @"网页管理后台管理员密码";
+                tf.secureTextEntry = YES;
+            }];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                tf.placeholder = @"输入 彻底清空 确认";
+            }];
+            [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"验证并双端清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *b) {
+                NSString *adminPw = ac.textFields.count > 0 ? (ac.textFields[0].text ?: @"") : @"";
+                NSString *confirmTxt = ac.textFields.count > 1 ? (ac.textFields[1].text ?: @"") : @"";
+                if (![confirmTxt isEqualToString:@"彻底清空"]) {
+                    [weakSelf simpleAlert:@"确认词不是「彻底清空」，已取消"]; return;
+                }
+                if (!adminPw.length) {
+                    [weakSelf simpleAlert:@"请输入网页管理后台的管理员密码"]; return;
+                }
+                UIAlertController *loading = [UIAlertController alertControllerWithTitle:@"正在清空云端与本机…"
+                    message:@"请稍候，正在校验管理员密码并清空云端客户与流水"
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [weakSelf presentViewController:loading animated:YES completion:^{
+                    [[WXSyncService sharedService] clearCloudCustomersWithAdminPassword:adminPw completion:^(BOOL ok, NSString *errMsg) {
+                        [loading dismissViewControllerAnimated:YES completion:^{
+                            if (!ok) {
+                                [weakSelf simpleAlert:[NSString stringWithFormat:@"云端清空失败（本机数据未动）：\n%@", errMsg ?: @"请检查管理员密码与网络"]];
+                                return;
+                            }
+                            BOOL localOK = [[WXPointsStore sharedStore] factoryResetAllLocalData];
+                            [weakSelf reloadLogs];
+                            [weakSelf reloadCustomers];
+                            [weakSelf.tableView reloadData];
+                            [weakSelf simpleAlert:localOK ? @"✅ 云端全部客户与流水、以及本机全部数据与配置均已彻底清空！" : @"云端已清空，但本机清理出现异常，请再试一次仅清空本机"];
+                        }];
+                    }];
+                }];
+            }]];
+            [weakSelf presentViewController:ac animated:YES completion:nil];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        sheet.popoverPresentationController.sourceView = self.tableView;
+        sheet.popoverPresentationController.sourceRect = self.tableView.bounds;
+        [self presentViewController:sheet animated:YES completion:nil];
     }];
 }
 
