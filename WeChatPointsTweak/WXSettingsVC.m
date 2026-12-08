@@ -1864,7 +1864,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
             return [self.settingsTitle isEqualToString:@"客户通知"] ? 13 : 12;
         case 4: return self.cfg.customBlocks.count + 1;
-        case 5: return self.cfg.levels.count + 3;   // 等级列表 + 添加 + 升级提醒模板 + 升级福利模板
+        case 5: return self.cfg.levels.count + 5;   // 等级列表 + 添加 + 升级提醒模板 + 升级福利模板 + 复制配置 + 粘贴导入
         case 6: return self.visibleSettingsSections.count ? 8 : 9;
         case 7:
             if (!self.visibleSettingsSections.count) return 12 + [WXPluginBridge extensionEntries].count;
@@ -2291,6 +2291,16 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             cell.imageView.image = WXSettingsRowIcon(@"gift.fill", [UIColor systemOrangeColor]);
             [self setDetail:self.cfg.upgradeBenefitTemplate forCell:cell];
             cell.textLabel.textColor = [UIColor systemBlueColor];
+        } else if (row == self.cfg.levels.count + 3) {
+            cell.textLabel.text = @"复制等级配置";
+            cell.textLabel.textColor = WXSettingsBrandColor();
+            cell.imageView.image = WXSettingsRowIcon(@"doc.on.doc", WXSettingsBrandColor());
+            [self setDetail:[NSString stringWithFormat:@"导出当前 %lu 档等级与升级文案，方便同步到其他手机", (unsigned long)self.cfg.levels.count] forCell:cell];
+        } else if (row == self.cfg.levels.count + 4) {
+            cell.textLabel.text = @"粘贴导入等级配置";
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.imageView.image = WXSettingsRowIcon(@"doc.on.clipboard", [UIColor systemBlueColor]);
+            [self setDetail:@"读取剪贴板中的等级配置口令并覆盖本机" forCell:cell];
         } else {
             NSDictionary *lv = self.cfg.levels[row];
             cell.textLabel.text = [NSString stringWithFormat:@"%@（满 %@ 米）", lv[@"name"], lv[@"min"]];
@@ -2760,6 +2770,8 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     else if (sec == 5) {
         if (row == self.cfg.levels.count + 1) [self editUpgradeTemplate:NO];
         else if (row == self.cfg.levels.count + 2) [self editUpgradeTemplate:YES];
+        else if (row == self.cfg.levels.count + 3) [self exportLevelsConfig];
+        else if (row == self.cfg.levels.count + 4) [self importLevelsConfig];
         else [self editLevelAtIndex:(row == self.cfg.levels.count ? NSNotFound : row)];
     }
     else if (sec == 6) {
@@ -3919,5 +3931,107 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         };
     }
     [self.navigationController pushViewController:editor animated:YES];
+}
+
+- (NSDictionary *)parseLevelsImportString:(NSString *)raw {
+    NSString *trimmed = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length) return nil;
+    if ([trimmed hasPrefix:@"WXP-LEVELS-V1:"]) {
+        trimmed = [[trimmed substringFromIndex:@"WXP-LEVELS-V1:".length]
+            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
+    NSData *data = [trimmed dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data) return nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if ([obj isKindOfClass:[NSArray class]]) {
+        return @{ @"levels": obj };
+    }
+    if ([obj isKindOfClass:[NSDictionary class]] && [obj[@"levels"] isKindOfClass:[NSArray class]]) {
+        return (NSDictionary *)obj;
+    }
+    return nil;
+}
+
+- (void)applyImportedLevelsPayload:(NSDictionary *)payload {
+    NSArray *levels = [payload[@"levels"] isKindOfClass:[NSArray class]] ? payload[@"levels"] : nil;
+    if (!levels.count || ![self.cfg saveMemberLevels:levels]) {
+        [self simpleAlert:@"导入失败：等级数据无效（至少包含 1 个 0 米基础等级，名称不能为空，且各档米数不能重复）"];
+        return;
+    }
+    BOOL templateUpdated = NO;
+    if ([payload[@"upgradeReminderTemplate"] isKindOfClass:[NSString class]]) {
+        self.cfg.upgradeReminderTemplate = payload[@"upgradeReminderTemplate"];
+        templateUpdated = YES;
+    }
+    if ([payload[@"upgradeBenefitTemplate"] isKindOfClass:[NSString class]]) {
+        self.cfg.upgradeBenefitTemplate = payload[@"upgradeBenefitTemplate"];
+        templateUpdated = YES;
+    }
+    if (templateUpdated) [self.cfg save];
+    [self.tableView reloadData];
+    [self simpleAlert:[NSString stringWithFormat:@"已成功导入 %lu 个会员等级配置", (unsigned long)self.cfg.levels.count]];
+}
+
+- (void)exportLevelsConfig {
+    NSMutableDictionary *payload = [NSMutableDictionary dictionary];
+    payload[@"levels"] = self.cfg.levels ?: @[];
+    payload[@"upgradeReminderTemplate"] = self.cfg.upgradeReminderTemplate ?: @"";
+    payload[@"upgradeBenefitTemplate"] = self.cfg.upgradeBenefitTemplate ?: @"";
+    NSError *err = nil;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:&err];
+    if (!jsonData) {
+        [self simpleAlert:[NSString stringWithFormat:@"导出失败：%@", err.localizedDescription ?: @"序列化出错"]];
+        return;
+    }
+    NSString *jsonStr = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+    NSString *exportStr = [@"WXP-LEVELS-V1:" stringByAppendingString:jsonStr ?: @""];
+    [UIPasteboard generalPasteboard].string = exportStr;
+    [self simpleAlert:[NSString stringWithFormat:@"已复制 %lu 个会员等级配置（含升级提醒与福利文案）。\n\n可发到微信或备忘录，在其他手机的「会员等级 -> 粘贴导入等级配置」一键覆盖导入。", (unsigned long)self.cfg.levels.count]];
+}
+
+- (void)importLevelsConfig {
+    NSString *clip = [UIPasteboard generalPasteboard].string ?: @"";
+    NSDictionary *parsed = [self parseLevelsImportString:clip];
+    if (parsed) {
+        NSArray *levels = parsed[@"levels"];
+        NSMutableArray *names = [NSMutableArray array];
+        for (id item in levels) {
+            if ([item isKindOfClass:[NSDictionary class]]) {
+                [names addObject:[NSString stringWithFormat:@"%@米·%@", item[@"min"] ?: @0, item[@"name"] ?: @"未命名"]];
+            }
+        }
+        NSString *preview = [names componentsJoinedByString:@" → "];
+        if (preview.length > 160) preview = [[preview substringToIndex:160] stringByAppendingString:@"..."];
+        NSString *msg = [NSString stringWithFormat:@"检测到 %lu 个会员等级：\n%@\n\n导入后将覆盖本机当前的会员等级与升级文案，确定覆盖吗？",
+            (unsigned long)levels.count, preview];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认导入等级配置"
+            message:msg preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        __weak typeof(self) weakSelf = self;
+        [alert addAction:[UIAlertAction actionWithTitle:@"确认覆盖导入" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [weakSelf applyImportedLevelsPayload:parsed];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    UIAlertController *prompt = [UIAlertController alertControllerWithTitle:@"粘贴导入等级配置"
+        message:@"剪贴板中未检测到有效的等级配置口令，请先在另一台手机点击「复制等级配置」，或直接粘贴到下方输入框："
+        preferredStyle:UIAlertControllerStyleAlert];
+    [prompt addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"粘贴 WXP-LEVELS-V1:... 口令";
+        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [prompt addAction:[UIAlertAction actionWithTitle:@"导入" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *text = prompt.textFields.firstObject.text ?: @"";
+        NSDictionary *manualParsed = [weakSelf parseLevelsImportString:text];
+        if (!manualParsed) {
+            [weakSelf simpleAlert:@"格式不正确，请确认完整复制了 WXP-LEVELS-V1: 开头的配置口令"];
+            return;
+        }
+        [weakSelf applyImportedLevelsPayload:manualParsed];
+    }]];
+    [self presentViewController:prompt animated:YES completion:nil];
 }
 @end
