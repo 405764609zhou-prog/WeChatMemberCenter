@@ -20,6 +20,8 @@ typedef NS_OPTIONS(NSUInteger, WXNoticeSalutationOptions) {
 
 /// 根据 wxid 取显示名：优先备注，其次昵称，都没有返回 wxid 后 8 位。
 + (NSString *)displayNameForWxid:(NSString *)wxid;
+/// 根据 wxid 取真实显示名（未识别到返回空字符串，不回退 wxid 尾号）。
++ (NSString *)resolvedDisplayNameForWxid:(NSString *)wxid;
 + (BOOL)openChatForWxid:(NSString *)wxid inNavigationController:(UINavigationController *)navigation;
 + (BOOL)isChatForWxid:(NSString *)wxid controller:(UIViewController *)controller;
 + (NSString *)accountForChatController:(UIViewController *)controller;
