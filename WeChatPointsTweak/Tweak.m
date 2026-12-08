@@ -310,37 +310,7 @@ static void WXFinishRecordNotice(NSString *wxid, NSString *raw, NSString *draft,
 @end
 
 /// 保存成功后才更新当前会话的通知草稿和回执。
-/// 新客户入会弹窗：第一笔账记成功后，在记账回执之后再弹一次，只放会员认领码 + 商城信息
-/// （客户名在标题里），不塞账本摘要。老板复制后手动发给客户。绝不自动发微信消息。
-/// 记账回执弹窗若正在展示，等它关掉再弹，最多等 10 秒（M-N2，原约 3 秒就丢弃）；
-/// 10 秒还没等到也不丢弃——记入待补发队列并写操作日志，工作台 / 客户页可补发（M10）。
-static void WXShowNewMemberPopup(NSString *wxid, NSUInteger retries) {
-    WXPointsStore *store = [WXPointsStore sharedStore];
-    NSString *customer = [store resolvedWxidForWxid:wxid] ?: wxid;
-    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-        if (customer.length > 0) {
-            [store markClaimCodePendingForWxid:customer];
-            [store appendOpLog:@"待补发认领码" detail:[NSString stringWithFormat:@"%@ 新客户入会时微信处于后台，已记入待补发队列", customer]];
-        }
-        return;
-    }
-    UIViewController *visible = [WXUIHelper topViewController];
-    if ([visible isKindOfClass:[UIAlertController class]]) {
-        if (!retries) {
-            [store markClaimCodePendingForWxid:customer];
-            [store appendOpLog:@"入会弹窗超时" detail:[NSString stringWithFormat:@"%@ 的认领码弹窗等回执关闭超时（10 秒），已记入待补发", customer]];
-            NSLog(@"[WeChatPoints] new-member popup timed out, claim code queued for resend: %@", customer);
-            return;
-        }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            WXShowNewMemberPopup(wxid, retries - 1);
-        });
-        return;
-    }
-    NSString *code = [WXUIHelper presentClaimCodePopupForWxid:customer regenerate:NO
-        fromViewController:[WXUIHelper topViewController]];
-    [store appendOpLog:@"新客户入会" detail:[NSString stringWithFormat:@"%@ · %@", customer, code.length ? @"已发码" : @"发码失败"]];
-}
+/// 认领码 / 会员专链弹窗不再在 #下单 记账后自动弹出，由老板按需手动发送 #会员 触发。
 
 static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                            NSString *note, NSString *raw, NSString *kind, NSDate *effectiveDate,
@@ -353,8 +323,6 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
     dispatch_sync(records, ^{
         WXPointsStore *store = [WXPointsStore sharedStore];
         NSString *customer = [store resolvedWxidForWxid:wxid];
-        // 记账前判断是否为新客户（此前没有任何账本记录）
-        BOOL isNewCustomer = ([[store recordsForWxid:customer limit:1] count] == 0);
         NSError *error = nil;
         BOOL saved = testMode || [store addDelta:delta meters:meters forWxid:customer note:note raw:raw kind:kind
             effectiveDate:effectiveDate referralCount:referralCount referralRate:referralRate error:&error];
@@ -381,11 +349,6 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     WXFinishRecordNotice(wxid, raw, draft, receipt, title, composer, 2);
                 });
-                if (isNewCustomer && !testMode && [kind isEqualToString:WXMemberPurchaseKind]) {
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                        WXShowNewMemberPopup(customer ?: wxid, 20);
-                    });
-                }
             };
             BOOL hasSavedArea = [store provinceForWxid:customer].length > 0 || [store cityForWxid:customer].length > 0;
             BOOL wantBanner = !testMode && [kind isEqualToString:WXMemberPurchaseKind] &&
