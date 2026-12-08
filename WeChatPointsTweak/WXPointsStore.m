@@ -362,6 +362,13 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     }
     NSMutableDictionary *b = [self bucketForWxid:wxid create:YES];
     if (!b) { [_lock unlock]; return NO; }
+    NSString *existingAlias = [b[@"alias"] isKindOfClass:[NSString class]] ? b[@"alias"] : @"";
+    if (existingAlias.length == 0 && ![wxid hasPrefix:@"__"] && [NSThread isMainThread]) {
+        NSString *resolved = [WXContactHelper resolvedDisplayNameForWxid:wxid];
+        if (resolved.length > 0 && ![resolved isEqualToString:wxid]) {
+            b[@"alias"] = resolved;
+        }
+    }
     BOOL wasDirty = self.dirty;
     NSString *stamp = [self nowString];
 
@@ -913,9 +920,16 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     if (![alias isKindOfClass:[NSString class]]) alias = @"";
     [_lock unlock];
     if (alias.length == 0 && ![wxid hasPrefix:@"__"]) {
-        NSString *contactName = [WXContactHelper displayNameForWxid:wxid];
-        if (contactName.length > 0 && ![contactName isEqualToString:wxid]) {
-            alias = contactName;
+        __block NSString *resolved = @"";
+        if ([NSThread isMainThread]) {
+            resolved = [WXContactHelper resolvedDisplayNameForWxid:wxid] ?: @"";
+        } else {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                resolved = [WXContactHelper resolvedDisplayNameForWxid:wxid] ?: @"";
+            });
+        }
+        if (resolved.length > 0 && ![resolved isEqualToString:wxid]) {
+            alias = resolved;
         }
     }
     NSMutableDictionary *profile = [NSMutableDictionary dictionary];
@@ -968,6 +982,13 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     wxid = [self resolvedWxidForWxid:wxid];
     NSMutableDictionary *b = [self bucketForWxid:wxid create:YES];
     if (!b) { [_lock unlock]; return NO; }
+    NSString *existingAlias = [b[@"alias"] isKindOfClass:[NSString class]] ? b[@"alias"] : @"";
+    if (existingAlias.length == 0 && ![wxid hasPrefix:@"__"] && [NSThread isMainThread]) {
+        NSString *resolved = [WXContactHelper resolvedDisplayNameForWxid:wxid];
+        if (resolved.length > 0 && ![resolved isEqualToString:wxid]) {
+            b[@"alias"] = resolved;
+        }
+    }
     id prevToken = b[@"memberLinkToken"];
     id prevCreated = b[@"memberLinkCreatedAt"];
     BOOL wasDirty = self.dirty;
