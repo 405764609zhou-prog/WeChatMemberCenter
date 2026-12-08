@@ -1870,7 +1870,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             if (!self.visibleSettingsSections.count) return 12 + [WXPluginBridge extensionEntries].count;
             if ([self.settingsTitle isEqualToString:@"运行诊断"]) return 2;
             if ([self.settingsTitle isEqualToString:@"开发者工具"]) return 3 + [WXPluginBridge extensionEntries].count;
-            if ([self.settingsTitle isEqualToString:@"数据与安全"]) return 12;
+            if ([self.settingsTitle isEqualToString:@"数据与安全"]) return 13;
             return 8;
         case 8: return [self customerList].count;          // 客户管理
         case 9:
@@ -1891,7 +1891,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户称呼方式"]) return 50 + row;
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"]) return [@[@0,@9,@12,@1,@3,@41,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
     if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@1,@7,@2,@4,@5,@6,@3][row] integerValue];
-    if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-4),@(-3),@0,@1,@2,@3,@4,@(-5),@5,@6,@7][row] integerValue];
+    if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-6),@(-4),@(-3),@0,@1,@2,@3,@4,@(-5),@5,@6,@7][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 11 : -1;
     if (section == 7 && [self.settingsTitle isEqualToString:@"开发者工具"]) return row + (row < 3 ? 8 : 9);
     return row;
@@ -2357,6 +2357,13 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         }
     }
     else if (sec == 7) {
+        if (row == -6) {
+            cell.textLabel.text = @"全量重推本机全部账本";
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.imageView.image = WXSettingsRowIcon(@"icloud.and.arrow.up.fill", [UIColor systemBlueColor]);
+            [self setDetail:@"把本机全部客户的订单与资料批量重推至云端（后端自动去重）" forCell:cell];
+            return cell;
+        }
         if (row == -5) {
             cell.textLabel.text = @"一键清理所有数据（恢复出厂）";
             cell.textLabel.textColor = [UIColor systemRedColor];
@@ -2760,6 +2767,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     }
     else if (sec == 7) {
         switch (row) {
+            case -6: [self confirmFullResyncFromSettings]; break;
             case -5: [self confirmFactoryReset]; break;
             case -4: [self editAutoSyncSchedule]; break;
             case -3: [self confirmResetPullCursor]; break;
@@ -2966,6 +2974,9 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         ac.popoverPresentationController.sourceView = weakSelf.tableView;
         ac.popoverPresentationController.sourceRect = weakSelf.tableView.bounds;
         [weakSelf presentViewController:ac animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"立即手动全量重推全部账本" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [weakSelf confirmFullResyncFromSettings];
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.tableView;
@@ -3191,6 +3202,51 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             error.localizedDescription.length ? [NSString stringWithFormat:@"\n%@", error.localizedDescription] : @""];
         [self simpleAlert:msg];
     }];
+}
+
+- (void)confirmFullResyncFromSettings {
+    WXSyncService *sync = [WXSyncService sharedService];
+    if (![sync hasRepKey]) {
+        [self simpleAlert:@"请先在上方「同步密钥」里配置密钥后再全量重推。"];
+        return;
+    }
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"全量重推本机全部账本"
+        message:@"将本机全部客户的订单与资料按 100 条一批重新推给云端后端（后端按记录 ID 自动去重，绝不会重复记账）。\n\n适合清空云端或更换手机后恢复线上数据，确定开始吗？"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [confirm addAction:[UIAlertAction actionWithTitle:@"确认全量重推" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        UIAlertController *loading = [UIAlertController alertControllerWithTitle:@"正在全量重推…"
+            message:@"正在整理并推送本机全部客户账本，请稍候"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [weakSelf presentViewController:loading animated:YES completion:^{
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSArray *events = [[WXPointsStore sharedStore] allSyncEvents];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [[WXSyncService sharedService] resyncAllEvents:events completion:^(NSDictionary *result, NSError *error) {
+                        [loading dismissViewControllerAnimated:YES completion:^{
+                            __strong typeof(weakSelf) self = weakSelf;
+                            if (!self) return;
+                            [self reloadLogs];
+                            [self.tableView reloadData];
+                            NSUInteger pushed = [result[@"pushed"] unsignedIntegerValue];
+                            NSUInteger failed = [result[@"failed"] unsignedIntegerValue];
+                            NSUInteger total = [result[@"total"] unsignedIntegerValue];
+                            NSString *title = error ? @"全量重推未完成" : @"全量重推完成";
+                            NSString *msg = [NSString stringWithFormat:@"共 %lu 条记录，成功 %lu 条，失败 %lu 条。%@",
+                                (unsigned long)total, (unsigned long)pushed, (unsigned long)failed,
+                                error.localizedDescription.length ? [NSString stringWithFormat:@"\n%@", error.localizedDescription] : @""];
+                            UIAlertController *done = [UIAlertController alertControllerWithTitle:title
+                                message:msg preferredStyle:UIAlertControllerStyleAlert];
+                            [done addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                            [self presentViewController:done animated:YES completion:nil];
+                        }];
+                    }];
+                });
+            });
+        }];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)confirmResetPullCursor {
