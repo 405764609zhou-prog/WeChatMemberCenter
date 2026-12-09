@@ -1,0 +1,41 @@
+diff --git a/main/xiaozhi-server/core/handle/textHandler/listenMessageHandler.py b/main/xiaozhi-server/core/handle/textHandler/listenMessageHandler.py
+--- a/main/xiaozhi-server/core/handle/textHandler/listenMessageHandler.py
++++ b/main/xiaozhi-server/core/handle/textHandler/listenMessageHandler.py
+@@ -37,23 +37,11 @@ class ListenTextMessageHandler(TextMessageHandler):
+             conn.discard_queued_audio()
+             conn.reset_audio_states()
+         elif msg_json["state"] == "stop":
++            # A WebSocket stop can arrive before the ASR worker consumes its
++            # final frame. The worker flushes this marker after draining audio.
++            conn.mark_pending_voice_stop()
+             if conn.asr is None:
+-                conn.mark_pending_voice_stop()
+                 # 仅确认失败才提示，加载中不提示
+                 if conn._asr_load_failed:
+                     await conn._notice_asr_unavailable()
+-                return
+-
+-            conn.client_voice_stop = True
+-            if conn.asr.interface_type == InterfaceType.STREAM:
+-                # 流式模式下，发送结束请求
+-                asyncio.create_task(conn.asr._send_stop_request())
+-            else:
+-                # 非流式模式：直接触发ASR识别
+-                if len(conn.asr_audio) > 0:
+-                    asr_audio_task = conn.asr_audio.copy()
+-                    conn.reset_audio_states()
+-
+-                    if len(asr_audio_task) > 0:
+-                        await conn.asr.handle_voice_stop(conn, asr_audio_task)
+         elif msg_json["state"] == "detect":
+diff --git a/main/xiaozhi-server/core/connection.py b/main/xiaozhi-server/core/connection.py
+--- a/main/xiaozhi-server/core/connection.py
++++ b/main/xiaozhi-server/core/connection.py
+@@ -439,6 +439,7 @@ class ConnectionHandler:
+         if not self.asr_audio_queue.empty():
+             return
+         self._pending_voice_stop = False
++        self.client_voice_stop = True
+
+         if self.asr.interface_type == InterfaceType.STREAM:
+             asyncio.run_coroutine_threadsafe(self.asr._send_stop_request(), self.loop)

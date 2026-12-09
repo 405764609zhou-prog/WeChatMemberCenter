@@ -25,6 +25,10 @@
 - (void)sendJSON:(NSDictionary *)message;
 @end
 
+@interface WXXiaozhiCard (InteractionSmoke)
+- (void)beginReply;
+@end
+
 @interface WXXiaozhiSmokeSession : WXXiaozhiSession
 @property (nonatomic, strong) NSDictionary *sent;
 @end
@@ -340,6 +344,19 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     CGFloat collapsedHeight = [card systemLayoutSizeFittingSize:target withHorizontalFittingPriority:1000 verticalFittingPriority:50].height;
     [self check:tallHeight > shortHeight && collapsedHeight < shortHeight
         message:@"Long Xiaozhi text did not expand and collapse naturally"];
+    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [card beginReply];
+    UIButton *cancel = FindButtonContaining(card, @"取消");
+    [self check:cancel != nil && cancel.enabled message:@"A pending reply could not be cancelled"];
+    [cancel sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [self check:[FindButtonContaining(card, @"说话") isEnabled] &&
+        [[(UILabel *)[card valueForKey:@"status"] text] containsString:@"已取消"]
+        message:@"Cancelling a reply did not restore the microphone"];
+    [card beginReply];
+    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [self check:[FindButtonContaining(card, @"说话") isEnabled]
+        message:@"Collapsing during a reply left a pending microphone state"];
 
     NSData *pcm = [NSMutableData dataWithLength:1920 + 160];
     NSArray<NSData *> *packets = WXXiaozhiEncodePCM(pcm);

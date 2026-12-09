@@ -213,12 +213,28 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     [self armCollapse];
 }
 
-- (void)toggleTapped { [self setExpanded:self.body.hidden]; }
+- (void)toggleTapped {
+    if (!self.body.hidden && self.activity != WXXiaozhiIdle) [self cancelVoiceActivity];
+    [self setExpanded:self.body.hidden];
+}
+
+- (void)cancelVoiceActivity {
+    BOOL waiting = self.activity == WXXiaozhiConnecting || self.activity == WXXiaozhiWaiting;
+    [self stopAudio];
+    if (waiting) {
+        [self.session close];
+        self.connected = NO;
+        self.remindAfterConnect = NO;
+        self.recordAfterConnect = NO;
+        self.speakingReminder = NO;
+    }
+    [self setActivity:WXXiaozhiIdle status:waiting ? @"已取消这一轮，可以接着聊" : @"已停止语音"];
+}
 
 - (void)armCollapse {
     NSUInteger generation = ++self.collapseGeneration;
     if (self.body.hidden || !self.activeOnWorkbench || self.activity != WXXiaozhiIdle ||
-        self.editingSettings || self.pendingCustomer || UIAccessibilityIsVoiceOverRunning()) return;
+        self.editingSettings || self.pendingPermission || self.pendingCustomer || UIAccessibilityIsVoiceOverRunning()) return;
     NSTimeInterval seconds = MIN(65.0, MAX(25.0, 15.0 + self.replyLabel.text.length * 0.24));
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -246,9 +262,12 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 - (void)setActivity:(WXXiaozhiActivity)activity status:(NSString *)status {
     self.activity = activity;
     self.status.text = status;
-    [self.microphone setTitle:activity == WXXiaozhiRecording ? @"说完了" :
-        (activity == WXXiaozhiPlaying ? @"停止" : @"说话") forState:UIControlStateNormal];
-    self.microphone.enabled = activity != WXXiaozhiConnecting && activity != WXXiaozhiWaiting;
+    NSString *action = @"说话";
+    if (activity == WXXiaozhiRecording) action = @"说完了";
+    if (activity == WXXiaozhiPlaying) action = @"停止";
+    if (activity == WXXiaozhiConnecting || activity == WXXiaozhiWaiting) action = @"取消";
+    [self.microphone setTitle:action forState:UIControlStateNormal];
+    self.microphone.accessibilityLabel = action;
     [self armCollapse];
 }
 
@@ -298,9 +317,8 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 }
 
 - (void)micTapped {
-    if (self.activity == WXXiaozhiPlaying) {
-        [self stopAudio];
-        [self setActivity:WXXiaozhiIdle status:@"已停止播放"];
+    if (self.activity == WXXiaozhiPlaying || self.activity == WXXiaozhiConnecting || self.activity == WXXiaozhiWaiting) {
+        [self cancelVoiceActivity];
         return;
     }
     if (self.recorder) { [self.recorder stop]; return; }
@@ -316,13 +334,15 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
         return;
     }
     self.pendingPermission = YES;
+    [self armCollapse];
     __weak typeof(self) weakSelf = self;
     [AVAudioSession.sharedInstance requestRecordPermission:^(BOOL granted) {
         dispatch_async(dispatch_get_main_queue(), ^{
             typeof(self) self = weakSelf;
             if (!self) return;
             self.pendingPermission = NO;
-            if (!self.activeOnWorkbench || !self.connected || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+            if (!self.activeOnWorkbench || self.body.hidden || !self.connected ||
+                UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
             if (granted) [self startRecorder];
             else [self setActivity:WXXiaozhiIdle status:@"请在 iPhone 设置里允许微信使用麦克风。"];
         });
@@ -586,6 +606,7 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 }
 
 - (void)confirmSchedule {
+    if (!self.presenter) return;
     if (!self.pendingCustomer || self.presenter.presentedViewController || self.activity != WXXiaozhiIdle) return;
     WXRepCustomer *customer = self.pendingCustomer;
     NSDate *date = self.pendingDate;
@@ -594,7 +615,12 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
         preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
     [confirm addAction:[UIAlertAction actionWithTitle:@"保存安排" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        BOOL saved = [WXRepCommon scheduleFollowUpForWxid:customer.wxid on:date];
+        WXRepCustomer *current = [WXRepurchaseEngine customerForWxid:customer.wxid];
+        if (!current || [WXRepCommon isMutedForWxid:customer.wxid]) {
+            [weakSelf finishSchedule:@"客户记录已变动，请刷新后重新安排"];
+            return;
+        }
+        BOOL saved = [WXRepCommon scheduleFollowUpForWxid:current.wxid on:date];
         if (saved) [NSNotificationCenter.defaultCenter postNotificationName:WXRepFollowChangedNotification object:nil];
         [weakSelf finishSchedule:saved ? @"已记到跟进安排" : @"日期无效或保存失败"];
     }]];
