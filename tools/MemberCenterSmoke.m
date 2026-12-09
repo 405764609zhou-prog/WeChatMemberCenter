@@ -473,6 +473,15 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                 [detail.title isEqualToString:@"陈测试"] && detail.tableView.numberOfSections == 3
                 message:[NSString stringWithFormat:@"Customer screen did not render: top=%@ title=%@ sections=%ld",
                     NSStringFromClass([navigation.topViewController class]), detail.title, (long)detail.tableView.numberOfSections]];
+            NSMutableArray<UILabel *> *customerLabels = [NSMutableArray array];
+            CollectLabelsInView(detail.tableView.tableHeaderView, customerLabels);
+            BOOL hasCloudRank = NO, hasLocalTotalRank = NO;
+            for (UILabel *label in customerLabels) {
+                if ([label.accessibilityIdentifier isEqualToString:@"customer-cloud-month-rank"]) hasCloudRank = YES;
+                if ([label.text hasPrefix:@"总榜第"]) hasLocalTotalRank = YES;
+            }
+            [self check:hasCloudRank && !hasLocalTotalRank
+                message:@"Customer detail must use the cloud month rank badge without falling back to the local lifetime rank"];
             [self savePreview:@"05-member-ledger"];
             UIPasteboard.generalPasteboard.string = @"拿货 #加10";
             [UIView performWithoutAnimation:^{

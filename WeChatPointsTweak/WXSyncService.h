@@ -133,6 +133,10 @@ FOUNDATION_EXPORT const NSTimeInterval WXSyncOutboxMaxAgeSeconds;
 - (void)fetchMemberLinkForWxid:(NSString *)wxid
                     completion:(void (^)(NSString *link, NSError *error))completion;
 
+/// 读取客户商城的云端本月名次与净拿货米数，回调在主线程。
+- (void)fetchCustomerMonthRankForWxid:(NSString *)wxid
+                         completion:(void (^)(NSDictionary *result, NSError *error))completion;
+
 /// 推专链到后端（全量重推 / 恢复时用）：POST {baseURL}/sync/link，
 /// body {wxid, token_hash, created_at}，token_hash 为 token 的 SHA-256 hex，
 /// created_at 为整数秒。失败进 outbox 的 links 待推队列（按 wxid 去重）。
