@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event.repository.private
+    if: github.event.repository.private && github.ref != 'refs/heads/preview/xiaozhi-native'
     runs-on: macos-15
     timeout-minutes: 15
     env:
@@ -125,4 +125,38 @@ jobs:
           name: member-center-smoke-diagnostics
           path: ${{ runner.temp }}/member-center-smoke-diagnostics/
           if-no-files-found: warn
+          retention-days: 5
+
+  xiaozhi-preview:
+    if: github.event.repository.private && github.ref == 'refs/heads/preview/xiaozhi-native'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and verify the standalone iPhone plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/XiaozhiPreview.dylib"
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios14.0 -isysroot "$sdk" \
+            -dynamiclib -fobjc-arc -Os -Werror=unguarded-availability-new \
+            -framework Foundation -framework UIKit -framework AVFoundation \
+            -Wl,-no_adhoc_codesign -install_name @rpath/XiaozhiPreview.dylib \
+            XiaozhiPreview/XZVoicePreview.m -o "$output"
+          [[ "$(xcrun lipo -archs "$output")" == arm64 ]]
+          build_info="$(xcrun vtool -show-build "$output")"
+          grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' <<< "$build_info"
+          symbols="$(xcrun nm -gU "$output")"
+          grep -Fq '_OBJC_CLASS_$_XZNativePreviewVC' <<< "$symbols"
+          shasum -a 256 "$output"
+      - name: Upload standalone unsigned plugin
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: xiaozhi-preview-ios-arm64-unsigned
+          path: ${{ runner.temp }}/XiaozhiPreview.dylib
+          if-no-files-found: error
           retention-days: 5
