@@ -27,6 +27,7 @@
 
 @interface WXXiaozhiCard (InteractionSmoke)
 - (void)beginReply;
+- (NSDictionary *)toolNamed:(NSString *)name arguments:(NSDictionary *)arguments;
 @end
 
 @interface WXXiaozhiSmokeSession : WXXiaozhiSession
@@ -321,6 +322,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         message:@"Existing customer export did not reflect the current tier and exchange count"];
     [self check:[settings saveMemberLevels:oldLevels] message:@"Could not restore fixture tier settings"];
     [self verifyReturnWeekWithSettings:settings store:store];
+    [self verifyXiaozhiLedgerWithStore:store];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
@@ -427,6 +429,35 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:saved && returned[@"effectiveDate"] && [row[@"meters"] integerValue] == 25 &&
         [store metersForWxid:wxid] == 20 && !WXParseAccountingCommand(@"#退货5米 2099-02-01", settings, NULL)
         message:@"Backdated return did not use its actual week"];
+}
+
+- (void)verifyXiaozhiLedgerWithStore:(WXPointsStore *)store {
+    NSDate *now = NSDate.date;
+    NSDate *prior = [WXRepCommon.businessCalendar dateByAddingUnit:NSCalendarUnitMonth value:-1 toDate:now options:0];
+    NSInteger before = [[store ledgerSummaryForMonth:now][@"monthlyNetMeters"] integerValue];
+    NSInteger previous = [[store ledgerSummaryForMonth:prior][@"monthlyNetMeters"] integerValue];
+    NSString *fixture = @"fixture-xiaozhi-period";
+    BOOL bought = [store addDelta:25 meters:25 forWxid:fixture note:@"复测采购" raw:@"fixture-xz-buy"
+        kind:WXMemberPurchaseKind error:NULL];
+    BOOL returned = [store addDelta:-5 meters:-5 forWxid:fixture note:@"复测补录退货" raw:@"fixture-xz-return"
+        kind:WXMemberReturnKind effectiveDate:prior error:NULL];
+    UINavigationController *navigation = (UINavigationController *)self.window.rootViewController;
+    WXMemberWorkbenchVC *home = (WXMemberWorkbenchVC *)navigation.topViewController;
+    UISegmentedControl *period = [home valueForKey:@"periodSwitch"];
+    NSInteger original = period.selectedSegmentIndex;
+    period.selectedSegmentIndex = 1;
+    [period sendActionsForControlEvents:UIControlEventValueChanged];
+    WXXiaozhiCard *card = [home valueForKey:@"xiaozhiCard"];
+    NSDictionary *month = [card toolNamed:@"self.business.performance" arguments:@{}][@"month"];
+    NSString *expected = [NSNumberFormatter localizedStringFromNumber:@(before + 25) numberStyle:NSNumberFormatterDecimalStyle];
+    [self check:bought && returned && period && card &&
+        [[(UILabel *)[home valueForKey:@"purchaseTotal"] text] isEqualToString:expected] &&
+        [month[@"current"][@"monthlyNetMeters"] integerValue] == before + 25 &&
+        [month[@"previous"][@"monthlyNetMeters"] integerValue] == previous - 5
+        message:@"Workbench and Xiaozhi differed for a backdated return"];
+    [store deleteWxid:fixture];
+    period.selectedSegmentIndex = original;
+    [period sendActionsForControlEvents:UIControlEventValueChanged];
 }
 
 - (void)verifyFailedSaveFor:(NSString *)customer store:(WXPointsStore *)store {

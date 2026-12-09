@@ -645,29 +645,13 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 - (void)refreshLedger {
     WXPointsStore *store = [WXPointsStore sharedStore];
     if (self.periodSwitch && self.periodSwitch.selectedSegmentIndex == 1) {
-        NSDateFormatter *ymFmt = [NSDateFormatter new];
-        ymFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-        ymFmt.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
-        ymFmt.dateFormat = @"yyyy-MM";
-        NSString *monthPrefix = [ymFmt stringFromDate:[NSDate date]];
-        NSMutableSet *monthBuyers = [NSMutableSet set];
-        NSInteger monthMeters = 0, monthPoints = 0;
-        for (NSString *wxid in [store allWxidsSortedByPoints]) {
-            for (WXPointsRecord *r in [store recordsForWxid:wxid limit:200]) {
-                if (r.reversed) continue;
-                if ([r.date isKindOfClass:[NSString class]] && [r.date hasPrefix:monthPrefix]) {
-                    if (r.meters > 0) [monthBuyers addObject:wxid];
-                    monthMeters += r.meters;
-                    monthPoints += r.delta;
-                }
-            }
-        }
+        NSDictionary *ledger = [store ledgerSummaryForMonth:NSDate.date];
         self.customerCaption.text = @"本月活跃（人）";
-        self.purchaseCaption.text = @"本月采购（米）";
+        self.purchaseCaption.text = @"本月净采购（米）";
         self.pointsCaption.text = @"本月积分净增";
-        self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:@(monthBuyers.count) numberStyle:NSNumberFormatterDecimalStyle];
-        self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:@(monthMeters) numberStyle:NSNumberFormatterDecimalStyle];
-        self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:@(monthPoints) numberStyle:NSNumberFormatterDecimalStyle];
+        self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyActiveCustomers"] numberStyle:NSNumberFormatterDecimalStyle];
+        self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyNetMeters"] numberStyle:NSNumberFormatterDecimalStyle];
+        self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyNetPoints"] numberStyle:NSNumberFormatterDecimalStyle];
         return;
     }
     NSDictionary *statistics = [store statistics];
