@@ -17,10 +17,13 @@ LIBRARY_NAME = WeChatMemberCenter
 WeChatMemberCenter_FILES = Tweak.m WXPointsStore.m WXSyncService.m WXMemberCommand.m WXSettings.m WXSettingsVC.m WXSettingsHubVC.m WXMemberWorkbenchVC.m WXMemberCustomerVC.m WXContactHelper.m WXInputHelper.m WXAppLock.m WXUIHelper.m WXPluginRegister.m WXPluginBridge.m \
     ../Repurchase/RepurchaseTweak.m ../Repurchase/WXRepurchaseCommon.m ../Repurchase/WXRepTheme.m ../Repurchase/WXRepContactName.m \
     ../Repurchase/WXRepurchaseEngine.m ../Repurchase/WXRepurchaseBall.m ../Repurchase/WXRepAI.m ../Repurchase/WXRepurchaseVC.m
-WeChatMemberCenter_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore Security
+WeChatMemberCenter_FILES += WXXiaozhiSession.m WXXiaozhiCard.m WXOperatingPlan.m
+WeChatMemberCenter_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore Security AVFoundation
 
 # 体积优化：按函数/数据分段 + 链接期死代码消除 + 剥离本地符号
 WeChatMemberCenter_CFLAGS = -fobjc-arc -Wno-unused-parameter -Wno-objc-method-access -Os -ffunction-sections -fdata-sections
 WeChatMemberCenter_LDFLAGS += -Wl,-dead_strip -Wl,-x
+WeChatMemberCenter_CFLAGS += -I"$(WX_OPUS_INCLUDE)"
+WeChatMemberCenter_LDFLAGS += "$(WX_OPUS_LIBRARY)"
 
 include $(THEOS_MAKE_PATH)/library.mk

@@ -1734,6 +1734,86 @@ static NSString *WXEscapeCSVField(NSString *x) {
               @"levels":levelCount };
 }
 
+- (NSDictionary<NSString *, NSNumber *> *)ledgerSummaryForMonth:(NSDate *)date {
+    NSCalendar *calendar = WXStoreDateFormatter(@"yyyy-MM-dd").calendar;
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    NSDate *day = [calendar startOfDayForDate:date];
+    NSDate *month = nil;
+    [calendar rangeOfUnit:NSCalendarUnitMonth startDate:&month interval:NULL forDate:day];
+    NSDate *nextMonth = [calendar dateByAddingUnit:NSCalendarUnitMonth value:1 toDate:month options:0];
+    return [self ledgerSummaryFrom:month to:nextMonth includingDay:day];
+}
+
+- (NSDictionary<NSString *, NSDictionary *> *)performanceReviewForPeriod:(NSString *)period date:(NSDate *)date {
+    NSDateFormatter *format = WXStoreDateFormatter(@"yyyy-MM-dd");
+    NSCalendar *calendar = format.calendar;
+    calendar.timeZone = format.timeZone;
+    calendar.firstWeekday = 2;
+    NSCalendarUnit unit = [period isEqualToString:@"week"] ? NSCalendarUnitWeekOfYear : NSCalendarUnitMonth;
+    NSDate *start = nil;
+    [calendar rangeOfUnit:unit startDate:&start interval:NULL forDate:date];
+    NSDate *today = [calendar startOfDayForDate:date];
+    NSDate *tomorrow = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:today options:0];
+    NSDate *previous = [calendar dateByAddingUnit:unit value:-1 toDate:start options:0];
+    NSDate *earlier = [calendar dateByAddingUnit:unit value:-1 toDate:previous options:0];
+    return @{@"current": [self ledgerSummaryFrom:start to:tomorrow includingDay:today],
+             @"previous": [self ledgerSummaryFrom:previous to:start includingDay:today],
+             @"earlier": [self ledgerSummaryFrom:earlier to:previous includingDay:today]};
+}
+
+- (NSDictionary<NSString *, NSNumber *> *)ledgerSummaryFrom:(NSDate *)start to:(NSDate *)end includingDay:(NSDate *)day {
+    NSDateFormatter *format = WXStoreDateFormatter(@"yyyy-MM-dd");
+    NSCalendar *calendar = format.calendar;
+    calendar.timeZone = format.timeZone;
+    NSDate *nextDay = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:day options:0];
+    NSTimeInterval dayStart = day.timeIntervalSince1970, dayEnd = nextDay.timeIntervalSince1970;
+    NSTimeInterval monthStart = start.timeIntervalSince1970, monthEnd = end.timeIntervalSince1970;
+    NSString *dayKey = [format stringFromDate:day];
+    NSString *monthStartKey = [format stringFromDate:start];
+    NSString *monthEndKey = [format stringFromDate:end];
+
+    NSInteger monthlyNetMeters = 0, dailyNetMeters = 0, monthlyNetPoints = 0, purchaseMeters = 0, returnMeters = 0;
+    NSUInteger monthlyActiveCustomers = 0;
+    [_lock lock];
+    for (NSDictionary *bucket in _db.allValues) {
+        BOOL purchasedThisMonth = NO;
+        for (NSDictionary *record in bucket[@"records"]) {
+            if (![record isKindOfClass:NSDictionary.class] || [record[@"reversed"] boolValue]) continue;
+            BOOL onDay = NO;
+            NSNumber *stamp = record[@"stamp"];
+            if ([stamp isKindOfClass:NSNumber.class] && stamp.doubleValue > 0) {
+                NSTimeInterval timestamp = stamp.doubleValue;
+                if (timestamp < monthStart || timestamp >= monthEnd) continue;
+                onDay = timestamp >= dayStart && timestamp < dayEnd;
+            } else {
+                NSString *legacyDate = record[@"date"];
+                if (![legacyDate isKindOfClass:NSString.class] || legacyDate.length < 10) continue;
+                NSString *key = [legacyDate substringToIndex:10];
+                if ([key compare:monthStartKey] == NSOrderedAscending ||
+                    [key compare:monthEndKey] != NSOrderedAscending) continue;
+                onDay = [key isEqualToString:dayKey];
+            }
+            NSInteger meters = [record[@"meters"] integerValue];
+            monthlyNetMeters += meters;
+            monthlyNetPoints += [record[@"delta"] integerValue];
+            if (onDay) dailyNetMeters += meters;
+            if (meters > 0) {
+                purchasedThisMonth = YES;
+                purchaseMeters += meters;
+            } else {
+                returnMeters -= meters;
+            }
+        }
+        if (purchasedThisMonth) monthlyActiveCustomers++;
+    }
+    [_lock unlock];
+    NSString *archive = [[self backupDirectory] stringByAppendingPathComponent:@"archive"];
+    BOOL archived = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:archive error:NULL].count > 0;
+    return @{@"monthlyNetMeters": @(monthlyNetMeters), @"dailyNetMeters": @(dailyNetMeters),
+             @"monthlyActiveCustomers": @(monthlyActiveCustomers), @"monthlyNetPoints": @(monthlyNetPoints),
+             @"purchaseMeters": @(purchaseMeters), @"returnMeters": @(returnMeters), @"hasArchivedRecords": @(archived)};
+}
+
 #pragma mark - 导出
 
 static NSString *WXWeeklyMaskedName(NSString *name) {

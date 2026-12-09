@@ -30,6 +30,7 @@ smoke-app:
 		-isysroot "$(SIMULATOR_SDK)" $(WeChatMemberCenter_CFLAGS) \
 		$(WeChatMemberCenter_FILES) ../tools/MemberCenterSmoke.m \
 		$(foreach framework,$(WeChatMemberCenter_FRAMEWORKS),-framework $(framework)) \
+		"$(WX_OPUS_SIMULATOR_LIBRARY)" \
 		-o "$(SIMULATOR_EXE)"
 MAKEFILE
 make --no-print-directory -f "$work/smoke.mk" smoke-app \

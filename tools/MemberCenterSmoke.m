@@ -1,6 +1,8 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "../WeChatPointsTweak/WXMemberWorkbenchVC.h"
+#import "../WeChatPointsTweak/WXXiaozhiCard.h"
+#import "../WeChatPointsTweak/WXXiaozhiSession.h"
 #import "../WeChatPointsTweak/WXMemberCustomerVC.h"
 #import "../WeChatPointsTweak/WXPointsStore.h"
 #import "../WeChatPointsTweak/WXSettings.h"
@@ -167,6 +169,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
 }
 
 - (void)exerciseMemberCenter {
+    [self verifyXiaozhiTemplate];
     UIAlertController *query = [WXUIHelper queryResultAlertWithTitle:@"客户积分" message:@"当前积分：100"
         copyText:@"您好，您当前有 100 积分，会员等级为普通会员。"];
     [self check:[query.actions.firstObject.title isEqualToString:@"复制查询结果"] &&
@@ -305,6 +308,36 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                    dispatch_get_main_queue(), ^{
         [self checkFollowUpAndExportFor:customer name:name store:store];
     });
+}
+
+- (void)verifyXiaozhiTemplate {
+    WXXiaozhiCard *card = [[WXXiaozhiCard alloc] initWithPresenter:self.window.rootViewController];
+    UIButton *toggle = (UIButton *)FindButtonContaining(card, @"展开");
+    [self check:toggle != nil && [[toggle titleForState:UIControlStateNormal] isEqualToString:@"展开"]
+        message:@"Xiaozhi template did not start collapsed"];
+    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
+    CGSize target = CGSizeMake(280, UILayoutFittingCompressedSize.height);
+    CGFloat shortHeight = [card systemLayoutSizeFittingSize:target withHorizontalFittingPriority:1000 verticalFittingPriority:50].height;
+    UILabel *reply = [card valueForKey:@"replyLabel"];
+    reply.text = [@"先问窗纱库存，再确认两家门店的新布规格和回访时间。"
+        stringByPaddingToLength:180 withString:@"需要补货的话，可以接着问哪一款。" startingAtIndex:0];
+    CGFloat tallHeight = [card systemLayoutSizeFittingSize:target withHorizontalFittingPriority:1000 verticalFittingPriority:50].height;
+    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
+    CGFloat collapsedHeight = [card systemLayoutSizeFittingSize:target withHorizontalFittingPriority:1000 verticalFittingPriority:50].height;
+    [self check:tallHeight > shortHeight && collapsedHeight < shortHeight
+        message:@"Long Xiaozhi text did not expand and collapse naturally"];
+
+    NSData *pcm = [NSMutableData dataWithLength:1920 + 160];
+    NSArray<NSData *> *packets = WXXiaozhiEncodePCM(pcm);
+    NSData *wav = WXXiaozhiWAV(pcm, 16000);
+    [self check:packets.count == 2 && packets.firstObject.length > 0 &&
+        wav.length == pcm.length + 44 && memcmp(wav.bytes, "RIFF", 4) == 0 &&
+        !WXXiaozhiEncodePCM([NSData data])
+        message:@"Xiaozhi audio framing or WAV output failed"];
+    WXXiaozhiSession *session = [WXXiaozhiSession new];
+    [self check:![session connectTo:[NSURL URLWithString:@"ws://localhost"] token:@"fixture"] &&
+        ![session connectTo:[NSURL URLWithString:@"wss://localhost"] token:@""]
+        message:@"Xiaozhi accepted a cleartext endpoint or a missing token"];
 }
 
 - (void)verifyReturnWeekWithSettings:(WXSettings *)settings store:(WXPointsStore *)store {

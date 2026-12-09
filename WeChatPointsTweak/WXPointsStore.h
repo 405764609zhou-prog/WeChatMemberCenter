@@ -175,6 +175,11 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 /// 总览统计：客户数、总积分、总米数、各等级人数
 - (NSDictionary *)statistics;
 
+/// 北京时间指定日期及所属月份的本地账本汇总。净米数含退货，已撤销流水不计入。
+- (NSDictionary<NSString *, NSNumber *> *)ledgerSummaryForMonth:(NSDate *)date;
+/// 本期截至当天、上期整期、上上期整期。week 按北京时间周一至周日。
+- (NSDictionary<NSString *, NSDictionary *> *)performanceReviewForPeriod:(NSString *)period date:(NSDate *)date;
+
 /// 导出全部客户积分表为 CSV，返回临时文件路径
 - (NSString *)exportCSVPath;
 
