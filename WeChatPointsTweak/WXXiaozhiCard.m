@@ -476,6 +476,13 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     [sheet addAction:[UIAlertAction actionWithTitle:switchLabel style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [weakSelf saveSettings:weakSheet.textFields plan:plan toggleReminder:YES];
     }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"复制设备编号" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSDictionary *identity = WXXiaozhiSession.deviceIdentity;
+        UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"Client-Id: %@\nDevice-Id: %@",
+            identity[@"clientId"], identity[@"deviceId"]];
+        weakSelf.editingSettings = NO;
+        [weakSelf setActivity:WXXiaozhiIdle status:@"编号已复制，可用于签发服务令牌。"];
+    }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         weakSelf.editingSettings = NO;
         [weakSelf armCollapse];

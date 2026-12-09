@@ -6,6 +6,7 @@ typedef void (^WXXiaozhiEventHandler)(NSString *event, id value);
 @interface WXXiaozhiSession : NSObject
 @property (nonatomic, copy) WXXiaozhiEventHandler onEvent;
 @property (nonatomic, copy) WXXiaozhiToolHandler runTool;
++ (NSDictionary<NSString *, NSString *> *)deviceIdentity;
 - (BOOL)connectTo:(NSURL *)url token:(NSString *)token;
 - (void)close;
 - (void)sendRecording:(NSURL *)file;

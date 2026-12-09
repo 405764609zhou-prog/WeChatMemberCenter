@@ -385,7 +385,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [peer receiveJSON:@{@"type": @"tts", @"state": @"sentence_start", @"text": @"本周采购四百二十米。"}];
     [peer appendAudio:packets.firstObject];
     [peer receiveJSON:@{@"type": @"tts", @"state": @"stop"}];
-    [self check:[events containsObject:@"sentence"] && [events.lastObject isEqual:@"reply"] && voice.length == 44 + 1920
+    [self check:[events containsObject:@"sentence"] && [events.lastObject isEqual:@"reply"] && voice.length == 44 + 5760
         message:@"Xiaozhi did not decode Opus and emit subtitle plus WAV reply"];
     [peer close];
 }

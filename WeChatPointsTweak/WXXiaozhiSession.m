@@ -110,28 +110,32 @@ static NSArray *WXVoiceTools(void) {
     });
 }
 
++ (NSDictionary<NSString *, NSString *> *)deviceIdentity {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSString *client = [store stringForKey:@"WXP_XiaozhiClient"];
+    if (![[NSUUID alloc] initWithUUIDString:client ?: @""]) {
+        client = NSUUID.UUID.UUIDString.lowercaseString;
+        [store setObject:client forKey:@"WXP_XiaozhiClient"];
+    }
+    NSString *idBody = [client stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    NSString *device = [NSString stringWithFormat:@"02:%@:%@:%@:%@:%@",
+        [idBody substringWithRange:NSMakeRange(0, 2)], [idBody substringWithRange:NSMakeRange(2, 2)],
+        [idBody substringWithRange:NSMakeRange(4, 2)], [idBody substringWithRange:NSMakeRange(6, 2)],
+        [idBody substringWithRange:NSMakeRange(8, 2)]];
+    return @{@"clientId": client, @"deviceId": device};
+}
+
 - (BOOL)connectTo:(NSURL *)url token:(NSString *)token {
     if (![url.scheme.lowercaseString isEqualToString:@"wss"] || !url.host.length ||
         url.user.length || url.password.length || !token.length ||
         [token rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return NO;
     [self close];
-    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    NSString *client = [store stringForKey:@"WXP_XiaozhiClient"];
-    if (!client.length) {
-        client = NSUUID.UUID.UUIDString.lowercaseString;
-        [store setObject:client forKey:@"WXP_XiaozhiClient"];
-    }
-    NSString *idBody = [client stringByReplacingOccurrencesOfString:@"-" withString:@""];
-    if (idBody.length < 10) return NO;
-    NSString *device = [NSString stringWithFormat:@"02:%@:%@:%@:%@:%@",
-        [idBody substringWithRange:NSMakeRange(0, 2)], [idBody substringWithRange:NSMakeRange(2, 2)],
-        [idBody substringWithRange:NSMakeRange(4, 2)], [idBody substringWithRange:NSMakeRange(6, 2)],
-        [idBody substringWithRange:NSMakeRange(8, 2)]];
+    NSDictionary *identity = WXXiaozhiSession.deviceIdentity;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
     [request setValue:@"1" forHTTPHeaderField:@"Protocol-Version"];
-    [request setValue:device forHTTPHeaderField:@"Device-Id"];
-    [request setValue:client forHTTPHeaderField:@"Client-Id"];
+    [request setValue:identity[@"deviceId"] forHTTPHeaderField:@"Device-Id"];
+    [request setValue:identity[@"clientId"] forHTTPHeaderField:@"Client-Id"];
     self.socket = [NSURLSession.sharedSession webSocketTaskWithRequest:request];
     [self.socket resume];
     [self receiveOn:self.socket];
@@ -200,7 +204,9 @@ static NSArray *WXVoiceTools(void) {
             return;
         }
         int error;
-        self.outputRate = rate.unsignedIntValue;
+        // Opus accepts any supported decoder rate. A stable 48 kHz output also handles
+        // deployments whose hello echoes the input rate but whose TTS sends at 24 kHz.
+        self.outputRate = 48000;
         self.decoder = opus_decoder_create((opus_int32)self.outputRate, 1, &error);
         if (!self.decoder || error != OPUS_OK) { [self fail:@"无法启动小智语音解码。"]; return; }
         self.sessionID = message[@"session_id"];
