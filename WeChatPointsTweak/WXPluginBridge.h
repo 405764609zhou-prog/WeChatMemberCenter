@@ -46,6 +46,8 @@ extern NSString * const WeChatPointsDataFileDidUpdateNotification;
 /// statistics / levels / customers[]（含积分、米数、等级、排名、标签、最近流水）。
 /// 扩展插件可直接拿，不必自己解析 plist。
 + (NSDictionary *)sharedSnapshot;
+/// 给同进程经营助手的只读摘要。只有日期、数量与任务进度，不含客户标识和流水原文。
++ (NSDictionary *)operatingContext;
 /// 把快照写成 JSON 文件并返回路径（后台「导出对接快照」用）
 + (NSString *)exportSnapshotJSON;
 

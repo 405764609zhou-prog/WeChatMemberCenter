@@ -9,6 +9,9 @@
 #import "WXPointsStore.h"
 #import "WXSettings.h"
 #import "WXConfig.h"
+#import "WXOperatingPlan.h"
+#import "../Repurchase/WXRepurchaseCommon.h"
+#import "../Repurchase/WXRepurchaseEngine.h"
 
 NSString * const WeChatPointsDidHandleCommandNotification = @"WeChatPointsDidHandleCommandNotification";
 NSString * const WeChatPointsDataFileDidUpdateNotification = @"WeChatPointsDataFileDidUpdateNotification";
@@ -25,6 +28,28 @@ static NSString *gBridgeLastBroadcast = nil;
 @end
 
 @implementation WXPluginBridge
+
++ (NSDictionary *)operatingContext {
+    NSDate *now = [NSDate date];
+    WXOperatingPlan *plan = [[WXOperatingPlan alloc] initWithDefaults:NSUserDefaults.standardUserDefaults date:now];
+    NSDictionary *ledger = [[WXPointsStore sharedStore] ledgerSummaryForMonth:now];
+    NSInteger net = [ledger[@"monthlyNetMeters"] integerValue];
+    id followed = [WXRepCommon readOwnStore][@"followed"];
+    NSString *followDay = [WXRepCommon dayKey:now];
+    NSUInteger completedFollowUps = 0;
+    if ([followed isKindOfClass:NSDictionary.class]) {
+        for (id day in [followed allValues]) {
+            if ([followDay isEqual:day]) completedFollowUps++;
+        }
+    }
+    return @{@"schema": @"wxpoints.operating.v1", @"day": plan.dayKey, @"month": plan.monthKey,
+             @"monthlyTarget": @(plan.monthlyTarget), @"ledger": ledger,
+             @"remainingWorkdays": @(plan.remainingWorkdays),
+             @"dailyRequiredMeters": @([plan dailyRequiredMetersForNetMeters:net]),
+             @"newCustomers": @(plan.newCustomerCount), @"newCustomerTarget": @(plan.dailyNewCustomerTarget),
+             @"completedFollowUps": @(completedFollowUps), @"followUpTarget": @(plan.dailyFollowUpTarget),
+             @"pendingFollowUps": @([WXRepurchaseEngine todayList].count), @"casePosted": @(plan.casePosted)};
+}
 
 + (instancetype)shared {
     static WXPluginBridge *inst = nil;

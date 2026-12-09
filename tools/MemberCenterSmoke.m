@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #import "../WeChatPointsTweak/WXMemberWorkbenchVC.h"
 #import "../WeChatPointsTweak/WXMemberCustomerVC.h"
+#import "../WeChatPointsTweak/WXOperatingPlan.h"
 #import "../WeChatPointsTweak/WXPointsStore.h"
 #import "../WeChatPointsTweak/WXSettings.h"
 #import "../WeChatPointsTweak/WXMemberCommand.h"
@@ -167,6 +168,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
 }
 
 - (void)exerciseMemberCenter {
+    [self verifyOperatingPlan];
     UIAlertController *query = [WXUIHelper queryResultAlertWithTitle:@"客户积分" message:@"当前积分：100"
         copyText:@"您好，您当前有 100 积分，会员等级为普通会员。"];
     [self check:[query.actions.firstObject.title isEqualToString:@"复制查询结果"] &&
@@ -300,11 +302,84 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         message:@"Existing customer export did not reflect the current tier and exchange count"];
     [self check:[settings saveMemberLevels:oldLevels] message:@"Could not restore fixture tier settings"];
     [self verifyReturnWeekWithSettings:settings store:store];
+    [self verifyOperatingLedgerWithStore:store];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self checkFollowUpAndExportFor:customer name:name store:store];
     });
+}
+
+- (void)verifyOperatingPlan {
+    NSString *suite = [@"member-center-smoke.operating-plan." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
+    NSDate *dec30 = [iso dateFromString:@"2026-12-30T04:00:00Z"];
+    WXOperatingPlan *plan = [[WXOperatingPlan alloc] initWithDefaults:defaults date:dec30];
+    [self check:plan.monthlyTarget == 0 && plan.dailyNewCustomerTarget == 3 && plan.dailyFollowUpTarget == 3 &&
+        plan.remainingWorkdays == 2 && [plan dailyRequiredMetersForNetMeters:-10] == 0
+        message:@"Operating plan default targets or inclusive workday count are incorrect"];
+
+    [plan setMonthlyTarget:100];
+    [plan setDailyNewCustomerTarget:5];
+    [plan setDailyFollowUpTarget:-1];
+    [plan setNewCustomerCount:2];
+    [plan setCasePosted:YES];
+    [self check:[plan dailyRequiredMetersForNetMeters:17] == 42 &&
+        [plan dailyRequiredMetersForNetMeters:-25] == 63 && [plan dailyRequiredMetersForNetMeters:101] == 0
+        message:@"Operating pace did not round up, include refunded meters or stop after reaching target"];
+
+    WXOperatingPlan *reloaded = [[WXOperatingPlan alloc] initWithDefaults:defaults date:dec30];
+    [self check:reloaded.monthlyTarget == 100 && reloaded.dailyNewCustomerTarget == 5 &&
+        reloaded.dailyFollowUpTarget == 0 && reloaded.newCustomerCount == 2 && reloaded.casePosted
+        message:@"Operating plan did not persist target or confirmed daily actions"];
+    WXOperatingPlan *lastDay = [[WXOperatingPlan alloc] initWithDefaults:defaults
+        date:[iso dateFromString:@"2026-12-31T15:59:59Z"]];
+    WXOperatingPlan *newMonth = [[WXOperatingPlan alloc] initWithDefaults:defaults
+        date:[iso dateFromString:@"2026-12-31T16:00:00Z"]];
+    [self check:[lastDay.dayKey isEqualToString:@"2026-12-31"] && lastDay.remainingWorkdays == 1 &&
+        lastDay.monthlyTarget == 100 && lastDay.newCustomerCount == 0 && !lastDay.casePosted &&
+        [newMonth.dayKey isEqualToString:@"2027-01-01"] && newMonth.monthlyTarget == 0 &&
+        newMonth.dailyNewCustomerTarget == 5
+        message:@"Operating plan used a different day or month boundary from the Beijing ledger"];
+    WXOperatingPlan *sunday = [[WXOperatingPlan alloc] initWithDefaults:defaults
+        date:[iso dateFromString:@"2027-01-31T04:00:00Z"]];
+    [sunday setMonthlyTarget:100];
+    [self check:sunday.remainingWorkdays == 0 && [sunday dailyRequiredMetersForNetMeters:17] == 0
+        message:@"Last Sunday of the month produced a fabricated daily operating pace"];
+    [defaults removePersistentDomainForName:suite];
+}
+
+- (void)verifyOperatingLedgerWithStore:(WXPointsStore *)store {
+    NSDate *today = [NSDate date];
+    NSDate *previousMonth = [[WXRepCommon businessCalendar] dateByAddingUnit:NSCalendarUnitMonth
+        value:-2 toDate:today options:0];
+    NSDictionary *before = [store ledgerSummaryForMonth:today];
+    NSDictionary *beforeHistorical = [store ledgerSummaryForMonth:previousMonth];
+    NSString *wxid = @"fixture-operating-ledger";
+    BOOL bought = [store addDelta:100 meters:100 forWxid:wxid note:@"经营进度采购" raw:@"fixture-operating-buy"
+        kind:WXMemberPurchaseKind error:NULL];
+    WXPointsRecord *purchase = [store recordsForWxid:wxid limit:1].firstObject;
+    BOOL returned = [store addDelta:-25 meters:-25 forWxid:wxid note:@"经营进度补录退货" raw:@"fixture-operating-return"
+        kind:WXMemberReturnKind effectiveDate:previousMonth error:NULL];
+    NSDictionary *current = [store ledgerSummaryForMonth:today];
+    NSDictionary *historical = [store ledgerSummaryForMonth:previousMonth];
+    [self check:bought && returned &&
+        [current[@"monthlyNetMeters"] integerValue] - [before[@"monthlyNetMeters"] integerValue] == 100 &&
+        [current[@"dailyNetMeters"] integerValue] - [before[@"dailyNetMeters"] integerValue] == 100 &&
+        [current[@"monthlyActiveCustomers"] integerValue] - [before[@"monthlyActiveCustomers"] integerValue] == 1 &&
+        [current[@"monthlyNetPoints"] integerValue] - [before[@"monthlyNetPoints"] integerValue] == 100 &&
+        [historical[@"monthlyNetMeters"] integerValue] - [beforeHistorical[@"monthlyNetMeters"] integerValue] == -25 &&
+        [historical[@"dailyNetMeters"] integerValue] - [beforeHistorical[@"dailyNetMeters"] integerValue] == -25
+        message:@"Operating ledger counted a backdated return on the wrong day or ignored actual purchases"];
+
+    WXPointsRecord *refund = [store recordsForWxid:wxid limit:1].firstObject;
+    BOOL reversed = [store reverseRecord:refund.recordID forWxid:wxid error:NULL] &&
+        [store reverseRecord:purchase.recordID forWxid:wxid error:NULL];
+    [self check:reversed && [[store ledgerSummaryForMonth:today] isEqualToDictionary:before] &&
+        [[store ledgerSummaryForMonth:previousMonth] isEqualToDictionary:beforeHistorical]
+        message:@"Operating ledger kept reversed records in month or day totals"];
+    [store deleteWxid:wxid];
 }
 
 - (void)verifyReturnWeekWithSettings:(WXSettings *)settings store:(WXPointsStore *)store {

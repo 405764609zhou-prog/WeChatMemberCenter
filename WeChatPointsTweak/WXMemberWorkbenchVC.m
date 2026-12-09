@@ -1,5 +1,6 @@
 #import "WXMemberWorkbenchVC.h"
 #import "WXAppLock.h"
+#import "WXOperatingPlan.h"
 #import "WXPluginBridge.h"
 #import "WXPointsStore.h"
 #import "WXSettings.h"
@@ -8,6 +9,7 @@
 #import "WXUIHelper.h"
 #import "../Repurchase/WXRepurchaseVC.h"
 #import "../Repurchase/WXRepurchaseBall.h"
+#import "../Repurchase/WXRepurchaseEngine.h"
 
 extern NSString * const kWXSettingsPanelDidClose;
 
@@ -432,6 +434,8 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 @property (nonatomic, strong) WXWorkbenchRow *syncKeyRow;
 @property (nonatomic, strong) WXWorkbenchRow *resyncRow;
 @property (nonatomic, strong) WXWorkbenchRow *pendingClaimRow;
+@property (nonatomic, strong) WXWorkbenchRow *operatingGoal;
+@property (nonatomic, strong) WXWorkbenchRow *operatingToday;
 @property (nonatomic, assign) BOOL syncBusy;
 @end
 
@@ -522,6 +526,21 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     UIStackView *dailyGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"常用业务"), gridRow1, gridRow2],
                                                UILayoutConstraintAxisVertical, 12);
 
+    self.operatingGoal = [[WXWorkbenchRow alloc] initWithTitle:@"本月目标" summary:@"" symbol:@"target"];
+    [self.operatingGoal addTarget:self action:@selector(editOperatingTargets) forControlEvents:UIControlEventTouchUpInside];
+    self.operatingToday = [[WXWorkbenchRow alloc] initWithTitle:@"今日必做" summary:@"" symbol:@"checklist"];
+    [self.operatingToday addTarget:self action:@selector(showOperatingTasks) forControlEvents:UIControlEventTouchUpInside];
+    WXWorkbenchTile *review = [[WXWorkbenchTile alloc] initWithTitle:@"周月复盘"
+        summary:@"净米数、门店与退货" symbol:@"chart.bar.xaxis" tint:UIColor.systemTealColor];
+    [review addTarget:self action:@selector(chooseOperatingReview) forControlEvents:UIControlEventTouchUpInside];
+    WXWorkbenchTile *care = [[WXWorkbenchTile alloc] initWithTitle:@"客户维护"
+        summary:@"客户多久没返单" symbol:@"person.2.wave.2" tint:WXWorkbenchAccent()];
+    [care addTarget:self action:@selector(showCustomerCare) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *operatingRow = WXWorkbenchStack(@[review, care], UILayoutConstraintAxisHorizontal, 12);
+    operatingRow.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *operating = WXWorkbenchStack(@[self.operatingGoal, self.operatingToday, operatingRow],
+                                              UILayoutConstraintAxisVertical, 10);
+
     self.pendingClaimRow = [[WXWorkbenchRow alloc] initWithTitle:@"待补发认领码"
         summary:@"暂无待补发的认领码" symbol:@"envelope"];
     [self.pendingClaimRow addTarget:self action:@selector(pendingClaimTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -535,11 +554,13 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), adminWeb, self.pendingClaimRow, settings],
                                              UILayoutConstraintAxisVertical, 10);
     UIStackView *actions = WXWorkbenchStack(@[dailyGroup, auxGroup], UILayoutConstraintAxisVertical, 18);
-    WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, actions], UILayoutConstraintAxisVertical, 18), self.view);
+    WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, operating, actions], UILayoutConstraintAxisVertical, 18), self.view);
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(followUpDidChange:) name:WXRepFollowChangedNotification object:nil];
     [center addObserver:self selector:@selector(outboxArchived:) name:WXSyncOutboxArchivedNotification object:nil];
     [center addObserver:self selector:@selector(cloudPulled:) name:WXPointsDidPullCloudNotification object:nil];
+    [center addObserver:self selector:@selector(cloudPulled:) name:WeChatPointsDataFileDidUpdateNotification object:nil];
+    [center addObserver:self selector:@selector(cloudPulled:) name:UIApplicationSignificantTimeChangeNotification object:nil];
     [center addObserver:self selector:@selector(appDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
 }
 
@@ -564,6 +585,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 
 - (void)appDidBecomeActive:(NSNotification *)notification {
     if (!self.viewIfLoaded.window || self.navigationController.topViewController != self) return;
+    [self refreshLedger];
     __weak typeof(self) weakSelf = self;
     [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSDictionary *result, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
@@ -629,30 +651,16 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 
 - (void)refreshLedger {
     WXPointsStore *store = [WXPointsStore sharedStore];
+    NSDictionary *context = [WXPluginBridge operatingContext];
+    NSDictionary *ledger = context[@"ledger"];
+    [self updateOperatingRows:context];
     if (self.periodSwitch && self.periodSwitch.selectedSegmentIndex == 1) {
-        NSDateFormatter *ymFmt = [NSDateFormatter new];
-        ymFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-        ymFmt.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
-        ymFmt.dateFormat = @"yyyy-MM";
-        NSString *monthPrefix = [ymFmt stringFromDate:[NSDate date]];
-        NSMutableSet *monthBuyers = [NSMutableSet set];
-        NSInteger monthMeters = 0, monthPoints = 0;
-        for (NSString *wxid in [store allWxidsSortedByPoints]) {
-            for (WXPointsRecord *r in [store recordsForWxid:wxid limit:200]) {
-                if (r.reversed) continue;
-                if ([r.date isKindOfClass:[NSString class]] && [r.date hasPrefix:monthPrefix]) {
-                    if (r.meters > 0) [monthBuyers addObject:wxid];
-                    monthMeters += r.meters;
-                    monthPoints += r.delta;
-                }
-            }
-        }
         self.customerCaption.text = @"本月活跃（人）";
-        self.purchaseCaption.text = @"本月采购（米）";
+        self.purchaseCaption.text = @"本月净采购（米）";
         self.pointsCaption.text = @"本月积分净增";
-        self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:@(monthBuyers.count) numberStyle:NSNumberFormatterDecimalStyle];
-        self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:@(monthMeters) numberStyle:NSNumberFormatterDecimalStyle];
-        self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:@(monthPoints) numberStyle:NSNumberFormatterDecimalStyle];
+        self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyActiveCustomers"] numberStyle:NSNumberFormatterDecimalStyle];
+        self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyNetMeters"] numberStyle:NSNumberFormatterDecimalStyle];
+        self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyNetPoints"] numberStyle:NSNumberFormatterDecimalStyle];
         return;
     }
     NSDictionary *statistics = [store statistics];
@@ -665,6 +673,269 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
                                                                numberStyle:NSNumberFormatterDecimalStyle];
     self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:statistics[@"totalPoints"] ?: @0
                                                              numberStyle:NSNumberFormatterDecimalStyle];
+}
+
+- (void)updateOperatingRows:(NSDictionary *)context {
+    NSDictionary *ledger = context[@"ledger"];
+    NSInteger target = [context[@"monthlyTarget"] integerValue];
+    NSInteger remaining = [context[@"remainingWorkdays"] integerValue];
+    NSInteger rate = [context[@"dailyRequiredMeters"] integerValue];
+    NSString *scope = [ledger[@"hasArchivedRecords"] boolValue] ? @"本机可读流水（有旧归档）" : @"本机账本（含已同步流水）";
+    NSString *meterText = [NSString stringWithFormat:@"%@ 米",
+        [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyNetMeters"] numberStyle:NSNumberFormatterDecimalStyle]];
+    NSString *pace = target == 0 ? @"点此设定本月目标" :
+        (rate > 0 ? [NSString stringWithFormat:@"剩 %ld 个工作日 · 日均还需 %ld 米", (long)remaining, (long)rate] :
+            ([ledger[@"monthlyNetMeters"] integerValue] >= target ? @"本月目标已达成" : @"本月暂无剩余工作日"));
+    NSString *progress = target > 0 ? [NSString stringWithFormat:@"%@ / %ld 米", meterText, (long)target] : meterText;
+    self.operatingGoal.summaryLabel.text = [NSString stringWithFormat:@"%@ · %@\n%@", scope, progress, pace];
+    NSInteger pending = [context[@"pendingFollowUps"] integerValue];
+    BOOL casePosted = [context[@"casePosted"] boolValue];
+    NSString *next = pending > 0 ? @"先从到期待跟进客户中挑一位。" : (casePosted ? @"看看还有哪项需要记录。" : @"先从一张真实案例照片开始。");
+    if (casePosted && [context[@"newCustomers"] integerValue] >= [context[@"newCustomerTarget"] integerValue] &&
+        [context[@"completedFollowUps"] integerValue] >= [context[@"followUpTarget"] integerValue]) {
+        next = @"今天的计划已完成。";
+    }
+    self.operatingToday.summaryLabel.text = [NSString stringWithFormat:@"新客 %@/%@ · 跟进 %@/%@ · 案例 %@\n%@",
+        context[@"newCustomers"], context[@"newCustomerTarget"], context[@"completedFollowUps"],
+        context[@"followUpTarget"], casePosted ? @"已发" : @"待发", next];
+}
+
+- (WXOperatingPlan *)currentOperatingPlan {
+    return [[WXOperatingPlan alloc] initWithDefaults:NSUserDefaults.standardUserDefaults date:[NSDate date]];
+}
+
+- (NSInteger)operatingNumberInField:(UITextField *)field {
+    NSString *input = [field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"];
+    if (!input.length || input.length > 7 || [input rangeOfCharacterFromSet:digits.invertedSet].location != NSNotFound) return -1;
+    return input.integerValue;
+}
+
+- (void)editOperatingTargets {
+    WXOperatingPlan *plan = [self currentOperatingPlan];
+    NSArray *names = @[@"本月目标（米）", @"每日新增客户（人）", @"每日跟进老客（人）"];
+    NSArray *values = @[@(plan.monthlyTarget), @(plan.dailyNewCustomerTarget), @(plan.dailyFollowUpTarget)];
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"经营目标"
+        message:@"工作日暂按周一至周六。三项依次填写本月米数、每日新增客户人数、每日跟进人数。填 0 暂停对应目标。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [values enumerateObjectsUsingBlock:^(NSNumber *value, NSUInteger index, BOOL *stop) {
+        [dialog addTextFieldWithConfigurationHandler:^(UITextField *field) {
+            field.placeholder = names[index];
+            field.accessibilityLabel = names[index];
+            field.keyboardType = UIKeyboardTypeNumberPad;
+            field.text = value.stringValue;
+        }];
+    }];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakDialog = dialog;
+    [dialog addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSArray<UITextField *> *fields = weakDialog.textFields;
+        if (fields.count != 3) return;
+        NSInteger meters = [weakSelf operatingNumberInField:fields[0]];
+        NSInteger customers = [weakSelf operatingNumberInField:fields[1]];
+        NSInteger follow = [weakSelf operatingNumberInField:fields[2]];
+        if (meters < 0 || customers < 0 || customers > 999 || follow < 0 || follow > 999) {
+            [weakSelf showOperatingMessage:@"请填写有效目标" message:@"米数填 0 到 9999999，人数各填 0 到 999。"];
+            return;
+        }
+        [plan setMonthlyTarget:meters];
+        [plan setDailyNewCustomerTarget:customers];
+        [plan setDailyFollowUpTarget:follow];
+        [weakSelf refreshLedger];
+    }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (void)showOperatingMessage:(NSString *)title message:(NSString *)message {
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (void)showOperatingTasks {
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"今日必做"
+        message:self.operatingToday.summaryLabel.text preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [dialog addAction:[UIAlertAction actionWithTitle:@"记录今天新增客户" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [weakSelf recordNewOperatingCustomers]; }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"选一位客户跟进" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [weakSelf showCustomerCare]; }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"准备或确认案例朋友圈" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [weakSelf showOperatingCase]; }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"先缓一缓" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (void)recordNewOperatingCustomers {
+    WXOperatingPlan *plan = [self currentOperatingPlan];
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"今天实际新增客户"
+        message:@"填今天截至现在新增的客户总数，同一客户只算一次。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [dialog addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = @(plan.newCustomerCount).stringValue;
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.accessibilityLabel = @"今天新增客户总数";
+    }];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakDialog = dialog;
+    [dialog addAction:[UIAlertAction actionWithTitle:@"保存人数" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSInteger count = [weakSelf operatingNumberInField:weakDialog.textFields.firstObject];
+        if (count < 0 || count > 999) {
+            [weakSelf showOperatingMessage:@"请填写人数" message:@"填写 0 到 999 的整数。"];
+            return;
+        }
+        [plan setNewCustomerCount:count];
+        [weakSelf refreshLedger];
+    }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (void)showOperatingCase {
+    WXOperatingPlan *plan = [self currentOperatingPlan];
+    NSString *today = plan.dayKey;
+    NSString *message = plan.casePosted ? @"今天已确认发出。误点可以撤回完成状态。" :
+        @"先挑一张能发的实拍。想想客户这次要解决什么、实际选了哪款布或窗纱，把这两件事讲清楚就够了。等你实际发出再确认。";
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"案例朋友圈"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [dialog addAction:[UIAlertAction actionWithTitle:plan.casePosted ? @"撤回完成" : @"我已经发了"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if (![today isEqualToString:[weakSelf currentOperatingPlan].dayKey]) {
+            [weakSelf refreshLedger];
+            [weakSelf showOperatingMessage:@"日期已变化" message:@"请从工作台重新打开今天的案例任务。"];
+            return;
+        }
+        [plan setCasePosted:!plan.casePosted];
+        [weakSelf refreshLedger];
+    }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"等会再说" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (void)chooseOperatingReview {
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"经营复盘"
+        message:@"按北京时间看本机账本。周一至周日算一周。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [dialog addAction:[UIAlertAction actionWithTitle:@"看周业绩与下周动作" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [weakSelf showOperatingReviewForWeek:YES]; }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"看月业绩与下月动作" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [weakSelf showOperatingReviewForWeek:NO]; }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (NSString *)operatingPerformanceLine:(NSString *)label ledger:(NSDictionary *)ledger {
+    NSInteger stores = [ledger[@"monthlyActiveCustomers"] integerValue];
+    NSInteger gross = [ledger[@"purchaseMeters"] integerValue];
+    NSString *average = stores > 0 ? [NSString stringWithFormat:@" · 店均拿货 %.0f 米", (double)gross / stores] : @"";
+    return [NSString stringWithFormat:@"%@ · 净 %@ 米\n%@ 家拿货 · 退 %@ 米%@", label, ledger[@"monthlyNetMeters"],
+        ledger[@"monthlyActiveCustomers"], ledger[@"returnMeters"], average];
+}
+
+- (NSString *)operatingNextActionFrom:(NSDictionary *)previous comparedWith:(NSDictionary *)earlier {
+    double stores = [previous[@"monthlyActiveCustomers"] doubleValue];
+    double oldStores = [earlier[@"monthlyActiveCustomers"] doubleValue];
+    double gross = [previous[@"purchaseMeters"] doubleValue];
+    double oldGross = [earlier[@"purchaseMeters"] doubleValue];
+    double returns = [previous[@"returnMeters"] doubleValue];
+    double oldReturns = [earlier[@"returnMeters"] doubleValue];
+    if (gross > 0 && returns / gross >= 0.10 && (oldGross <= 0 || returns / gross > oldReturns / oldGross)) {
+        return @"上期退货占拿货量一成以上。先核对退货涉及的规格、批次和客户反馈，再决定是否扩大推广。";
+    }
+    if (stores < 3 || oldStores < 3) {
+        return @"两个完整周期里至少一期拿货门店不够 3 家。先从到期客户里选一位，问清下一次用料或补货时间，积累一周真实反馈。";
+    }
+    if (stores < oldStores) {
+        return @"上期拿货门店比前一期少。先联系已到期的老客，区分库存未消化、需求推迟和规格不合，再安排下一次联系。";
+    }
+    if (gross / stores < oldGross / oldStores) {
+        return @"上期店均拿货下降。挑近期小单客户，问这是试单还是只补缺货规格，再决定跟进样品、规格或补单。";
+    }
+    return @"上期门店数和店均拿货都保持住了。优先维护有稳定返单节奏的客户，收集一个能复用的真实案例。";
+}
+
+- (void)showOperatingReviewForWeek:(BOOL)weekly {
+    NSDictionary *review = [[WXPointsStore sharedStore] performanceReviewForPeriod:weekly ? @"week" : @"month" date:[NSDate date]];
+    NSDictionary *current = review[@"current"], *previous = review[@"previous"], *earlier = review[@"earlier"];
+    NSString *currentLabel = weekly ? @"本周截至今天" : @"本月截至今天";
+    NSString *previousLabel = weekly ? @"上周整周" : @"上月整月";
+    NSString *earlierLabel = weekly ? @"上上周整周" : @"上上月整月";
+    BOOL archive = [current[@"hasArchivedRecords"] boolValue];
+    NSString *next = archive ? @"先核查归档覆盖范围。与现有跟进名单按客户逐一对照，避免把数据缺口当成业绩下降。" :
+        [self operatingNextActionFrom:previous comparedWith:earlier];
+    NSString *message = [NSString stringWithFormat:@"%@\n\n%@\n\n%@\n\n%@%@",
+        [self operatingPerformanceLine:currentLabel ledger:current],
+        [self operatingPerformanceLine:previousLabel ledger:previous],
+        [self operatingPerformanceLine:earlierLabel ledger:earlier],
+        next, archive ? @"\n\n已有归档，本页只统计可读明细。" : @""];
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:weekly ? @"周业绩与下周安排" : @"月业绩与下月安排"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [dialog addAction:[UIAlertAction actionWithTitle:@"看看该维护的客户" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [weakSelf showCustomerCare]; }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (void)showCustomerCare {
+    NSArray<WXRepCustomer *> *today = [WXRepurchaseEngine todayList];
+    NSMutableArray<WXRepCustomer *> *overdue = [NSMutableArray array];
+    NSMutableArray<WXRepCustomer *> *priority = [NSMutableArray array];
+    for (WXRepCustomer *customer in today) {
+        if (!customer.scheduledFollowUp && [WXRepCommon isMutedForWxid:customer.wxid]) continue;
+        if (customer.state == WXRepStateDue || customer.state == WXRepStateSleeping) [overdue addObject:customer];
+        if (customer.scheduledFollowUp || [customer.valueTier isEqualToString:@"高价值"]) [priority addObject:customer];
+    }
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"客户维护"
+        message:[NSString stringWithFormat:@"今日名单里，久未返单 %lu 家，已约或高价值客户 %lu 家。先选一类，只做最值得的一次联系。",
+            (unsigned long)overdue.count, (unsigned long)priority.count]
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    if (overdue.count) {
+        [dialog addAction:[UIAlertAction actionWithTitle:@"久未返单" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { [weakSelf chooseCareCustomer:overdue title:@"久未返单"]; }]];
+    }
+    if (priority.count) {
+        [dialog addAction:[UIAlertAction actionWithTitle:@"重点维护" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { [weakSelf chooseCareCustomer:priority title:@"重点维护"]; }]];
+    }
+    [dialog addAction:[UIAlertAction actionWithTitle:@"打开现有跟进清单" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [weakSelf openFollowUp]; }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (void)chooseCareCustomer:(NSArray<WXRepCustomer *> *)customers title:(NSString *)title {
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:title
+        message:customers.count > 3 ? @"显示优先的 3 位，完整名单见今日跟进。" : nil
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    for (NSUInteger index = 0; index < MIN(customers.count, 3); index++) {
+        WXRepCustomer *customer = customers[index];
+        NSString *label = [NSString stringWithFormat:@"%@ · %ld 天未拿货", customer.name, (long)customer.daysSince];
+        [dialog addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { [weakSelf showCareReason:customer]; }]];
+    }
+    [dialog addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
+}
+
+- (void)showCareReason:(WXRepCustomer *)customer {
+    NSString *reason = [WXRepurchaseEngine reasonForCustomer:customer];
+    NSString *step = customer.state == WXRepStateSleeping ? @"先问对方最近做什么项目，等有回应再谈补货。" :
+        @"可以先问那批布现在用得怎样，还有没有缺规格或色号。";
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:customer.name
+        message:[NSString stringWithFormat:@"%@\n\n%@", reason, step] preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [dialog addAction:[UIAlertAction actionWithTitle:@"打开跟进与话术" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            [WXRepurchaseRouter openComposerForCustomer:customer from:weakSelf];
+        }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"暂缓" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:dialog animated:YES completion:nil];
 }
 
 - (void)refreshFollowUp {
