@@ -365,6 +365,12 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 @property (nonatomic, copy) NSArray<NSArray<NSArray<NSString *> *> *> *sections;
 @property (nonatomic, assign) BOOL hasAppeared;
 @property (nonatomic, assign) BOOL ledgerExpanded;
+@property (nonatomic, weak) UILabel *monthRankLabel;
+@property (nonatomic, weak) UILabel *monthMetersLabel;
+@property (nonatomic, weak) UILabel *monthMetersTitleLabel;
+@property (nonatomic, assign) NSInteger localMonthMeters;
+@property (nonatomic, copy) NSString *rankRequestWxid;
+@property (nonatomic, strong) NSTimer *monthRankTimer;
 @end
 
 @implementation WXMemberCustomerVC
@@ -402,10 +408,52 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:20.0 completion:^(NSDictionary *result, NSError *error) {
         if ([result[@"applied"] unsignedIntegerValue] > 0) [weakSelf reloadCustomer];
     }];
+    [self.monthRankTimer invalidate];
+    self.monthRankTimer = [NSTimer scheduledTimerWithTimeInterval:20.0 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf refreshCloudMonthRank];
+    }];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.monthRankTimer invalidate];
+    self.monthRankTimer = nil;
 }
 
 - (void)dealloc {
+    [_monthRankTimer invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)refreshCloudMonthRank {
+    WXSyncService *sync = [WXSyncService sharedService];
+    if (![sync hasRepKey] || !self.wxid.length) return;
+    NSString *wxid = [self.wxid copy];
+    if ([self.rankRequestWxid isEqualToString:wxid]) return;
+    self.rankRequestWxid = wxid;
+
+    __weak typeof(self) weakSelf = self;
+    [sync fetchCustomerMonthRankForWxid:wxid completion:^(NSDictionary *result, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || ![self.rankRequestWxid isEqualToString:wxid]) return;
+        self.rankRequestWxid = nil;
+        if (![self.wxid isEqualToString:wxid]) return;
+
+        NSNumber *rank = result[@"rank"];
+        NSNumber *meters = result[@"month_meters"];
+        if (error || ![rank isKindOfClass:[NSNumber class]] || ![meters isKindOfClass:[NSNumber class]]) {
+            self.monthRankLabel.text = @"商城月榜暂不可用";
+            self.monthMetersLabel.text = [NSString stringWithFormat:@"%ld 米", (long)self.localMonthMeters];
+            self.monthMetersTitleLabel.text = @"本机本月采购";
+            return;
+        }
+
+        self.monthRankLabel.text = rank.integerValue > 0
+            ? [NSString stringWithFormat:@"月榜第 %ld 名", (long)rank.integerValue]
+            : @"本月未上榜";
+        self.monthMetersLabel.text = [NSString stringWithFormat:@"%ld 米", (long)meters.integerValue];
+        self.monthMetersTitleLabel.text = @"云端本月净拿货";
+    }];
 }
 
 - (UIStackView *)headerMetricWithValue:(NSString *)value title:(NSString *)title {
@@ -459,7 +507,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     return btn;
 }
 
-- (UIView *)headerMetricWithValue:(NSString *)value title:(NSString *)title valueColor:(UIColor *)color fontSize:(CGFloat)fontSize {
+- (UIStackView *)headerMetricWithValue:(NSString *)value title:(NSString *)title valueColor:(UIColor *)color fontSize:(CGFloat)fontSize {
     UILabel *v = [UILabel new];
     v.text = value;
     v.font = [UIFont systemFontOfSize:fontSize weight:UIFontWeightBold];
@@ -517,21 +565,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     if (monthMeters < 0) monthMeters = 0;
     NSInteger avgOrder = orderCount > 0 ? (NSInteger)llround((double)orderMetersSum / (double)orderCount) : 0;
 
-    // 计算本月排名（未上本月榜则回落总榜排名）
-    NSUInteger monthRank = 0;
-    NSDictionary *monthBoard = [store rankingForPeriod:@"month" date:[NSDate date] error:nil];
-    NSArray *mEntries = [monthBoard[@"entries"] isKindOfClass:[NSArray class]] ? monthBoard[@"entries"] : @[];
-    for (NSUInteger i = 0; i < mEntries.count; i++) {
-        NSDictionary *row = mEntries[i];
-        if ([row[@"wxid"] isEqualToString:self.wxid]) {
-            monthRank = i + 1;
-            break;
-        }
-    }
-    NSUInteger totalRank = [store rankForWxid:self.wxid];
-    NSString *rankText = monthRank > 0
-        ? [NSString stringWithFormat:@"🏆 本月第 %lu 名", (unsigned long)monthRank]
-        : (totalRank > 0 ? [NSString stringWithFormat:@"总榜第 %lu 名", (unsigned long)totalRank] : @"新晋会员");
+    self.localMonthMeters = monthMeters;
+    NSString *rankText = [[WXSyncService sharedService] hasRepKey] ? @"正在查月榜" : @"月榜未连接";
 
     UIView *badgeBox = [UIView new];
     badgeBox.translatesAutoresizingMaskIntoConstraints = NO;
@@ -563,6 +598,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     UILabel *rankLbl = [UILabel new];
     rankLbl.translatesAutoresizingMaskIntoConstraints = NO;
     rankLbl.text = rankText;
+    rankLbl.accessibilityIdentifier = @"customer-cloud-month-rank";
+    self.monthRankLabel = rankLbl;
     rankLbl.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
     rankLbl.textColor = [UIColor colorWithRed:0.98 green:0.88 blue:0.59 alpha:1.0];
     [rankPill addSubview:rankLbl];
@@ -586,10 +623,14 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     NSString *pointsStr = (redeemHint > 0 && points >= redeemHint)
         ? [NSString stringWithFormat:@"%ld 🎁", (long)points]
         : [NSString stringWithFormat:@"%ld", (long)points];
+    UIStackView *monthMetric = [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)monthMeters]
+        title:@"本机本月采购" valueColor:[UIColor colorWithRed:0.62 green:0.95 blue:0.77 alpha:1.0] fontSize:19];
+    self.monthMetersLabel = (UILabel *)monthMetric.arrangedSubviews[0];
+    self.monthMetersTitleLabel = (UILabel *)monthMetric.arrangedSubviews[1];
     UIStackView *row1 = [[UIStackView alloc] initWithArrangedSubviews:@[
         [self headerMetricWithValue:pointsStr title:@"当前积分" valueColor:[UIColor whiteColor] fontSize:19],
         [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)meters] title:@"累计采购" valueColor:[UIColor whiteColor] fontSize:19],
-        [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)monthMeters] title:@"本月采购" valueColor:[UIColor colorWithRed:0.62 green:0.95 blue:0.77 alpha:1.0] fontSize:19]
+        monthMetric
     ]];
     row1.axis = UILayoutConstraintAxisHorizontal;
     row1.distribution = UIStackViewDistributionFillEqually;
@@ -832,6 +873,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     ];
     self.sections = @[delivery, ledger, history];
     [self.tableView reloadData];
+    [self refreshCloudMonthRank];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.sections.count; }

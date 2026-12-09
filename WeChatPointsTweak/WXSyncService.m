@@ -1053,6 +1053,11 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
     [task resume];
 }
 
+- (void)fetchCustomerMonthRankForWxid:(NSString *)wxid
+                         completion:(void (^)(NSDictionary *, NSError *))completion {
+    [self postToPath:@"/sync/customer-rank" body:@{@"wxid": wxid ?: @""} attempt:0 completion:completion];
+}
+
 #pragma mark - 分批推事件（M1/M2）
 
 - (void)sendEventBatches:(NSArray<NSArray<NSDictionary *> *> *)batches
