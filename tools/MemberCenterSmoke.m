@@ -19,6 +19,20 @@
 #import "../Repurchase/WXRepurchaseVC.h"
 #import "../Repurchase/WXRepAI.h"
 
+@interface WXXiaozhiSession (ProtocolSmoke)
+- (void)receiveJSON:(NSDictionary *)message;
+- (void)appendAudio:(NSData *)packet;
+- (void)sendJSON:(NSDictionary *)message;
+@end
+
+@interface WXXiaozhiSmokeSession : WXXiaozhiSession
+@property (nonatomic, strong) NSDictionary *sent;
+@end
+
+@implementation WXXiaozhiSmokeSession
+- (void)sendJSON:(NSDictionary *)message { self.sent = message; }
+@end
+
 @interface SmokeMessageWrap : NSObject
 @property (nonatomic, copy) NSString *m_nsContent;
 @property (nonatomic, copy) NSString *m_nsFromUsr;
@@ -338,6 +352,42 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:![session connectTo:[NSURL URLWithString:@"ws://localhost"] token:@"fixture"] &&
         ![session connectTo:[NSURL URLWithString:@"wss://localhost"] token:@""]
         message:@"Xiaozhi accepted a cleartext endpoint or a missing token"];
+
+    WXXiaozhiSmokeSession *peer = [WXXiaozhiSmokeSession new];
+    __block NSMutableArray *events = [NSMutableArray array];
+    __block NSData *voice;
+    __block NSUInteger calls = 0;
+    peer.onEvent = ^(NSString *event, id value) {
+        [events addObject:event];
+        if ([event isEqual:@"reply"]) voice = value;
+    };
+    peer.runTool = ^NSDictionary *(NSString *name, NSDictionary *arguments) {
+        calls++;
+        return @{@"weekMeters": @420};
+    };
+    [peer receiveJSON:@{@"type": @"hello", @"session_id": @"smoke-session",
+        @"audio_params": @{@"format": @"opus", @"sample_rate": @16000, @"channels": @1}}];
+    [self check:events.count == 0 message:@"Xiaozhi started before tool negotiation"];
+    [peer receiveJSON:@{@"type": @"mcp", @"payload": @{@"jsonrpc": @"2.0", @"id": @2, @"method": @"tools/list"}}];
+    NSArray *tools = peer.sent[@"payload"][@"result"][@"tools"];
+    [self check:[events.firstObject isEqual:@"ready"] && tools.count >= 4
+        message:@"Xiaozhi did not advertise business tools after handshake"];
+    NSDictionary *call = @{@"type": @"mcp", @"payload": @{@"jsonrpc": @"2.0", @"id": @3, @"method": @"tools/call",
+        @"params": @{@"name": @"self.business.performance", @"arguments": @{}}}};
+    [peer receiveJSON:call];
+    [self check:calls == 0 message:@"Xiaozhi exposed a tool outside the user's conversation"];
+    [peer sendPrompt:@"本周经营进度"];
+    [self check:[peer.sent[@"state"] isEqual:@"detect"] message:@"Xiaozhi could not initiate a prompt"];
+    [peer receiveJSON:call];
+    [self check:calls == 1 && [peer.sent[@"payload"][@"result"][@"content"][0][@"text"] containsString:@"420"]
+        message:@"Xiaozhi did not return a real tool result to the active conversation"];
+    [peer receiveJSON:@{@"type": @"tts", @"state": @"start"}];
+    [peer receiveJSON:@{@"type": @"tts", @"state": @"sentence_start", @"text": @"本周采购四百二十米。"}];
+    [peer appendAudio:packets.firstObject];
+    [peer receiveJSON:@{@"type": @"tts", @"state": @"stop"}];
+    [self check:[events containsObject:@"sentence"] && [events.lastObject isEqual:@"reply"] && voice.length == 44 + 1920
+        message:@"Xiaozhi did not decode Opus and emit subtitle plus WAV reply"];
+    [peer close];
 }
 
 - (void)verifyReturnWeekWithSettings:(WXSettings *)settings store:(WXPointsStore *)store {

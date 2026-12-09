@@ -61,6 +61,9 @@ static NSArray *WXVoiceTools(void) {
         @{@"name": @"self.business.performance", @"description": @"读取真实账本的月目标、本周本月业绩与历史对比。", @"inputSchema": empty},
         @{@"name": @"self.business.customers", @"description": @"获取当前应该跟进、大客户维护、久未返单客户的本机候选。使用 returned ref 安排同一客户。", @"inputSchema": empty},
         @{@"name": @"self.assistant.preferences", @"description": @"读取用户要被怎样称呼以及助手名字。", @"inputSchema": empty},
+        @{@"name": @"self.assistant.show_plan", @"description": @"把用户刚聊到的今日安排显示在卡片。最多三个短动作，暂存于当前页面。",
+          @"inputSchema": @{@"type": @"object", @"properties": @{@"items": @{@"type": @"array", @"items": @{@"type": @"string"}}},
+                            @"required": @[@"items"]}},
         @{@"name": @"self.business.propose_followup", @"description": @"提出跟进日期，手机上确认后才写入。date 为北京时间 yyyy-MM-dd。",
           @"inputSchema": @{@"type": @"object", @"properties": @{@"ref": @{@"type": @"string"}, @"date": @{@"type": @"string"}}, @"required": @[@"ref", @"date"]}}
     ];
@@ -74,6 +77,7 @@ static NSArray *WXVoiceTools(void) {
 @property (nonatomic) uint32_t outputRate;
 @property (nonatomic) NSUInteger timeoutGeneration;
 @property (nonatomic) BOOL awaitingTurn;
+@property (nonatomic) BOOL toolsReady;
 @end
 
 @implementation WXXiaozhiSession
@@ -86,6 +90,7 @@ static NSArray *WXVoiceTools(void) {
     self.socket = nil;
     self.sessionID = nil;
     self.awaitingTurn = NO;
+    self.toolsReady = NO;
     self.reply = nil;
     if (self.decoder) opus_decoder_destroy(self.decoder);
     self.decoder = NULL;
@@ -199,8 +204,7 @@ static NSArray *WXVoiceTools(void) {
         self.decoder = opus_decoder_create((opus_int32)self.outputRate, 1, &error);
         if (!self.decoder || error != OPUS_OK) { [self fail:@"无法启动小智语音解码。"]; return; }
         self.sessionID = message[@"session_id"];
-        self.timeoutGeneration++;
-        if (self.onEvent) self.onEvent(@"ready", @"");
+        [self timeoutAfter:10 message:@"语音已连接，但服务端未启用设备业务工具。"];
     } else if ([@"mcp" isEqual:type] && [message[@"payload"] isKindOfClass:NSDictionary.class]) {
         [self receiveToolRequest:message[@"payload"]];
     } else if (self.awaitingTurn && [@"stt" isEqual:type] && [message[@"text"] isKindOfClass:NSString.class]) {
@@ -250,10 +254,15 @@ static NSArray *WXVoiceTools(void) {
     if (result) payload[@"result"] = result;
     else payload[@"error"] = error;
     [self sendJSON:@{@"type": @"mcp", @"session_id": self.sessionID, @"payload": payload}];
+    if ([@"tools/list" isEqual:method] && !self.toolsReady) {
+        self.toolsReady = YES;
+        self.timeoutGeneration++;
+        if (self.onEvent) self.onEvent(@"ready", @"");
+    }
 }
 
 - (BOOL)startTurn {
-    if (!self.sessionID.length || self.awaitingTurn) return NO;
+    if (!self.sessionID.length || !self.toolsReady || self.awaitingTurn) return NO;
     self.awaitingTurn = YES;
     [self timeoutAfter:90 message:@"这次回复等得有点久，请再试一次。"];
     return YES;

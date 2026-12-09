@@ -5,6 +5,7 @@
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseBall.h"
 #import <AVFoundation/AVFoundation.h>
+#import <Security/Security.h>
 
 static NSString *const WXAssistantKey = @"WXP_XiaozhiName";
 static NSString *const WXAddressKey = @"WXP_XiaozhiAddress";
@@ -16,12 +17,46 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
     WXXiaozhiIdle, WXXiaozhiConnecting, WXXiaozhiRecording, WXXiaozhiWaiting, WXXiaozhiPlaying
 };
 
+static NSMutableDictionary *WXVoiceCredential(NSString *address) {
+    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: @"WeChatMemberCenter.Xiaozhi", (__bridge id)kSecAttrAccount: address} mutableCopy];
+}
+
+static NSString *WXReadVoiceToken(NSString *address) {
+    if (!address.length) return nil;
+    NSMutableDictionary *query = WXVoiceCredential(address);
+    query[(__bridge id)kSecReturnData] = @YES;
+    CFTypeRef value = NULL;
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &value) != errSecSuccess) return nil;
+    NSData *data = CFBridgingRelease(value);
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
+    if (!address.length) return YES;
+    NSMutableDictionary *query = WXVoiceCredential(address);
+    if (!token.length) {
+        OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+        return status == errSecSuccess || status == errSecItemNotFound;
+    }
+    NSData *data = [token dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *update = @{(__bridge id)kSecValueData: data};
+    OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
+    if (status == errSecItemNotFound) {
+        [query addEntriesFromDictionary:update];
+        query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+        status = SecItemAdd((__bridge CFDictionaryRef)query, NULL);
+    }
+    return status == errSecSuccess;
+}
+
 @interface WXXiaozhiCard () <AVAudioRecorderDelegate, AVAudioPlayerDelegate>
 @property (nonatomic, weak) UIViewController *presenter;
 @property (nonatomic, strong) UILabel *headerName;
 @property (nonatomic, strong) UILabel *status;
 @property (nonatomic, strong) UILabel *replyLabel;
 @property (nonatomic, strong) UILabel *heardLabel;
+@property (nonatomic, strong) UILabel *planLabel;
 @property (nonatomic, strong) UIButton *toggle;
 @property (nonatomic, strong) UIButton *microphone;
 @property (nonatomic, strong) UIButton *confirm;
@@ -43,6 +78,8 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
 @property (nonatomic) BOOL editingSettings;
 @property (nonatomic) BOOL pendingPermission;
 @property (nonatomic) BOOL remindAfterConnect;
+@property (nonatomic) BOOL speakingReminder;
+@property (nonatomic) BOOL recordAfterConnect;
 @property (nonatomic) NSUInteger collapseGeneration;
 @end
 
@@ -79,6 +116,8 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
     self.replyLabel = [self label:UIFontTextStyleBody color:UIColor.labelColor];
     self.replyLabel.accessibilityIdentifier = @"xiaozhi.reply";
     self.replyLabel.text = @"想聊会儿，还是一起看看手头的事？";
+    self.planLabel = [self label:UIFontTextStyleSubheadline color:UIColor.labelColor];
+    self.planLabel.hidden = YES;
     NSLayoutConstraint *shortReply = [self.replyLabel.heightAnchor constraintGreaterThanOrEqualToConstant:42];
     shortReply.priority = UILayoutPriorityDefaultHigh;
     shortReply.active = YES;
@@ -94,7 +133,8 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
     bottom.distribution = UIStackViewDistributionFillEqually;
     self.confirm = [self button:@"查看待确认安排" image:@"calendar" action:@selector(confirmSchedule)];
     self.confirm.hidden = YES;
-    self.body = [[UIStackView alloc] initWithArrangedSubviews:@[self.status, self.heardLabel, self.replyLabel, self.confirm, bottom]];
+    self.body = [[UIStackView alloc] initWithArrangedSubviews:@[self.status, self.heardLabel, self.replyLabel,
+        self.planLabel, self.confirm, bottom]];
     self.body.axis = UILayoutConstraintAxisVertical;
     self.body.spacing = 8;
     self.body.hidden = YES;
@@ -114,13 +154,26 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
     __weak typeof(self) weakSelf = self;
     self.session.onEvent = ^(NSString *event, id value) { [weakSelf voiceEvent:event value:value]; };
     self.session.runTool = ^NSDictionary *(NSString *name, NSDictionary *args) { return [weakSelf toolNamed:name arguments:args]; };
-    self.status.text = @"语音服务待配置";
+    self.token = WXReadVoiceToken([NSUserDefaults.standardUserDefaults stringForKey:WXEndpointKey]);
+    self.status.text = self.token.length ? @"点说话即可连接" : @"语音服务待配置";
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(audioInterrupted:)
+        name:AVAudioSessionInterruptionNotification object:nil];
     return self;
 }
 
 - (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [self stopAudio];
     [self.session close];
+}
+
+- (void)audioInterrupted:(NSNotification *)notification {
+    if ([notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] != AVAudioSessionInterruptionTypeBegan) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.recorder && !self.player) return;
+        [self stopAudio];
+        [self setActivity:WXXiaozhiIdle status:@"语音被系统打断了，可以继续聊。"];
+    });
 }
 
 - (UILabel *)label:(UIFontTextStyle)style color:(UIColor *)color {
@@ -181,6 +234,8 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
         [self.session close];
         self.connected = NO;
         self.remindAfterConnect = NO;
+        self.speakingReminder = NO;
+        self.recordAfterConnect = NO;
         if (self.token.length) [self setActivity:WXXiaozhiIdle status:@"对话已暂停"];
     } else {
         [self armCollapse];
@@ -209,7 +264,11 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
             break;
         }
     }
-    if (!due) return;
+    NSDate *now = NSDate.date;
+    NSCalendar *calendar = WXRepCommon.businessCalendar;
+    NSDateComponents *date = [calendar components:(NSCalendarUnitDay | NSCalendarUnitWeekday) fromDate:now];
+    WXOperatingPlan *plan = [[WXOperatingPlan alloc] initWithDefaults:store date:now];
+    if (!due && !(plan.monthlyTarget > 0 && (date.day == 1 || date.weekday == 2))) return;
     self.remindAfterConnect = YES;
     [self setExpanded:YES];
     if (self.connected) [self speakReminder];
@@ -218,8 +277,9 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
 
 - (void)speakReminder {
     self.remindAfterConnect = NO;
+    self.speakingReminder = YES;
     [self beginReply];
-    [self.session sendPrompt:@"请先读取到期客户和称呼。只有存在今日到期的约定，才用一句自然的话提醒。客户以本机建议中的序号称呼。"];
+    [self.session sendPrompt:@"请主动简短说一件值得留意的事。先查到期客户和本周、本月业绩。优先提到期约定，其次用实际数据说说下一步。客户以本机建议中的序号称呼。"];
 }
 
 - (void)beginReply {
@@ -232,6 +292,7 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
     [self setActivity:WXXiaozhiConnecting status:@"正在连接小智服务…"];
     if (![self.session connectTo:[NSURL URLWithString:saved ?: @""] token:self.token ?: @""]) {
         self.remindAfterConnect = NO;
+        self.recordAfterConnect = NO;
         [self setActivity:WXXiaozhiIdle status:@"请配置 wss 服务地址和访问令牌。"];
     }
 }
@@ -247,7 +308,7 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
         [self openSettings];
         return;
     }
-    if (!self.connected) { [self connect]; return; }
+    if (!self.connected) { self.recordAfterConnect = YES; [self connect]; return; }
     if (self.pendingPermission) return;
     NSString *reason = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"];
     if (![reason isKindOfClass:NSString.class] || !reason.length) {
@@ -261,7 +322,7 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
             typeof(self) self = weakSelf;
             if (!self) return;
             self.pendingPermission = NO;
-            if (!self.activeOnWorkbench || !self.connected) return;
+            if (!self.activeOnWorkbench || !self.connected || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
             if (granted) [self startRecorder];
             else [self setActivity:WXXiaozhiIdle status:@"请在 iPhone 设置里允许微信使用麦克风。"];
         });
@@ -338,7 +399,13 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
     if ([event isEqualToString:@"ready"]) {
         self.connected = YES;
         if (self.remindAfterConnect) [self speakReminder];
-        else [self setActivity:WXXiaozhiIdle status:@"已连接 · 点说话"];
+        else {
+            [self setActivity:WXXiaozhiIdle status:@"已连接 · 点说话"];
+            if (self.recordAfterConnect) {
+                self.recordAfterConnect = NO;
+                [self micTapped];
+            }
+        }
     } else if ([event isEqualToString:@"heard"]) {
         self.heardLabel.text = [@"你：" stringByAppendingString:value];
         self.heardLabel.hidden = NO;
@@ -346,6 +413,8 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
         if (self.reply.length < 2500) [self.reply appendString:value];
         self.replyLabel.text = self.reply;
     } else if ([event isEqualToString:@"reply"]) {
+        BOOL reminder = self.speakingReminder;
+        self.speakingReminder = NO;
         if (!self.activeOnWorkbench || !value || ![self activateAudio:AVAudioSessionCategoryPlayback options:0]) {
             [self setActivity:WXXiaozhiIdle status:@"这次没有可播放的语音。"];
             return;
@@ -353,14 +422,19 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
         self.player = [[AVAudioPlayer alloc] initWithData:value error:NULL];
         self.player.delegate = self;
         if ([self.player play]) {
-            [NSUserDefaults.standardUserDefaults setObject:WXRepCommon.todayKey forKey:WXLastReminderKey];
+            if (reminder) [NSUserDefaults.standardUserDefaults setObject:WXRepCommon.todayKey forKey:WXLastReminderKey];
             [self setActivity:WXXiaozhiPlaying status:@"正在回复"];
         } else {
             [self stopAudio];
             [self setActivity:WXXiaozhiIdle status:@"语音播放失败。"];
         }
     } else {
-        if ([event isEqualToString:@"error"]) self.connected = NO;
+        if ([event isEqualToString:@"error"]) {
+            self.connected = NO;
+            self.speakingReminder = NO;
+            self.remindAfterConnect = NO;
+            self.recordAfterConnect = NO;
+        }
         [self stopAudio];
         [self setActivity:WXXiaozhiIdle status:value];
     }
@@ -377,7 +451,7 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
         preferredStyle:UIAlertControllerStyleAlert];
     NSArray *labels = @[@"助手名字", @"怎么称呼你", @"本月米数目标", @"wss:// 小智服务地址", @"服务访问令牌"];
     NSArray *values = @[[self assistantName], [store stringForKey:WXAddressKey] ?: @"",
-        @(plan.monthlyTarget).stringValue, [store stringForKey:WXEndpointKey] ?: @"", self.token ?: @""];
+        @(plan.monthlyTarget).stringValue, [store stringForKey:WXEndpointKey] ?: @"", @""];
     for (NSUInteger index = 0; index < labels.count; index++) {
         [sheet addTextFieldWithConfigurationHandler:^(UITextField *field) {
             field.placeholder = labels[index];
@@ -390,6 +464,7 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
                 field.keyboardType = UIKeyboardTypeURL;
             }
             field.secureTextEntry = index == 4;
+            if (index == 4 && self.token.length) field.placeholder = @"已保存 · 留空沿用同地址令牌";
         }];
     }
     __weak typeof(self) weakSelf = self;
@@ -421,6 +496,10 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
         return;
     }
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSString *previous = [store stringForKey:WXEndpointKey];
+    NSString *token = [fields[4].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!token.length && [previous isEqualToString:address]) token = self.token;
+    BOOL savedToken = WXSaveVoiceToken(address, token);
     for (NSUInteger i = 0; i < 2; i++) {
         NSString *name = [fields[i].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
         if (name.length > 24) name = [name substringWithRange:[name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 24)]];
@@ -430,10 +509,11 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
     [store setObject:address ?: @"" forKey:WXEndpointKey];
     if (toggleReminder) [store setBool:![store boolForKey:WXRemindersKey] forKey:WXRemindersKey];
     self.headerName.text = [self assistantName];
-    self.token = [fields[4].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    self.token = address.length ? token : nil;
     [self.session close];
     self.connected = NO;
-    [self setActivity:WXXiaozhiIdle status:self.token.length && address.length ? @"已保存 · 点说话即可连接" : @"语音服务待配置"];
+    [self setActivity:WXXiaozhiIdle status:!savedToken ? @"令牌只在本次会话有效" :
+        (self.token.length && address.length ? @"已保存 · 点说话即可连接" : @"语音服务待配置")];
 }
 
 - (NSDictionary *)toolNamed:(NSString *)name arguments:(NSDictionary *)arguments {
@@ -481,6 +561,19 @@ typedef NS_ENUM(NSUInteger, WXXiaozhiActivity) {
         self.confirm.hidden = NO;
         [self setExpanded:YES];
         return @{@"state": @"awaiting_local_confirmation", @"scheduledDay": key};
+    }
+    if ([name isEqualToString:@"self.assistant.show_plan"]) {
+        NSArray *items = [arguments[@"items"] isKindOfClass:NSArray.class] ? arguments[@"items"] : @[];
+        NSMutableArray *lines = [NSMutableArray array];
+        for (id item in items) {
+            if (![item isKindOfClass:NSString.class] || ![item length] || [item length] > 100) continue;
+            [lines addObject:[@"· " stringByAppendingString:item]];
+            if (lines.count == 3) break;
+        }
+        self.planLabel.text = [lines componentsJoinedByString:@"\n"];
+        self.planLabel.hidden = !lines.count;
+        if (lines.count) [self setExpanded:YES];
+        return @{@"state": @"shown", @"items": @(lines.count)};
     }
     return nil;
 }
