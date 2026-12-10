@@ -9,6 +9,7 @@
 #import "WXPointsStore.h"
 #import "WXAppLock.h"
 #import "WXFreightStore.h"
+#import "../Repurchase/WXRepurchaseCommon.h"
 #import "WXPluginRegister.h"
 #import "WXConfig.h"
 #import "WXSyncService.h"
