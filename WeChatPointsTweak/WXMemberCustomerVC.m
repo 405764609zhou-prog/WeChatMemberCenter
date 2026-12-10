@@ -1,4 +1,5 @@
 #import "WXMemberCustomerVC.h"
+#import "WXFreightStore.h"
 #import "WXAppLock.h"
 #import "WXPointsStore.h"
 #import "WXSettings.h"
@@ -365,6 +366,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 @property (nonatomic, copy) NSArray<NSArray<NSArray<NSString *> *> *> *sections;
 @property (nonatomic, assign) BOOL hasAppeared;
 @property (nonatomic, assign) BOOL ledgerExpanded;
+@property (nonatomic, assign) BOOL freightHistoryExpanded;
 @property (nonatomic, weak) UILabel *monthRankLabel;
 @property (nonatomic, weak) UILabel *monthMetersLabel;
 @property (nonatomic, weak) UILabel *monthMetersTitleLabel;
@@ -393,6 +395,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         name:@"WXMemberLevelsDidChange" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(followUpDidChange:)
         name:WXPointsDidPullCloudNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(followUpDidChange:)
+        name:WXFreightDidChangeNotification object:nil];
     [self reloadCustomer];
 }
 
@@ -871,7 +875,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         @[@"customer-tags", @"常拿面料 / 偏好标签",
             tags.length ? tags : @"点击记录常拿品名或偏好（自动带入 AI 提示词）"]
     ];
-    self.sections = @[delivery, ledger, history];
+    self.sections = @[delivery, ledger, history, [self freightRows]];
     [self.tableView reloadData];
     [self refreshCloudMonthRank];
 }
@@ -879,7 +883,75 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.sections.count; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.sections[section].count; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return @[@"收货与偏好", @"会员账本与流水", @"跟进历史（点击可编辑）"][section];
+    return @[@"收货与偏好", @"会员账本与流水", @"跟进历史（点击可编辑）", @"运费补贴账户"][section];
+}
+
+- (NSArray *)freightRows {
+    NSDictionary *account = [[WXFreightStore shared] summaryForCustomer:self.wxid at:NSDate.date];
+    if (!account.count) return @[@[@"", @"暂时无法读取运费账户", @"返回后重新打开可重试"]];
+    NSString *(^yuan)(NSString *) = ^NSString *(NSString *key) {
+        return [WXFreightStore amountFromCents:[account[key] integerValue]];
+    };
+    NSString *balance = [NSString stringWithFormat:@"%@ 元", yuan(@"balance")];
+    NSString *totals = [NSString stringWithFormat:@"累计获得 %@ 元 · 使用 %@ 元 · 过期 %@ 元",
+        yuan(@"granted"), yuan(@"used"), yuan(@"expired")];
+    NSDate *expires = account[@"nextExpiration"];
+    if (expires) {
+        NSDate *lastValid = [expires dateByAddingTimeInterval:-1];
+        totals = [totals stringByAppendingFormat:@"\n%@ 到期 %@ 元", [WXRepCommon shortDate:lastValid], yuan(@"expiring")];
+    }
+    NSMutableArray *rows = [@[
+        @[@"", [@"运费补贴余额 " stringByAppendingString:balance], totals],
+        @[@"freight-grant", @"增加运费补贴", @"本机客户账户"],
+        @[@"freight-debit", @"扣除运费补贴", @"优先使用即将到期的补贴"],
+        @[@"freight-restore", @"退回补贴", @"手动把已扣回的补贴补回余额"],
+        @[@"freight-history", self.freightHistoryExpanded ? @"收起运费流水" : @"查看运费流水", @""]
+    ] mutableCopy];
+    if (self.freightHistoryExpanded) {
+        NSDictionary *labels = @{@"grant":@"增加补贴", @"debit":@"扣除补贴", @"restore":@"退回补贴", @"expire":@"补贴到期"};
+        for (NSDictionary *entry in [account[@"ledger"] reverseObjectEnumerator]) {
+            NSString *title = [NSString stringWithFormat:@"%@ %@ 元", labels[entry[@"kind"]] ?: @"运费操作",
+                [WXFreightStore amountFromCents:[entry[@"cents"] integerValue]]];
+            NSString *detail = [NSString stringWithFormat:@"%@ · 余额 %@ 元%@%@", [WXRepCommon formatDate:entry[@"date"]],
+                [WXFreightStore amountFromCents:[entry[@"after"] integerValue]], [entry[@"note"] length] ? @" · " : @"", entry[@"note"] ?: @""];
+            [rows addObject:@[@"", title, detail]];
+        }
+        if (![account[@"ledger"] count]) [rows addObject:@[@"", @"暂无流水", @""]];
+    }
+    return rows;
+}
+
+- (void)showFreightAdjustment:(NSString *)kind {
+    NSDictionary *titles = @{@"grant":@"增加运费补贴", @"debit":@"扣除运费补贴", @"restore":@"退回补贴"};
+    NSString *customer = [self.wxid copy];
+    UIAlertController *input = [UIAlertController alertControllerWithTitle:titles[kind]
+        message:self.title preferredStyle:UIAlertControllerStyleAlert];
+    [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"填写金额（元）";
+        field.keyboardType = UIKeyboardTypeDecimalPad;
+    }];
+    [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"操作备注（选填）";
+    }];
+    NSString *operation = NSUUID.UUID.UUIDString;
+    __weak typeof(self) weakSelf = self;
+    [input addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [input addAction:[UIAlertAction actionWithTitle:@"确认记账" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        typeof(self) self = weakSelf;
+        if (!self || ![customer isEqual:self.wxid]) return;
+        NSInteger cents = [WXFreightStore centsFromAmount:input.textFields.firstObject.text];
+        NSDate *now = NSDate.date;
+        NSString *preset = [NSUserDefaults.standardUserDefaults stringForKey:@"WXFreightDefaultExpiration"] ?: @"permanent";
+        NSDate *until = [WXFreightStore expirationFromDate:now preset:preset customDay:nil];
+        NSDictionary *result = [[WXFreightStore shared] apply:kind cents:cents customer:customer expiresAt:until
+            source:@"manual" note:input.textFields.lastObject.text operation:operation batch:nil at:now];
+        if (!result[@"error"]) { [self reloadCustomer]; return; }
+        UIAlertController *error = [UIAlertController alertControllerWithTitle:@"运费补贴操作未完成"
+            message:result[@"error"] preferredStyle:UIAlertControllerStyleAlert];
+        [error addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:error animated:YES completion:nil];
+    }]];
+    [self presentViewController:input animated:YES completion:nil];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -946,6 +1018,15 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSString *action = self.sections[indexPath.section][indexPath.row][0];
+    if ([action isEqualToString:@"freight-history"]) {
+        self.freightHistoryExpanded = !self.freightHistoryExpanded;
+        [self reloadCustomer];
+        return;
+    }
+    if ([action hasPrefix:@"freight-"]) {
+        [self showFreightAdjustment:[action substringFromIndex:@"freight-".length]];
+        return;
+    }
     if ([action isEqualToString:@"customer-toggle-ledger"]) {
         self.ledgerExpanded = !self.ledgerExpanded;
         [self reloadCustomer];

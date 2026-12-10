@@ -11,6 +11,7 @@
 #import "../WeChatPointsTweak/WXUIHelper.h"
 #import "../WeChatPointsTweak/WXSyncService.h"
 #import "../WeChatPointsTweak/WXAppLock.h"
+#import "../WeChatPointsTweak/WXFreightStore.h"
 #import "../Repurchase/WXRepurchaseCommon.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseBall.h"
@@ -300,11 +301,41 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         message:@"Existing customer export did not reflect the current tier and exchange count"];
     [self check:[settings saveMemberLevels:oldLevels] message:@"Could not restore fixture tier settings"];
     [self verifyReturnWeekWithSettings:settings store:store];
+    [self verifyFreightAccount];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self checkFollowUpAndExportFor:customer name:name store:store];
     });
+}
+
+- (void)verifyFreightAccount {
+    WXFreightStore *freight = WXFreightStore.shared;
+    NSString *customer = NSUUID.UUID.UUIDString;
+    NSDate *now = [NSDate dateWithTimeIntervalSince1970:1800000000];
+    NSDate *expiry = [now dateByAddingTimeInterval:3600];
+    [self check:[WXFreightStore centsFromAmount:@"5.05"] == 505 &&
+        [WXFreightStore centsFromAmount:@"5.005"] == 0 message:@"Freight amount lost cent precision"];
+    NSDictionary *grant = [freight apply:@"grant" cents:500 customer:customer expiresAt:expiry source:@"test"
+        note:nil operation:customer batch:nil at:now];
+    NSDictionary *repeat = [freight apply:@"grant" cents:500 customer:customer expiresAt:expiry source:@"test"
+        note:nil operation:customer batch:nil at:now];
+    [self check:grant[@"entry"] && [repeat[@"duplicate"] boolValue] message:@"Freight grant was not idempotent"];
+    [freight apply:@"restore" cents:300 customer:customer expiresAt:nil source:@"test"
+        note:nil operation:NSUUID.UUID.UUIDString batch:nil at:now];
+    [freight apply:@"debit" cents:200 customer:customer expiresAt:nil source:@"test"
+        note:nil operation:NSUUID.UUID.UUIDString batch:nil at:now];
+    NSDictionary *account = [freight summaryForCustomer:customer at:now];
+    [self check:[account[@"balance"] integerValue] == 600 && [account[@"expiring"] integerValue] == 300
+        message:@"Freight debit did not consume the expiring lot first"];
+    NSDictionary *failure = [freight apply:@"debit" cents:601 customer:customer expiresAt:nil source:@"test"
+        note:nil operation:NSUUID.UUID.UUIDString batch:nil at:now];
+    [self check:failure[@"error"] != nil message:@"Freight allowed overspending"];
+    NSDictionary *afterExpiry = [freight summaryForCustomer:customer at:expiry];
+    NSDictionary *again = [freight summaryForCustomer:customer at:expiry];
+    [self check:[afterExpiry[@"balance"] integerValue] == 300 && [afterExpiry[@"expired"] integerValue] == 300 &&
+        [afterExpiry[@"ledger"] count] == 4 && [again[@"ledger"] count] == 4
+        message:@"Freight expiration is missing or repeated"];
 }
 
 - (void)verifyReturnWeekWithSettings:(WXSettings *)settings store:(WXPointsStore *)store {

@@ -1,0 +1,211 @@
+#import "WXFreightStore.h"
+
+NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotification";
+
+@interface WXFreightStore ()
+@property (nonatomic, copy) NSString *path;
+@end
+
+@implementation WXFreightStore
+
++ (instancetype)shared {
+    static WXFreightStore *store;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        store = [self new];
+        store.path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/WeChatPoints/freight-v1.plist"];
+    });
+    return store;
+}
+
++ (NSInteger)centsFromAmount:(NSString *)amount {
+    if (!amount.length ||
+        [amount rangeOfString:@"^[0-9]{1,9}(\\.[0-9]{1,2})?$" options:NSRegularExpressionSearch].location == NSNotFound) return 0;
+    NSArray<NSString *> *parts = [amount componentsSeparatedByString:@"."];
+    NSString *fraction = parts.count == 2 ? parts.lastObject : @"";
+    return parts.firstObject.integerValue * 100 + fraction.integerValue * (fraction.length == 1 ? 10 : 1);
+}
+
++ (NSString *)amountFromCents:(NSInteger)cents {
+    return [NSString stringWithFormat:@"%ld.%02ld", (long)(cents / 100), (long)(cents % 100)];
+}
+
++ (NSDate *)expirationFromDate:(NSDate *)date preset:(NSString *)preset customDay:(NSDate *)customDay {
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    if ([preset isEqualToString:@"custom"] && customDay) {
+        return [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:customDay] options:0];
+    }
+    NSDateInterval *month = [calendar dateIntervalOfUnit:NSCalendarUnitMonth forDate:date];
+    if ([preset isEqualToString:@"month"]) return month.endDate;
+    if ([preset isEqualToString:@"nextMonth"]) return [calendar dateByAddingUnit:NSCalendarUnitMonth value:1 toDate:month.endDate options:0];
+    return nil;
+}
+
+- (NSMutableDictionary *)readState {
+    NSError *error;
+    NSData *data = [NSData dataWithContentsOfFile:self.path options:0 error:&error];
+    if (!data) {
+        if (error.code != NSFileReadNoSuchFileError || ![error.domain isEqualToString:NSCocoaErrorDomain]) return nil;
+        return [@{@"accounts":[NSMutableDictionary dictionary], @"operations":[NSMutableDictionary dictionary]} mutableCopy];
+    }
+    id state = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:NULL error:NULL];
+    if (![state isKindOfClass:NSMutableDictionary.class] ||
+        ![state[@"accounts"] isKindOfClass:NSMutableDictionary.class] ||
+        ![state[@"operations"] isKindOfClass:NSMutableDictionary.class]) return nil;
+    return state;
+}
+
+- (BOOL)saveState:(NSDictionary *)state {
+    if (![NSFileManager.defaultManager createDirectoryAtPath:self.path.stringByDeletingLastPathComponent
+        withIntermediateDirectories:YES attributes:nil error:NULL]) return NO;
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:state format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    return [data writeToFile:self.path options:NSDataWritingAtomic error:NULL];
+}
+
+- (NSMutableDictionary *)accountForCustomer:(NSString *)customer state:(NSMutableDictionary *)state {
+    NSMutableDictionary *accounts = state[@"accounts"];
+    NSMutableDictionary *account = accounts[customer];
+    if (!account && accounts) {
+        account = [@{@"lots":[NSMutableArray array], @"ledger":[NSMutableArray array]} mutableCopy];
+        accounts[customer] = account;
+    }
+    return account;
+}
+
+- (NSInteger)balance:(NSDictionary *)account {
+    NSInteger balance = 0;
+    for (NSDictionary *lot in account[@"lots"]) balance += [lot[@"remaining"] integerValue];
+    return balance;
+}
+
+- (NSDictionary *)entry:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer before:(NSInteger)before
+                    date:(NSDate *)date source:(NSString *)source note:(NSString *)note operation:(NSString *)operation
+                   batch:(NSString *)batch validUntil:(NSDate *)until {
+    BOOL increases = [kind isEqualToString:@"grant"] || [kind isEqualToString:@"restore"];
+    NSMutableDictionary *entry = [@{
+        @"id":operation, @"customer":customer, @"kind":kind, @"cents":@(cents), @"before":@(before),
+        @"after":@(before + (increases ? cents : -cents)), @"source":source, @"note":note ?: @"",
+        @"date":date, @"batch":batch ?: @""
+    } mutableCopy];
+    if (until) entry[@"expiresAt"] = until;
+    return entry;
+}
+
+- (BOOL)expireForCustomer:(NSString *)customer account:(NSMutableDictionary *)account at:(NSDate *)date {
+    BOOL changed = NO;
+    NSInteger balance = [self balance:account];
+    for (NSMutableDictionary *lot in account[@"lots"]) {
+        NSInteger remaining = [lot[@"remaining"] integerValue];
+        NSDate *until = lot[@"expiresAt"];
+        if (!remaining || !until || [until compare:date] == NSOrderedDescending) continue;
+        NSString *operation = [@"expiry-" stringByAppendingString:lot[@"id"]];
+        NSMutableDictionary *entry = [[self entry:@"expire" cents:remaining customer:customer before:balance
+            date:until source:@"expiration" note:nil operation:operation batch:nil validUntil:until] mutableCopy];
+        entry[@"grantedAt"] = lot[@"grantedAt"];
+        [account[@"ledger"] addObject:entry];
+        lot[@"remaining"] = @0;
+        balance -= remaining;
+        changed = YES;
+    }
+    return changed;
+}
+
+- (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date {
+    if (!customer.length) return @{};
+    @synchronized (self) {
+        NSMutableDictionary *state = [self readState];
+        NSMutableDictionary *account = [self accountForCustomer:customer state:state];
+        if (!account) return @{};
+        if ([self expireForCustomer:customer account:account at:date] && ![self saveState:state]) return @{};
+        NSInteger granted = 0, used = 0, expired = 0, expiring = 0;
+        NSDate *next = nil;
+        for (NSDictionary *entry in account[@"ledger"]) {
+            NSString *kind = entry[@"kind"];
+            NSInteger cents = [entry[@"cents"] integerValue];
+            if ([kind isEqualToString:@"grant"] || [kind isEqualToString:@"restore"]) granted += cents;
+            else if ([kind isEqualToString:@"expire"]) expired += cents;
+            else used += cents;
+        }
+        for (NSDictionary *lot in account[@"lots"]) {
+            NSDate *until = lot[@"expiresAt"];
+            NSInteger remaining = [lot[@"remaining"] integerValue];
+            if (!until || !remaining) continue;
+            if (!next || [until compare:next] == NSOrderedAscending) {
+                next = until;
+                expiring = remaining;
+            } else if ([until isEqualToDate:next]) expiring += remaining;
+        }
+        NSMutableDictionary *summary = [@{@"balance":@([self balance:account]), @"granted":@(granted),
+            @"used":@(used), @"expired":@(expired), @"expiring":@(expiring), @"ledger":[account[@"ledger"] copy]} mutableCopy];
+        if (next) summary[@"nextExpiration"] = next;
+        return summary;
+    }
+}
+
+- (NSDictionary *)apply:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer
+               expiresAt:(NSDate *)expiresAt source:(NSString *)source note:(NSString *)note
+               operation:(NSString *)operation batch:(NSString *)batch at:(NSDate *)date {
+    BOOL adds = [kind isEqualToString:@"grant"] || [kind isEqualToString:@"restore"];
+    if ((!adds && ![kind isEqualToString:@"debit"]) || cents <= 0 || !customer.length || !operation.length ||
+        !source.length || (adds && expiresAt && [expiresAt compare:date] != NSOrderedDescending)) {
+        return @{@"error":@"请检查补贴金额、客户和有效期。"};
+    }
+    NSDictionary *result;
+    @synchronized (self) {
+        NSMutableDictionary *state = [self readState];
+        if (!state) return @{@"error":@"无法读取本机运费账户。"};
+        NSDictionary *previous = state[@"operations"][operation];
+        if (previous) {
+            if (![previous[@"customer"] isEqual:customer] || ![previous[@"kind"] isEqual:kind] ||
+                ![previous[@"cents"] isEqual:@(cents)]) return @{@"error":@"操作编号已用于另一笔记录。"};
+            return @{@"entry":previous, @"duplicate":@YES};
+        }
+        NSMutableDictionary *account = [self accountForCustomer:customer state:state];
+        BOOL expired = [self expireForCustomer:customer account:account at:date];
+        NSInteger before = [self balance:account];
+        if (!adds && before < cents) {
+            if (expired && ![self saveState:state]) return @{@"error":@"无法保存到期流水。"};
+            return @{@"error":@"运费补贴余额不足。"};
+        }
+        NSMutableDictionary *entry = [[self entry:kind cents:cents customer:customer before:before date:date source:source
+            note:note operation:operation batch:batch validUntil:adds ? expiresAt : nil] mutableCopy];
+        if (adds) {
+            NSMutableDictionary *lot = [@{@"id":operation, @"remaining":@(cents), @"grantedAt":date} mutableCopy];
+            if (expiresAt) lot[@"expiresAt"] = expiresAt;
+            entry[@"grantedAt"] = date;
+            [account[@"lots"] addObject:lot];
+        } else {
+            NSArray *ordered = [account[@"lots"] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                NSDate *aEnd = a[@"expiresAt"] ?: NSDate.distantFuture;
+                NSDate *bEnd = b[@"expiresAt"] ?: NSDate.distantFuture;
+                NSComparisonResult order = [aEnd compare:bEnd];
+                return order == NSOrderedSame ? [a[@"grantedAt"] compare:b[@"grantedAt"]] : order;
+            }];
+            NSInteger left = cents;
+            NSMutableArray *allocations = [NSMutableArray array];
+            for (NSMutableDictionary *lot in ordered) {
+                NSInteger remaining = [lot[@"remaining"] integerValue];
+                NSInteger used = MIN(remaining, left);
+                if (used == 0) continue;
+                lot[@"remaining"] = @(remaining - used);
+                NSMutableDictionary *allocation = [@{@"lot":lot[@"id"], @"cents":@(used), @"grantedAt":lot[@"grantedAt"]} mutableCopy];
+                if (lot[@"expiresAt"]) allocation[@"expiresAt"] = lot[@"expiresAt"];
+                [allocations addObject:allocation];
+                left -= used;
+                if (!left) break;
+            }
+            entry[@"allocations"] = allocations;
+        }
+        [account[@"ledger"] addObject:entry];
+        state[@"operations"][operation] = entry;
+        if (![self saveState:state]) return @{@"error":@"保存失败，操作未入账。"};
+        result = @{@"entry":entry, @"duplicate":@NO};
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:customer];
+    });
+    return result;
+}
+
+@end

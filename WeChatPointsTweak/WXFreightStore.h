@@ -1,0 +1,14 @@
+#import <Foundation/Foundation.h>
+
+FOUNDATION_EXPORT NSString * const WXFreightDidChangeNotification;
+
+@interface WXFreightStore : NSObject
++ (instancetype)shared;
++ (NSInteger)centsFromAmount:(NSString *)amount;
++ (NSString *)amountFromCents:(NSInteger)cents;
++ (NSDate *)expirationFromDate:(NSDate *)date preset:(NSString *)preset customDay:(NSDate *)customDay;
+- (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date;
+- (NSDictionary *)apply:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer
+               expiresAt:(NSDate *)expiresAt source:(NSString *)source note:(NSString *)note
+               operation:(NSString *)operation batch:(NSString *)batch at:(NSDate *)date;
+@end

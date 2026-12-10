@@ -18,6 +18,7 @@
 #import "WXConfig.h"
 #import "WXSettings.h"
 #import "WXPointsStore.h"
+#import "WXFreightStore.h"
 #import "WXMemberCommand.h"
 #import "WXSettingsVC.h"
 #import "WXInputHelper.h"
@@ -481,6 +482,61 @@ static void WXAskDuplicateThen(NSString *wxid, NSInteger delta, NSInteger meters
 }
 
 /// 返回 YES 表示这是管理指令（应当拦下，不发给客户）
+static NSString *WXFreightCommandKind(NSString *text, WXSettings *settings) {
+    if ([text isEqualToString:[settings fullCommand:@"运费查询"]]) return @"query";
+    if ([text hasPrefix:[settings fullCommand:@"运费补贴+"]]) return @"grant";
+    if ([text hasPrefix:[settings fullCommand:@"运费扣除+"]]) return @"debit";
+    if ([text hasPrefix:[settings fullCommand:@"退回补贴"]]) return @"restore";
+    return nil;
+}
+
+static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxid, WXSettings *settings) {
+    WXFreightStore *freight = WXFreightStore.shared;
+    if ([kind isEqualToString:@"query"]) {
+        NSString *customer = [WXPointsStore.sharedStore resolvedWxidForWxid:wxid] ?: wxid;
+        NSDictionary *account = [freight summaryForCustomer:customer at:NSDate.date];
+        if (!account.count) { WXShowText(@"运费补贴", @"暂时无法读取本机运费账户。"); return; }
+        NSString *balance = [WXFreightStore amountFromCents:[account[@"balance"] integerValue]];
+        NSMutableString *message = [NSMutableString stringWithFormat:@"本机余额 %@ 元", balance];
+        NSDate *next = account[@"nextExpiration"];
+        if (next) {
+            [message appendFormat:@"\n%@ 到期 %@ 元", [WXRepCommon shortDate:[next dateByAddingTimeInterval:-1]],
+                [WXFreightStore amountFromCents:[account[@"expiring"] integerValue]]];
+        }
+        WXShowText(@"运费补贴", message);
+        return;
+    }
+    NSDictionary *prefixes = @{@"grant":@"运费补贴+", @"debit":@"运费扣除+", @"restore":@"退回补贴"};
+    NSString *amount = [text substringFromIndex:[settings fullCommand:prefixes[kind]].length];
+    if ([amount hasSuffix:@"元"]) amount = [amount substringToIndex:amount.length - 1];
+    NSInteger cents = [WXFreightStore centsFromAmount:amount];
+    if (!cents) { WXShowText(@"运费补贴", @"请输入大于零的金额，最多两位小数。"); return; }
+    if (settings.testMode) { WXShowText(@"测试预览（未写入）", text); return; }
+    NSString *operation = NSUUID.UUID.UUIDString;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *presenter = [WXUIHelper topViewController];
+        if (!presenter || presenter.presentedViewController || ![WXDetectChatTargetWxid(nil) isEqualToString:wxid]) return;
+        WXPointsStore *ledger = WXPointsStore.sharedStore;
+        NSString *customer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
+        NSString *detail = [NSString stringWithFormat:@"%@\n%@", [ledger aliasForWxid:customer], text];
+        UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"确认运费操作"
+            message:detail preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"确认记账" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSDate *now = NSDate.date;
+            NSString *preset = [NSUserDefaults.standardUserDefaults stringForKey:@"WXFreightDefaultExpiration"] ?: @"permanent";
+            NSDate *until = [WXFreightStore expirationFromDate:now preset:preset customDay:nil];
+            NSString *currentCustomer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
+            if (![currentCustomer isEqualToString:customer]) { WXShowText(@"运费补贴", @"客户档案已变化，请重新操作。"); return; }
+            NSDictionary *result = [freight apply:kind cents:cents customer:customer expiresAt:until source:@"command"
+                note:nil operation:operation batch:nil at:now];
+            NSString *balance = [WXFreightStore amountFromCents:[result[@"entry"][@"after"] integerValue]];
+            WXShowText(@"运费补贴", result[@"error"] ?: [NSString stringWithFormat:@"已记账，本机余额 %@ 元", balance]);
+        }]];
+        [presenter presentViewController:confirm animated:YES completion:nil];
+    });
+}
+
 static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toWxid, BOOL foregroundCommand) {
     if (content.length == 0) return NO;
 
@@ -488,6 +544,13 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     WXSettings *cfg = [WXSettings shared];
     WXPointsStore *store = [WXPointsStore sharedStore];
+    NSString *freightKind = WXFreightCommandKind(trim, cfg);
+    if (freightKind) {
+        if (foregroundCommand && fromWxid.length && toWxid.length && ![fromWxid isEqualToString:toWxid]) {
+            WXHandleFreightCommand(trim, freightKind, toWxid, cfg);
+        }
+        return YES;
+    }
     // 打开设置面板（备用入口，需过管理密码；主入口是悬浮球）
     if ([trim isEqualToString:[cfg fullCommand:cfg.settingsCommand]]) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -665,6 +728,7 @@ static BOOL WXIsCommandText(NSString *content) {
     if ([trim isEqualToString:[cfg fullCommand:cfg.settingsCommand]]) return YES;
     if ([trim isEqualToString:[cfg fullCommand:@"会员"]]) return YES;  // #会员：老板发专链指令，发送前拦截，不发给客户
     if ([trim isEqualToString:[cfg fullCommand:kWXRepurchaseCommand]]) return YES;
+    if (WXFreightCommandKind(trim, cfg)) return YES;
     for (NSString *q in cfg.queryCommands) {
         if ([trim isEqualToString:[cfg fullCommand:q]]) return YES;
     }
