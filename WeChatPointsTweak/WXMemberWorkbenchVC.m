@@ -327,10 +327,9 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
             NSUInteger place = 0;
             for (NSDictionary *row in rows) {
                 ++place;
-                NSString *rankText = place <= 3 ? @[@"🥇", @"🥈", @"🥉"][place - 1]
-                    : [NSString stringWithFormat:@"%02lu", (unsigned long)place];
+                NSString *rankText = [NSString stringWithFormat:@"%02lu", (unsigned long)place];
                 UILabel *rank = WXWorkbenchLabel(rankText, UIFontTextStyleSubheadline,
-                    place <= 3 ? [UIColor labelColor] : [UIColor secondaryLabelColor]);
+                    place <= 3 ? WXUIHonor() : UIColor.secondaryLabelColor);
                 rank.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:place <= 3 ? UIFontWeightSemibold : UIFontWeightRegular];
                 [rank.widthAnchor constraintGreaterThanOrEqualToConstant:30].active = YES;
                 [rank setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -340,9 +339,9 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
                 meters.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
                 meters.textAlignment = NSTextAlignmentRight;
                 [meters setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-                UIStackView *entry = WXWorkbenchStack(@[rank, name, meters], UILayoutConstraintAxisHorizontal, 10);
+                UIStackView *entry = WXWorkbenchStack(@[rank, name, meters], UILayoutConstraintAxisHorizontal, WXUISpacing);
                 entry.alignment = UIStackViewAlignmentCenter;
-                [entry.heightAnchor constraintGreaterThanOrEqualToConstant:36].active = YES;
+                [entry.heightAnchor constraintGreaterThanOrEqualToConstant:WXUIMinimumTarget].active = YES;
                 [self.previewRows addArrangedSubview:entry];
             }
         });

@@ -490,17 +490,18 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 - (UIStackView *)headerMetricWithValue:(NSString *)value title:(NSString *)title valueColor:(UIColor *)color fontSize:(CGFloat)fontSize {
     UILabel *v = [UILabel new];
     v.text = value;
-    v.font = [UIFont systemFontOfSize:fontSize weight:UIFontWeightBold];
+    v.font = WXUIFont(fontSize, UIFontWeightBold);
+    v.adjustsFontForContentSizeCategory = YES;
     v.textColor = color ?: [UIColor whiteColor];
-    v.adjustsFontSizeToFitWidth = YES;
-    v.minimumScaleFactor = 0.72;
-    v.numberOfLines = 1;
+    v.numberOfLines = 0;
+    v.lineBreakMode = NSLineBreakByCharWrapping;
 
     UILabel *t = [UILabel new];
     t.text = title;
-    t.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    t.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption2];
+    t.adjustsFontForContentSizeCategory = YES;
     t.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.74];
-    t.numberOfLines = 1;
+    t.numberOfLines = 0;
 
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[v, t]];
     stack.axis = UILayoutConstraintAxisVertical;
@@ -611,8 +612,9 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)meters] title:@"累计采购" valueColor:[UIColor whiteColor] fontSize:19],
         monthMetric
     ]];
-    row1.axis = UILayoutConstraintAxisHorizontal;
-    row1.distribution = UIStackViewDistributionFillEqually;
+    BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    row1.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    row1.distribution = largeText ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
     row1.spacing = 8;
 
     NSString *ordersVal = orderCount > 0
@@ -631,8 +633,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         [self headerMetricWithValue:lastVal title:@"距上次采购" valueColor:[UIColor whiteColor] fontSize:14.5],
         [self headerMetricWithValue:exRefVal title:@"已兑换/推荐" valueColor:[UIColor whiteColor] fontSize:14.5]
     ]];
-    row2.axis = UILayoutConstraintAxisHorizontal;
-    row2.distribution = UIStackViewDistributionFillEqually;
+    row2.axis = row1.axis;
+    row2.distribution = row1.distribution;
     row2.spacing = 8;
 
     // 升级进度条
@@ -660,16 +662,18 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
     UILabel *progLabel = [UILabel new];
     progLabel.text = progressText;
+    progLabel.numberOfLines = 0;
     progLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
     progLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.90];
     UILabel *benLabel = [UILabel new];
     benLabel.text = benefitText;
+    benLabel.numberOfLines = 0;
     benLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
     benLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72];
     benLabel.textAlignment = NSTextAlignmentRight;
     [benLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *progFoot = [[UIStackView alloc] initWithArrangedSubviews:benefitText.length ? @[progLabel, benLabel] : @[progLabel]];
-    progFoot.axis = UILayoutConstraintAxisHorizontal;
+    progFoot.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     progFoot.spacing = 8;
 
     UIStackView *progBox = [[UIStackView alloc] initWithArrangedSubviews:@[bar, progFoot]];
