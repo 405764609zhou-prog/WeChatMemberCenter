@@ -121,7 +121,9 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     self.settingsButton = [self button:@"" image:@"gearshape" action:@selector(openSettings)];
     self.settingsButton.accessibilityLabel = @"小智设置";
     self.settingsButton.hidden = YES;
-    [self.settingsButton.widthAnchor constraintEqualToConstant:44].active = YES;
+    NSLayoutConstraint *settingsWidth = [self.settingsButton.widthAnchor constraintEqualToConstant:44];
+    settingsWidth.priority = UILayoutPriorityRequired - 1;
+    settingsWidth.active = YES;
     [self.toggle setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [self.toggle setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[icon, self.headerName, self.settingsButton, self.toggle]];
