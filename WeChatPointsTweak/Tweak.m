@@ -1388,15 +1388,13 @@ __attribute__((constructor)) static void WXInit(void) {
         NSString *pfx = cfg.prefix.length ? cfg.prefix : @"#";
         [sheet addAction:[UIAlertAction actionWithTitle:@"快捷记一笔（回填指令）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             NSString *guide = [NSString stringWithFormat:
-                @"只输数字默认下单（如 120 → %@下单120米）\n"
-                @"也可直接输入完整指令：\n"
-                @"• %@下单100　记采购米数并加积分\n"
-                @"• %@退货100　扣减米数并退积分\n"
-                @"• %@积分100　增减积分（负数为扣）\n"
-                @"• %@兑换200　扣除积分兑换礼品\n"
-                @"• %@推荐1　　记老客推荐奖励\n"
-                @"• %@查积分 / %@查米数 / %@查地址",
-                pfx, pfx, pfx, pfx, pfx, pfx, pfx, pfx, pfx];
+                @"只输数字默认记下单，例如 120。\n"
+                @"退货 ｜ %@退货50米\n"
+                @"积分 ｜ %@积分100分 · %@扣积分20分\n"
+                @"推荐 ｜ %@推荐2\n"
+                @"兑换 ｜ %@兑换200\n"
+                @"运费 ｜ %@运费补贴+50 · %@运费查询",
+                pfx, pfx, pfx, pfx, pfx, pfx, pfx];
             UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷记账", name]
                                                                         message:guide
                                                                  preferredStyle:UIAlertControllerStyleAlert];

@@ -17,7 +17,7 @@ static NSString *WXCommandBody(NSString *command, WXSettings *settings) {
 }
 
 static NSString *WXLeadingKeyword(NSString *body, WXSettings *settings) {
-    NSArray *words = [@[@"下单", @"积分", @"推荐", @"兑换", @"退货", @"退款", @"积分+", @"积分-", @"加", @"减"]
+    NSArray *words = [@[@"下单", @"积分", @"扣积分", @"推荐", @"兑换", @"退货", @"退款", @"积分+", @"积分-", @"加", @"减"]
         arrayByAddingObjectsFromArray:(settings.addKeywords ?: @[])];
     words = [words arrayByAddingObjectsFromArray:(settings.subKeywords ?: @[])];
     NSString *best = nil;
@@ -42,7 +42,7 @@ NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, 
     }
     NSString *word = WXLeadingKeyword(body, settings) ?: @"";
     NSString *prefix = settings.prefix.length ? settings.prefix : @"#";
-    NSDictionary *kinds = @{@"下单":WXMemberPurchaseKind, @"积分":WXMemberCreditKind,
+    NSDictionary *kinds = @{@"下单":WXMemberPurchaseKind, @"积分":WXMemberCreditKind, @"扣积分":WXMemberDebitKind,
         @"推荐":WXMemberReferralKind, @"兑换":WXMemberRedemptionKind, @"退货":WXMemberReturnKind};
     NSString *kind = kinds[word];
     if (!kind) {
@@ -65,11 +65,12 @@ NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, 
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : nil;
     NSInteger amount = match ? [[input substringWithRange:[match rangeAtIndex:1]] integerValue] : 0;
     BOOL redeem = [kind isEqualToString:WXMemberRedemptionKind];
+    BOOL debit = [kind isEqualToString:WXMemberDebitKind];
     BOOL actualReturn = [kind isEqualToString:WXMemberReturnKind];
     BOOL purchase = [kind isEqualToString:WXMemberPurchaseKind];
     BOOL referral = [kind isEqualToString:WXMemberReferralKind];
     if (!amount || ((actualReturn || purchase) && hasUnit && ![unit isEqualToString:@"米"]) ||
-        (redeem && [unit isEqualToString:@"米"]) || (referral && (hasUnit || amount > 10))) {
+        ((redeem || debit) && [unit isEqualToString:@"米"]) || (referral && (hasUnit || amount > 10))) {
         if (problem) *problem = referral
             ? [NSString stringWithFormat:@"每次推荐填写 1 至 10 人，例如 %@推荐1。", prefix]
             : [NSString stringWithFormat:@"请检查数量和单位，例如 %@%@100%@。", prefix, word, (actualReturn || purchase) ? @"米" : @""];
@@ -100,13 +101,13 @@ NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, 
     }
     NSInteger meters = [kind isEqualToString:WXMemberPurchaseKind] ? amount : (actualReturn ? -amount : 0);
     NSInteger rate = referral ? settings.referralPointsPerPerson : 0;
-    NSInteger delta = referral ? amount * rate : ((actualReturn || redeem) ? -amount : amount);
+    NSInteger delta = referral ? amount * rate : ((actualReturn || redeem || debit) ? -amount : amount);
     if (labs(delta) > 100000 || labs(meters) > 100000) {
         if (problem) *problem = @"单笔积分或米数上限为 100000（防云端同步超限），大额订单请分多笔登记。";
         return nil;
     }
     NSDictionary *notes = @{ WXMemberPurchaseKind:settings.quickNotes.firstObject ?: @"正常采购",
-        WXMemberReturnKind:@"退货扣减", WXMemberCreditKind:@"积分奖励", WXMemberReferralKind:@"推荐奖励",
+        WXMemberReturnKind:@"退货扣减", WXMemberCreditKind:@"积分奖励", WXMemberDebitKind:@"奖励积分扣回", WXMemberReferralKind:@"推荐奖励",
         WXMemberRedemptionKind:@"礼品兑换" };
     NSMutableDictionary *result = [@{ @"kind":kind, @"delta":@(delta), @"meters":@(meters),
         @"note":note.length ? note : notes[kind] } mutableCopy];

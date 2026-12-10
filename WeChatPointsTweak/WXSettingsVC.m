@@ -1367,6 +1367,46 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 @end
 
+@interface WXCommandGuideVC : UITableViewController
+@property (nonatomic, copy) NSArray<NSArray<NSArray<NSString *> *> *> *groups;
+@end
+
+@implementation WXCommandGuideVC
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.groups.count; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.groups[section].count; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return @[@"采购与退货", @"积分与推荐", @"运费补贴", @"查询与管理"][section];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"command"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"command"];
+    NSArray *row = self.groups[path.section][path.row];
+    cell.textLabel.text = row[0];
+    cell.detailTextLabel.text = row[1];
+    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    for (UILabel *label in @[cell.textLabel, cell.detailTextLabel]) {
+        label.numberOfLines = 0;
+        label.adjustsFontForContentSizeCategory = YES;
+    }
+    cell.accessibilityHint = @"点按复制指令";
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [tableView deselectRowAtIndexPath:path animated:YES];
+    UIPasteboard.generalPasteboard.string = self.groups[path.section][path.row][1];
+    UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"已复制指令"
+        message:UIPasteboard.generalPasteboard.string preferredStyle:UIAlertControllerStyleAlert];
+    [notice addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:notice animated:YES completion:nil];
+}
+
+@end
+
 @implementation WXSettingsVC
 
 + (void)presentFrom:(UIViewController *)vc {
@@ -1536,25 +1576,38 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     WXSettingsVC *editor = [[self alloc] initWithStyle:UITableViewStyleInsetGrouped];
     editor.settingsTitle = title;
     editor.visibleSettingsSections = sections;
-    if ([title isEqualToString:@"记账指令"]) {
-        editor.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"指令说明"
-            style:UIBarButtonItemStylePlain target:editor action:@selector(showCommandGuide)];
-    }
     return editor;
 }
 
 - (void)showCommandGuide {
     WXSettings *settings = [WXSettings shared];
-    NSString *prefix = settings.prefix ?: @"#";
-    NSString *guide = [NSString stringWithFormat:@"下单  %@下单100米（积分＋累计采购）\n积分  %@积分100米（只加积分）\n推荐  %@推荐1（1 至 10 人）\n兑换  %@兑换100（只扣积分）\n退货  %@退货100米（扣积分和米数）\n补录退货  %@退货100 年-月-日\n查账  %@查询",
-                       prefix, prefix, prefix, prefix, prefix, prefix, prefix];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"记账指令说明" message:guide
-        preferredStyle:UIAlertControllerStyleAlert];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"试一条指令" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    NSString *(^command)(NSString *) = ^NSString *(NSString *text) { return [settings fullCommand:text]; };
+    WXCommandGuideVC *guide = [[WXCommandGuideVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    guide.title = @"常用指令速查";
+    guide.groups = @[
+        @[@[@"下单", command(@"下单100米")], @[@"退货", command(@"退货50米")],
+          @[@"补录退货", command(@"退货50米 2026-12-01")]],
+        @[@[@"奖励积分", command(@"积分100分")], @[@"扣回奖励积分", command(@"扣积分100分")],
+          @[@"登记推荐", command(@"推荐2")], @[@"兑换扣积分", command(@"兑换200")]],
+        @[@[@"发放补贴", command(@"运费补贴+50")], @[@"扣除补贴", command(@"运费扣除+20")],
+          @[@"手动补回", command(@"退回补贴5元")], @[@"查本机运费账户", command(@"运费查询")]],
+        @[@[@"查账", command(@"查询")], @[@"打开会员专链", command(@"会员")],
+          @[@"客户备注", [NSString stringWithFormat:@"%@ 张老板", command(settings.aliasCommand)]],
+          @[@"导出", command(settings.exportCommands.firstObject ?: @"导出")]]
+    ];
+    guide.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"试指令"
+        style:UIBarButtonItemStylePlain target:self action:@selector(tryAccountingCommand)];
+    [self.navigationController pushViewController:guide animated:YES];
+}
+
+- (void)tryAccountingCommand {
+        WXSettings *settings = [WXSettings shared];
+        UIViewController *presenter = self.navigationController.topViewController;
+        if (!presenter) return;
         UIAlertController *test = [UIAlertController alertControllerWithTitle:@"试一条指令" message:@"只解析示例，不会写账。"
             preferredStyle:UIAlertControllerStyleAlert];
         [test addTextFieldWithConfigurationHandler:^(UITextField *field) {
-            field.placeholder = [prefix stringByAppendingString:@"兑换10"];
+            field.placeholder = [settings fullCommand:@"兑换10"];
             field.autocorrectionType = UITextAutocorrectionTypeNo;
         }];
         [test addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -1566,15 +1619,9 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             UIAlertController *answer = [UIAlertController alertControllerWithTitle:entry ? @"解析成功" : @"请检查指令"
                 message:message preferredStyle:UIAlertControllerStyleAlert];
             [answer addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
-            dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:answer animated:YES completion:nil]; });
+            dispatch_async(dispatch_get_main_queue(), ^{ [presenter presentViewController:answer animated:YES completion:nil]; });
         }]];
-        dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:test animated:YES completion:nil]; });
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"复制示例" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [UIPasteboard generalPasteboard].string = guide;
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:sheet animated:YES completion:nil];
+        [presenter presentViewController:test animated:YES completion:nil];
 }
 
 + (void)presentVerifiedFrom:(UIViewController *)vc {

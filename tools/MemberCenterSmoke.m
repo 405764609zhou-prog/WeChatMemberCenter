@@ -501,9 +501,13 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
             [detail loadViewIfNeeded];
             [detail.tableView layoutIfNeeded];
             [self check:navigation.topViewController == detail &&
-                [detail.title isEqualToString:@"陈测试"] && detail.tableView.numberOfSections == 3
+                [detail.title isEqualToString:@"陈测试"] && detail.tableView.numberOfSections == 4
                 message:[NSString stringWithFormat:@"Customer screen did not render: top=%@ title=%@ sections=%ld",
                     NSStringFromClass([navigation.topViewController class]), detail.title, (long)detail.tableView.numberOfSections]];
+            NSIndexPath *freightRow = [NSIndexPath indexPathForRow:0 inSection:3];
+            UITableViewCell *freightBalance = [detail.tableView.dataSource tableView:detail.tableView cellForRowAtIndexPath:freightRow];
+            [self check:[freightBalance.textLabel.text isEqualToString:@"运费补贴余额 0.00 元"]
+                message:@"Customer detail did not display the local zero freight balance"];
             NSMutableArray<UILabel *> *customerLabels = [NSMutableArray array];
             CollectLabelsInView(detail.tableView.tableHeaderView, customerLabels);
             BOOL hasCloudRank = NO, hasLocalTotalRank = NO;
