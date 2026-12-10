@@ -50,6 +50,8 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     return status == errSecSuccess;
 }
 
+#import <Speech/Speech.h>
+
 @interface WXXiaozhiCard () <AVAudioRecorderDelegate, AVAudioPlayerDelegate>
 @property (nonatomic, weak) UIViewController *presenter;
 @property (nonatomic, strong) UILabel *headerName;
@@ -63,6 +65,14 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 @property (nonatomic, strong) UIStackView *body;
 @property (nonatomic, strong) WXXiaozhiSession *session;
 @property (nonatomic, strong) AVAudioRecorder *recorder;
+@property (nonatomic, strong) NSTimer *silenceTimer;
+@property (nonatomic) BOOL continuousConversation;
+@property (nonatomic) NSTimeInterval lastVoiceAt;
+@property (nonatomic) NSTimeInterval listenStartedAt;
+@property (nonatomic, strong) AVAudioEngine *wakeEngine;
+@property (nonatomic, strong) SFSpeechRecognitionTask *wakeTask;
+@property (nonatomic, strong) SFSpeechRecognizer *wakeRecognizer;
+@property (nonatomic, strong) UIButton *wakeButton;
 @property (nonatomic, strong) AVAudioPlayer *player;
 @property (nonatomic, strong) NSMutableString *reply;
 @property (nonatomic, copy) NSDictionary<NSString *, WXRepCustomer *> *candidates;
@@ -128,13 +138,14 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     self.microphone.contentEdgeInsets = UIEdgeInsetsMake(6, 13, 6, 13);
     UIButton *settings = [self button:@"设置" image:@"gearshape" action:@selector(openSettings)];
     UIStackView *bottom = [[UIStackView alloc] initWithArrangedSubviews:@[self.microphone, settings]];
+    self.wakeButton = [self button:@"语音唤醒" image:@"waveform" action:@selector(wakeTapped)];
     bottom.spacing = 7;
     bottom.alignment = UIStackViewAlignmentCenter;
     bottom.distribution = UIStackViewDistributionFillEqually;
     self.confirm = [self button:@"查看待确认安排" image:@"calendar" action:@selector(confirmSchedule)];
     self.confirm.hidden = YES;
     self.body = [[UIStackView alloc] initWithArrangedSubviews:@[self.status, self.heardLabel, self.replyLabel,
-        self.planLabel, self.confirm, bottom]];
+        self.planLabel, self.confirm, bottom, self.wakeButton]];
     self.body.axis = UILayoutConstraintAxisVertical;
     self.body.spacing = 8;
     self.body.hidden = YES;
@@ -158,6 +169,8 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     self.status.text = self.token.length ? @"点说话即可连接" : @"语音服务待配置";
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(audioInterrupted:)
         name:AVAudioSessionInterruptionNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(voiceAppInactive)
+        name:UIApplicationWillResignActiveNotification object:nil];
     return self;
 }
 
@@ -170,10 +183,14 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 - (void)audioInterrupted:(NSNotification *)notification {
     if ([notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] != AVAudioSessionInterruptionTypeBegan) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.recorder && !self.player) return;
-        [self stopAudio];
+        if (!self.recorder && !self.player && !self.wakeEngine) return;
+        [self cancelVoiceActivity];
         [self setActivity:WXXiaozhiIdle status:@"语音被系统打断了，可以继续聊。"];
     });
+}
+
+- (void)voiceAppInactive {
+    if (self.wakeEngine || self.continuousConversation) [self cancelVoiceActivity];
 }
 
 - (UILabel *)label:(UIFontTextStyle)style color:(UIColor *)color {
@@ -214,11 +231,12 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 }
 
 - (void)toggleTapped {
-    if (!self.body.hidden && self.activity != WXXiaozhiIdle) [self cancelVoiceActivity];
+    if (!self.body.hidden && (self.activity != WXXiaozhiIdle || self.wakeEngine)) [self cancelVoiceActivity];
     [self setExpanded:self.body.hidden];
 }
 
 - (void)cancelVoiceActivity {
+    self.continuousConversation = NO;
     BOOL waiting = self.activity == WXXiaozhiConnecting || self.activity == WXXiaozhiWaiting;
     [self stopAudio];
     if (waiting) {
@@ -234,7 +252,7 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 - (void)armCollapse {
     NSUInteger generation = ++self.collapseGeneration;
     if (self.body.hidden || !self.activeOnWorkbench || self.activity != WXXiaozhiIdle ||
-        self.editingSettings || self.pendingPermission || self.pendingCustomer || UIAccessibilityIsVoiceOverRunning()) return;
+        self.editingSettings || self.pendingPermission || self.pendingCustomer || self.wakeEngine || UIAccessibilityIsVoiceOverRunning()) return;
     NSTimeInterval seconds = MIN(65.0, MAX(25.0, 15.0 + self.replyLabel.text.length * 0.24));
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -246,6 +264,7 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 - (void)setActiveOnWorkbench:(BOOL)active {
     _activeOnWorkbench = active;
     if (!active) {
+        self.continuousConversation = NO;
         [self stopAudio];
         [self.session close];
         self.connected = NO;
@@ -263,7 +282,7 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     self.activity = activity;
     self.status.text = status;
     NSString *action = @"说话";
-    if (activity == WXXiaozhiRecording) action = @"说完了";
+    if (activity == WXXiaozhiRecording) action = @"结束对话";
     if (activity == WXXiaozhiPlaying) action = @"停止";
     if (activity == WXXiaozhiConnecting || activity == WXXiaozhiWaiting) action = @"取消";
     [self.microphone setTitle:action forState:UIControlStateNormal];
@@ -317,15 +336,17 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 }
 
 - (void)micTapped {
+    if (self.wakeEngine) [self stopAudio];
     if (self.activity == WXXiaozhiPlaying || self.activity == WXXiaozhiConnecting || self.activity == WXXiaozhiWaiting) {
         [self cancelVoiceActivity];
         return;
     }
-    if (self.recorder) { [self.recorder stop]; return; }
+    if (self.recorder) { [self cancelVoiceActivity]; return; }
     if (!self.token.length || ![NSUserDefaults.standardUserDefaults stringForKey:WXEndpointKey].length) {
         [self openSettings];
         return;
     }
+    self.continuousConversation = YES;
     if (!self.connected) { self.recordAfterConnect = YES; [self connect]; return; }
     if (self.pendingPermission) return;
     NSString *reason = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"];
@@ -343,10 +364,90 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
             self.pendingPermission = NO;
             if (!self.activeOnWorkbench || self.body.hidden || !self.connected ||
                 UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
-            if (granted) [self startRecorder];
+            if (granted) {
+                self.continuousConversation = YES;
+                [self startRecorder];
+            }
             else [self setActivity:WXXiaozhiIdle status:@"请在 iPhone 设置里允许微信使用麦克风。"];
         });
     }];
+}
+
+- (void)wakeTapped {
+    if (self.wakeEngine) { [self cancelVoiceActivity]; return; }
+    if (self.activity != WXXiaozhiIdle || self.pendingPermission) return;
+    NSBundle *host = NSBundle.mainBundle;
+    id speechReason = [host objectForInfoDictionaryKey:@"NSSpeechRecognitionUsageDescription"];
+    id microphoneReason = [host objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"];
+    if (![speechReason isKindOfClass:NSString.class] || ![speechReason length] ||
+        ![microphoneReason isKindOfClass:NSString.class] || ![microphoneReason length]) {
+        [self setActivity:WXXiaozhiIdle status:@"当前微信安装包缺少语音识别权限，请用麦克风按钮。"];
+        return;
+    }
+    self.pendingPermission = YES;
+    [self armCollapse];
+    __weak typeof(self) weakSelf = self;
+    [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus authorization) {
+        [AVAudioSession.sharedInstance requestRecordPermission:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                typeof(self) self = weakSelf;
+                if (!self) return;
+                self.pendingPermission = NO;
+                if (!self.activeOnWorkbench || self.body.hidden || self.activity != WXXiaozhiIdle ||
+                    UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+                if (granted && authorization == SFSpeechRecognizerAuthorizationStatusAuthorized) [self startWakeListener];
+                else [self setActivity:WXXiaozhiIdle status:@"请允许微信使用麦克风和语音识别。"];
+            });
+        }];
+    }];
+}
+
+- (void)startWakeListener {
+    self.wakeRecognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"zh-CN"]];
+    if (!self.wakeRecognizer.supportsOnDeviceRecognition || !self.wakeRecognizer.available ||
+        ![self activateAudio:AVAudioSessionCategoryPlayAndRecord options:AVAudioSessionCategoryOptionDefaultToSpeaker]) {
+        [self stopAudio];
+        [self setActivity:WXXiaozhiIdle status:@"本机中文唤醒暂不可用，请用麦克风按钮。"];
+        return;
+    }
+    SFSpeechAudioBufferRecognitionRequest *request = [SFSpeechAudioBufferRecognitionRequest new];
+    request.requiresOnDeviceRecognition = YES;
+    request.shouldReportPartialResults = YES;
+    request.contextualStrings = @[@"小智"];
+    AVAudioEngine *engine = [AVAudioEngine new];
+    AVAudioInputNode *input = engine.inputNode;
+    AVAudioFormat *format = [input outputFormatForBus:0];
+    if (!format.sampleRate || !format.channelCount) {
+        [self stopAudio];
+        [self setActivity:WXXiaozhiIdle status:@"麦克风暂不可用。"];
+        return;
+    }
+    self.wakeEngine = engine;
+    [input installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer, AVAudioTime *time) {
+        [request appendAudioPCMBuffer:buffer];
+    }];
+    __weak typeof(self) weakSelf = self;
+    __weak AVAudioEngine *weakEngine = engine;
+    self.wakeTask = [self.wakeRecognizer recognitionTaskWithRequest:request resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) self = weakSelf;
+            if (!self.wakeEngine || self.wakeEngine != weakEngine) return;
+            if ([result.bestTranscription.formattedString containsString:@"小智"]) {
+                [self stopAudio];
+                [self micTapped];
+            } else if (error || result.isFinal) {
+                [self stopAudio];
+                [self setActivity:WXXiaozhiIdle status:@"语音唤醒已暂停，可以重新开启。"];
+            }
+        });
+    }];
+    if (![engine startAndReturnError:NULL]) {
+        [self stopAudio];
+        [self setActivity:WXXiaozhiIdle status:@"麦克风暂不可用。"];
+        return;
+    }
+    [self.wakeButton setTitle:@"关闭唤醒" forState:UIControlStateNormal];
+    [self setActivity:WXXiaozhiIdle status:@"等待唤醒 · 说「小智」"];
 }
 
 - (BOOL)activateAudio:(NSString *)category options:(AVAudioSessionCategoryOptions)options {
@@ -361,6 +462,17 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 }
 
 - (void)stopAudio {
+    if (self.wakeEngine) {
+        [self.wakeEngine.inputNode removeTapOnBus:0];
+        [self.wakeEngine stop];
+        self.wakeEngine = nil;
+    }
+    [self.wakeTask cancel];
+    self.wakeTask = nil;
+    self.wakeRecognizer = nil;
+    [self.wakeButton setTitle:@"语音唤醒" forState:UIControlStateNormal];
+    [self.silenceTimer invalidate];
+    self.silenceTimer = nil;
     NSURL *file = self.recorder.url;
     self.recorder.delegate = nil;
     [self.recorder stop];
@@ -387,12 +499,32 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
         AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @16000, AVNumberOfChannelsKey: @1,
         AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO} error:NULL];
     self.recorder.delegate = self;
+    self.recorder.meteringEnabled = YES;
     if (![self.recorder recordForDuration:30]) {
         [self stopAudio];
         [self setActivity:WXXiaozhiIdle status:@"录音没有启动，请再试一次。"];
         return;
     }
-    [self setActivity:WXXiaozhiRecording status:@"在听 · 说完点一下"];
+    self.listenStartedAt = NSProcessInfo.processInfo.systemUptime;
+    self.lastVoiceAt = 0;
+    __weak typeof(self) weakSelf = self;
+    self.silenceTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf checkForSilence];
+    }];
+    [self setActivity:WXXiaozhiRecording status:@"在听 · 停顿后自动发送"];
+}
+
+- (void)checkForSilence {
+    if (!self.recorder.isRecording) return;
+    [self.recorder updateMeters];
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if ([self.recorder averagePowerForChannel:0] > -37.0f) self.lastVoiceAt = now;
+    if (self.lastVoiceAt > 0 && now - self.lastVoiceAt >= 0.9) {
+        [self.recorder stop];
+    } else if (!self.lastVoiceAt && now - self.listenStartedAt >= 12) {
+        [self cancelVoiceActivity];
+        [self setActivity:WXXiaozhiIdle status:@"没听到声音，点麦克风继续聊。"];
+    }
 }
 
 - (void)audioRecorderDidFinishRecording:(AVAudioRecorder *)recorder successfully:(BOOL)success {
@@ -412,6 +544,13 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
     if (player != self.player) return;
     [self stopAudio];
+    if (flag && self.continuousConversation && self.connected && self.activeOnWorkbench &&
+        !self.body.hidden && !self.pendingCustomer && !self.presenter.presentedViewController &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        [self startRecorder];
+        return;
+    }
+    self.continuousConversation = NO;
     [self setActivity:WXXiaozhiIdle status:flag ? @"可以接着聊" : @"播放中断了"];
 }
 
@@ -449,6 +588,7 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
             [self setActivity:WXXiaozhiIdle status:@"语音播放失败。"];
         }
     } else {
+        self.continuousConversation = NO;
         if ([event isEqualToString:@"error"]) {
             self.connected = NO;
             self.speakingReminder = NO;

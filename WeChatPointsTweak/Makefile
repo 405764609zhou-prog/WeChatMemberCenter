@@ -18,7 +18,7 @@ WeChatMemberCenter_FILES = Tweak.m WXPointsStore.m WXSyncService.m WXMemberComma
     ../Repurchase/RepurchaseTweak.m ../Repurchase/WXRepurchaseCommon.m ../Repurchase/WXRepTheme.m ../Repurchase/WXRepContactName.m \
     ../Repurchase/WXRepurchaseEngine.m ../Repurchase/WXRepurchaseBall.m ../Repurchase/WXRepAI.m ../Repurchase/WXRepurchaseVC.m
 WeChatMemberCenter_FILES += WXXiaozhiSession.m WXXiaozhiCard.m WXOperatingPlan.m
-WeChatMemberCenter_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore Security AVFoundation
+WeChatMemberCenter_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore Security AVFoundation Speech
 
 # 体积优化：按函数/数据分段 + 链接期死代码消除 + 剥离本地符号
 WeChatMemberCenter_CFLAGS = -fobjc-arc -Wno-unused-parameter -Wno-objc-method-access -Os -ffunction-sections -fdata-sections

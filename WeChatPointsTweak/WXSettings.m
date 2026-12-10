@@ -12,6 +12,8 @@ static NSString *WXNoticeLineWithCustomTitle(NSString *line, NSDictionary *value
 #import "WXPointsStore.h"
 #import "WXContactHelper.h"
 
+static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLevels";
+
 @interface WXSettings ()
 @property (nonatomic, strong) NSRecursiveLock *lock;
 @end
@@ -218,6 +220,15 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     self.upgradeBenefitTemplate  = d[@"upgradeBenefitTemplate"]  ?: defs[@"upgradeBenefitTemplate"];
 
     [self normalizeLevels];
+    NSUserDefaults *localDefaults = NSUserDefaults.standardUserDefaults;
+    NSArray *levelsBackup = [localDefaults arrayForKey:WXMemberLevelsBackupKey];
+    NSArray *defaultLevels = [self normalizedLevels:defs[@"levels"]];
+    if ([self.levels isEqualToArray:defaultLevels] && levelsBackup.count) {
+        self.levels = levelsBackup;
+        [self normalizeLevels];
+    } else if (![self.levels isEqualToArray:defaultLevels] && self.levels.count) {
+        [localDefaults setObject:self.levels forKey:WXMemberLevelsBackupKey];
+    }
     [self normalizeCustomBlocks];
     [self normalizeNoticeBlocks];
     [self normalizeSectionOrder];
@@ -556,6 +567,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     NSArray *previous = self.levels;
     self.levels = sorted;
     if ([self save]) {
+        [NSUserDefaults.standardUserDefaults setObject:sorted forKey:WXMemberLevelsBackupKey];
         [self.lock unlock];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"WXMemberLevelsDidChange" object:nil];
         return YES;
@@ -752,6 +764,7 @@ static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, 
 
 - (void)resetDefaults {
     [self.lock lock];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:WXMemberLevelsBackupKey];
     [[NSFileManager defaultManager] removeItemAtPath:[self settingsPath] error:nil];
     [self load];
     [self save];
@@ -759,8 +772,13 @@ static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, 
 }
 
 - (void)normalizeLevels {
+    NSArray *normalized = [self normalizedLevels:self.levels];
+    self.levels = normalized.count ? normalized : [self normalizedLevels:kWXDefaultLevels];
+}
+
+- (NSArray *)normalizedLevels:(NSArray *)levels {
     NSMutableArray *arr = [NSMutableArray array];
-    for (id obj in self.levels) {
+    for (id obj in levels) {
         if (![obj isKindOfClass:[NSDictionary class]]) continue;
         NSDictionary *d = obj;
         id rawMin = d[@"min"];
@@ -777,7 +795,7 @@ static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, 
     [arr sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"min"] compare:b[@"min"]];
     }];
-    self.levels = arr.count > 0 ? arr : kWXDefaultLevels;
+    return arr;
 }
 
 - (void)normalizeCustomBlocks {
