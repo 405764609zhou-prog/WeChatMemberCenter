@@ -12,6 +12,7 @@
 #import "../WeChatPointsTweak/WXSyncService.h"
 #import "../WeChatPointsTweak/WXAppLock.h"
 #import "../WeChatPointsTweak/WXFreightStore.h"
+#import "../WeChatPointsTweak/WXConfig.h"
 #import "../Repurchase/WXRepurchaseCommon.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseBall.h"
@@ -299,6 +300,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         encoding:NSUTF8StringEncoding error:NULL];
     [self check:[memberCSV containsString:@"会员等级,兑换次数"] && [memberCSV containsString:@"\"新等级\",1"]
         message:@"Existing customer export did not reflect the current tier and exchange count"];
+    [self verifyCustomLevelsSurviveUpgrade:settings store:store];
     [self check:[settings saveMemberLevels:oldLevels] message:@"Could not restore fixture tier settings"];
     [self verifyReturnWeekWithSettings:settings store:store];
     [self verifyFreightAccount];
@@ -307,6 +309,31 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                    dispatch_get_main_queue(), ^{
         [self checkFollowUpAndExportFor:customer name:name store:store];
     });
+}
+
+- (void)verifyCustomLevelsSurviveUpgrade:(WXSettings *)settings store:(WXPointsStore *)store {
+    NSString *path = [[store dataDirectory] stringByAppendingPathComponent:@"wxsettings.plist"];
+    NSDictionary *original = [NSDictionary dictionaryWithContentsOfFile:path];
+    NSMutableArray *tiers = [NSMutableArray array];
+    for (NSUInteger index = 0; index < 10; index++) {
+        [tiers addObject:@{@"min":@(index * 100), @"name":[NSString stringWithFormat:@"定制档%lu", (unsigned long)index],
+            @"benefit":@"自定义福利", @"upgradeBenefit":@"升级福利", @"monthlyBenefit":@"每月福利"}];
+    }
+    [self check:[settings saveMemberLevels:tiers] message:@"Unable to save ten custom tiers"];
+    NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:path];
+    NSMutableDictionary *afterUpgrade = [saved mutableCopy];
+    [afterUpgrade removeObjectForKey:@"levels"];
+    [self check:[afterUpgrade writeToFile:path atomically:YES] message:@"Unable to simulate settings replacement"];
+    WXSettings *reopened = [WXSettings new];
+    NSDictionary *repaired = [NSDictionary dictionaryWithContentsOfFile:path];
+    [self check:[reopened.levels isEqualToArray:tiers] && [repaired[@"levels"] isEqualToArray:tiers] &&
+        [repaired[@"prefix"] isEqual:original[@"prefix"]] message:@"Custom tiers or unrelated settings were lost during reload"];
+    afterUpgrade[@"levels"] = kWXDefaultLevels;
+    [self check:[afterUpgrade writeToFile:path atomically:YES] message:@"Unable to simulate the default tier replacement"];
+    WXSettings *defaultReplacement = [WXSettings new];
+    [self check:[defaultReplacement.levels isEqualToArray:tiers] &&
+        [[NSDictionary dictionaryWithContentsOfFile:path][@"levels"] isEqual:tiers]
+        message:@"A default tier template overrode the ten saved custom tiers"];
 }
 
 - (void)verifyFreightAccount {

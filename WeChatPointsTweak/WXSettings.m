@@ -224,16 +224,25 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     self.upgradeReminderTemplate = d[@"upgradeReminderTemplate"] ?: defs[@"upgradeReminderTemplate"];
     self.upgradeBenefitTemplate  = d[@"upgradeBenefitTemplate"]  ?: defs[@"upgradeBenefitTemplate"];
 
-    [self normalizeLevels];
     NSUserDefaults *localDefaults = NSUserDefaults.standardUserDefaults;
-    NSArray *levelsBackup = [localDefaults arrayForKey:WXMemberLevelsBackupKey];
+    NSArray *levelsBackup = [self validatedLevels:[localDefaults arrayForKey:WXMemberLevelsBackupKey]];
     NSArray *defaultLevels = [self normalizedLevels:defs[@"levels"]];
-    if ([self.levels isEqualToArray:defaultLevels] && levelsBackup.count) {
+    NSArray *savedLevels = [self validatedLevels:d[@"levels"]];
+    NSArray *normalizedSavedLevels = [self normalizedLevels:savedLevels];
+    BOOL restoredLevels = levelsBackup.count &&
+        (!savedLevels.count || [normalizedSavedLevels isEqualToArray:defaultLevels]) &&
+        ![[self normalizedLevels:levelsBackup] isEqualToArray:normalizedSavedLevels];
+    if (restoredLevels) {
         self.levels = levelsBackup;
-        [self normalizeLevels];
-    } else if (![self.levels isEqualToArray:defaultLevels] && self.levels.count) {
-        [localDefaults setObject:self.levels forKey:WXMemberLevelsBackupKey];
+    } else if (savedLevels.count) {
+        self.levels = savedLevels;
+        if (![normalizedSavedLevels isEqualToArray:defaultLevels]) {
+            [localDefaults setObject:savedLevels forKey:WXMemberLevelsBackupKey];
+        }
+    } else {
+        self.levels = [d[@"levels"] isKindOfClass:NSArray.class] ? d[@"levels"] : defaultLevels;
     }
+    [self normalizeLevels];
     [self normalizeCustomBlocks];
     [self normalizeNoticeBlocks];
     [self normalizeSectionOrder];
@@ -242,7 +251,8 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
           (long)self.schemaVersion);
 
     // 一次性迁移（旧模板替换等）
-    if ([self migrateIfNeeded]) [self save];
+    BOOL migrated = [self migrateIfNeeded];
+    if (migrated || restoredLevels) [self save];
     [self.lock unlock];
 }
 
@@ -543,18 +553,18 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     return ok;
 }
 
-- (BOOL)saveMemberLevels:(NSArray<NSDictionary *> *)levels {
-    if (!levels.count) return NO;
-    NSMutableArray<NSDictionary *> *validated = [NSMutableArray arrayWithCapacity:levels.count];
+- (NSArray<NSDictionary *> *)validatedLevels:(id)levels {
+    if (![levels isKindOfClass:NSArray.class] || ![levels count]) return nil;
+    NSMutableArray<NSDictionary *> *validated = [NSMutableArray arrayWithCapacity:[levels count]];
     for (id item in levels) {
-        if (![item isKindOfClass:[NSDictionary class]]) return NO;
+        if (![item isKindOfClass:[NSDictionary class]]) return nil;
         NSDictionary *lvl = item;
         id rawMin = lvl[@"min"];
-        if (![rawMin respondsToSelector:@selector(integerValue)]) return NO;
+        if (![rawMin respondsToSelector:@selector(integerValue)]) return nil;
         NSInteger minVal = [rawMin integerValue];
-        if (minVal < 0) return NO;
+        if (minVal < 0) return nil;
         NSString *name = [lvl[@"name"] isKindOfClass:[NSString class]] ? lvl[@"name"] : @"";
-        if (!name.length) return NO;
+        if (!name.length) return nil;
         NSMutableDictionary *clean = [lvl mutableCopy];
         clean[@"min"] = @(minVal);
         [validated addObject:[clean copy]];
@@ -562,17 +572,23 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     NSArray *sorted = [validated sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"min"] compare:b[@"min"]];
     }];
-    if ([sorted.firstObject[@"min"] integerValue] != 0) return NO;
+    if ([sorted.firstObject[@"min"] integerValue] != 0) return nil;
     NSMutableSet *thresholds = [NSMutableSet set];
     for (NSDictionary *level in sorted) {
-        if ([thresholds containsObject:level[@"min"]]) return NO;
+        if ([thresholds containsObject:level[@"min"]]) return nil;
         [thresholds addObject:level[@"min"]];
     }
+    return sorted;
+}
+
+- (BOOL)saveMemberLevels:(NSArray<NSDictionary *> *)levels {
+    NSArray *sorted = [self validatedLevels:levels];
+    if (!sorted) return NO;
     [self.lock lock];
     NSArray *previous = self.levels;
-    self.levels = sorted;
+    self.levels = [self normalizedLevels:sorted];
     if ([self save]) {
-        [NSUserDefaults.standardUserDefaults setObject:sorted forKey:WXMemberLevelsBackupKey];
+        [NSUserDefaults.standardUserDefaults setObject:self.levels forKey:WXMemberLevelsBackupKey];
         [self.lock unlock];
         [WXRepurchaseEngine invalidate];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"WXMemberLevelsDidChange" object:nil];

@@ -195,7 +195,7 @@ static NSString * const kWXRepDateLock = @"WXRepDateLock";
     @synchronized (self) { reader = sLevelsReader; }
     if (reader) return reader();
     NSString *path = [[WXRepMainDataPath() stringByDeletingLastPathComponent]
-        stringByAppendingPathComponent:@"wxpoints_settings.plist"];
+        stringByAppendingPathComponent:@"wxsettings.plist"];
     id levels = [NSDictionary dictionaryWithContentsOfFile:path][@"levels"];
     return [levels isKindOfClass:NSArray.class] ? levels : nil;
 }
