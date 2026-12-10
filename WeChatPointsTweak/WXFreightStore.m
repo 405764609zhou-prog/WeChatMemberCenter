@@ -212,6 +212,23 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     }
 }
 
+- (NSDictionary<NSString *, NSNumber *> *)balancesAt:(NSDate *)date {
+    @synchronized (self) {
+        NSMutableDictionary *state = [self readState];
+        if (!state) return nil;
+        NSDictionary *accounts = state[@"accounts"];
+        NSMutableDictionary *balances = [NSMutableDictionary dictionaryWithCapacity:accounts.count];
+        BOOL expired = NO;
+        for (NSString *customer in accounts) {
+            NSMutableDictionary *account = accounts[customer];
+            if ([self expireForCustomer:customer account:account at:date]) expired = YES;
+            balances[customer] = @([self balance:account]);
+        }
+        if (expired && ![self saveState:state]) return nil;
+        return [balances copy];
+    }
+}
+
 - (NSDictionary *)apply:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer
                expiresAt:(NSDate *)expiresAt source:(NSString *)source note:(NSString *)note
                operation:(NSString *)operation batch:(NSString *)batch at:(NSDate *)date {

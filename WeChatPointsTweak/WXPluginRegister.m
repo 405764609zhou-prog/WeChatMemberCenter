@@ -3,6 +3,7 @@
 //  WeChatPoints
 //
 
+#import "WXMemberUI.h"
 #import "WXPluginRegister.h"
 #import "WXConfig.h"
 #import "WXSettings.h"
@@ -104,7 +105,8 @@ static BOOL gWxPluginRegistered = NO;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    WXUIStylePage(self);
+    self.view.backgroundColor = WXUIBackground();
     self.navigationItem.backBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"插件" style:UIBarButtonItemStylePlain
                                         target:nil action:nil];

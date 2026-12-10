@@ -6,6 +6,7 @@
 //  全部用插件自带容器呈现，不 hook 微信任何页面、不引用微信私有类。
 //
 
+#import "../WeChatPointsTweak/WXMemberUI.h"
 #import "WXRepurchaseVC.h"
 #import "WXRepurchaseBall.h"
 #import "WXRepurchaseEngine.h"
@@ -726,6 +727,7 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
 @implementation WXRepDraftEditorVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.title = @"编辑跟进草稿";
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"取消"
@@ -823,10 +825,10 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
     if (!presenter || !c) return;
     UIViewController *host = [UIViewController new];
     host.modalPresentationStyle = UIModalPresentationFullScreen;
-    host.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    host.view.backgroundColor = WXUIBackground();
     WXRepDetailPanel *panel = [[WXRepDetailPanel alloc] initWithFrame:host.view.bounds customer:c];
     panel.hostController = host;
-    panel.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    panel.backgroundColor = WXUIBackground();
     panel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [host.view addSubview:panel];
     [presenter presentViewController:host animated:YES completion:nil];
@@ -1728,6 +1730,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
 @implementation WXRepTemplateEditVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = [NSString stringWithFormat:@"%@话术", [WXRepCommon stateTitle:self.state]];
     self.view.backgroundColor = [WXRepTheme pageBg];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
@@ -1795,8 +1798,9 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
 @implementation WXRepTextEditorVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = self.editorTitle ?: @"编辑内容";
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.view.backgroundColor = WXUIBackground();
     self.navigationController.navigationBar.tintColor = [WXRepTheme brand];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
         style:UIBarButtonItemStyleDone target:self action:@selector(onSaveTap)];
@@ -1985,6 +1989,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"话术库";
     self.view.backgroundColor = [WXRepTheme pageBg];
     self.groups = [WXRepCommon allScenes];
@@ -2367,6 +2372,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"小白 3 步配好 AI";
     self.tableView.backgroundColor = [WXRepTheme pageBg];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
@@ -2492,6 +2498,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.tableView.backgroundColor = [WXRepTheme pageBg];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 54;
@@ -2752,6 +2759,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"AI 配置管理";
     self.view.backgroundColor = [WXRepTheme pageBg];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
@@ -2999,6 +3007,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @implementation WXRepAuditVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"算法自检";
     self.view.backgroundColor = [WXRepTheme pageBg];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"复制"
@@ -3034,8 +3043,9 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @implementation WXRepRoleEditorVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"编辑跟进角色";
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.view.backgroundColor = WXUIBackground();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
         style:UIBarButtonItemStyleDone target:self action:@selector(saveRole)];
     self.nameField = [UITextField new];
@@ -3048,7 +3058,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
     self.focusField = [UITextView new];
     self.focusField.text = self.role[1];
-    self.focusField.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    self.focusField.backgroundColor = WXUISurface();
     self.focusField.textContainerInset = UIEdgeInsetsMake(12, 12, 12, 12);
     self.focusField.layer.cornerRadius = 12;
     self.focusField.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -3147,8 +3157,9 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @implementation WXRepPersonaListVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"我的说话人设";
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.view.backgroundColor = WXUIBackground();
     self.navigationController.navigationBar.tintColor = [WXRepTheme brand];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
         target:self action:@selector(onAddPersona)];
@@ -3158,7 +3169,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     t.delegate = self;
     t.rowHeight = UITableViewAutomaticDimension;
     t.estimatedRowHeight = 64;
-    t.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    t.backgroundColor = WXUIBackground();
     if (@available(iOS 15.0, *)) t.sectionHeaderTopPadding = 12;
     [self.view addSubview:t];
     self.table = t;
@@ -3356,8 +3367,9 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @implementation WXRepWebAIVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"AI 网页助手";
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.view.backgroundColor = WXUIBackground();
     self.navigationController.navigationBar.tintColor = [WXRepTheme brand];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
         target:self action:@selector(addCustomSite)];
@@ -3367,7 +3379,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     t.delegate = self;
     t.rowHeight = UITableViewAutomaticDimension;
     t.estimatedRowHeight = 58;
-    t.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    t.backgroundColor = WXUIBackground();
     if (@available(iOS 15.0, *)) t.sectionHeaderTopPadding = 12;
     [self.view addSubview:t];
     self.table = t;
@@ -3595,8 +3607,9 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @implementation WXRepMutedListVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"免打扰 / 延后客户";
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.view.backgroundColor = WXUIBackground();
     self.navigationController.navigationBar.tintColor = [WXRepTheme brand];
     UITableView *t = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
     t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -3604,7 +3617,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     t.delegate = self;
     t.rowHeight = UITableViewAutomaticDimension;
     t.estimatedRowHeight = 56;
-    t.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    t.backgroundColor = WXUIBackground();
     [self.view addSubview:t];
     self.table = t;
     [self reloadList];
@@ -3874,14 +3887,15 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     if (!self.title.length) self.title = @"复购设置";
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.view.backgroundColor = WXUIBackground();
     UITableView *t = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
     t.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     t.dataSource = self; t.delegate = self;
     t.rowHeight = UITableViewAutomaticDimension;
     t.estimatedRowHeight = 60;
-    t.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    t.backgroundColor = WXUIBackground();
     t.separatorInset = UIEdgeInsetsMake(0, 56, 0, 0);
     if (@available(iOS 15.0, *)) t.sectionHeaderTopPadding = 12;
     self.navigationController.navigationBar.tintColor = [WXRepTheme brand];
@@ -4438,6 +4452,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @implementation WXRepurchaseMainVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"复购管家";
     self.view.backgroundColor = [WXRepTheme pageBg];
     self.navigationController.navigationBar.tintColor = [WXRepTheme brand];

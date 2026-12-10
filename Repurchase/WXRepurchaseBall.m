@@ -19,6 +19,7 @@
 //          （球贴边被钳住时手指还在动，旧版算成 0 → 不跟手）。收起态拖出仍只唤回。
 //
 
+#import "../WeChatPointsTweak/WXMemberUI.h"
 #import "WXRepurchaseBall.h"
 #import "WXRepurchaseEngine.h"
 #import "WXRepurchaseCommon.h"
@@ -569,7 +570,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     NSInteger side = (self.ball.center.x < w / 2.0) ? 0 : 1;
     CGFloat x = (side == 0) ? (kBallSize / 2 + 6) : (w - kBallSize / 2 - 6);
     CGFloat y = self.ball.center.y;
-    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.4 options:UIViewAnimationOptionCurveEaseOut animations:^{
+    [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.32) delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.4 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.ball.center = CGPointMake(x, y);
         self.ball.alpha = 0.96;
     } completion:nil];
@@ -659,7 +660,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         self.collapsed = YES;
         self.waiting = NO;
         [[NSUserDefaults standardUserDefaults] setInteger:side forKey:kDockSide];
-        [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.3 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.28) delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0.3 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.ball.center = CGPointMake(x, self.ball.center.y);
             [self.ball applyVisualCollapsed:YES side:side];
             self.ball.alpha = 0.96;
@@ -673,7 +674,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     @try {
         self.collapsed = NO;
         CGPoint target = [self dockedCenter];
-        [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.80 initialSpringVelocity:0.3 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.26) delay:0 usingSpringWithDamping:0.80 initialSpringVelocity:0.3 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.ball.center = target;
             [self.ball applyVisualCollapsed:NO side:self.ball.collapsedSide];
             self.ball.alpha = 0.98;

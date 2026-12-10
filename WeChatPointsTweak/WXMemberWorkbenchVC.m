@@ -1,3 +1,4 @@
+#import "WXMemberUI.h"
 #import "WXMemberWorkbenchVC.h"
 #import "WXAppLock.h"
 #import "WXPluginBridge.h"
@@ -12,21 +13,11 @@
 extern NSString * const kWXSettingsPanelDidClose;
 
 static UIColor *WXWorkbenchAccent(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithRed:0.47 green:0.79 blue:0.72 alpha:1]
-            : [UIColor colorWithRed:0.10 green:0.38 blue:0.32 alpha:1];
-    }];
+    return WXUIAccent();
 }
 
 static UILabel *WXWorkbenchLabel(NSString *text, UIFontTextStyle style, UIColor *color) {
-    UILabel *label = [UILabel new];
-    label.text = text;
-    label.font = [UIFont preferredFontForTextStyle:style];
-    label.adjustsFontForContentSizeCategory = YES;
-    label.numberOfLines = 0;
-    label.textColor = color;
-    return label;
+    return WXUILabel(text, style, color);
 }
 
 static UIStackView *WXWorkbenchStack(NSArray<UIView *> *views, UILayoutConstraintAxis axis,
@@ -63,10 +54,10 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
         [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:20],
         [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-24],
         [stack.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
-        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20],
+        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:WXUIPageInset],
+        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-WXUIPageInset],
         [stack.widthAnchor constraintLessThanOrEqualToConstant:540],
-        [stack.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-40]
+        [stack.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-2 * WXUIPageInset]
     ]];
     NSLayoutConstraint *preferredWidth =
         [stack.widthAnchor constraintEqualToConstant:540];
@@ -85,8 +76,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 - (instancetype)initWithTitle:(NSString *)title summary:(NSString *)summary symbol:(NSString *)symbol tint:(UIColor *)tint {
     self = [super initWithFrame:CGRectZero];
     if (!self) return nil;
-    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.layer.cornerRadius = 16;
+    WXUIStyleCard(self, nil);
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = title;
     self.accessibilityTraits = UIAccessibilityTraitButton;
@@ -143,8 +133,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 - (instancetype)initWithTitle:(NSString *)title summary:(NSString *)summary symbol:(NSString *)symbol {
     self = [super initWithFrame:CGRectZero];
     if (!self) return nil;
-    self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.layer.cornerRadius = 16;
+    WXUIStyleCard(self, nil);
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = title;
     self.accessibilityTraits = UIAccessibilityTraitButton;
@@ -205,8 +194,9 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"商城榜单";
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.view.backgroundColor = WXUIBackground();
     self.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     self.calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
     self.calendar.firstWeekday = 2;
@@ -439,8 +429,9 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"会员工作台";
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.view.backgroundColor = WXUIBackground();
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
         style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;

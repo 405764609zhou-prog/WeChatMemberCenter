@@ -1,3 +1,4 @@
+#import "WXMemberUI.h"
 #import "WXMemberCustomerVC.h"
 #import "WXFreightStore.h"
 #import "WXAppLock.h"
@@ -68,8 +69,9 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 @implementation WXShippingImportVC
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = self.initialValues.count ? @"编辑收货人" : @"填写收货人";
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.view.backgroundColor = WXUIBackground();
     UIColor *brand = [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1.0];
     self.navigationController.navigationBar.tintColor = brand;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
@@ -101,7 +103,7 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 
     // 顶部顺丰式「智能粘贴识别」浅灰卡片
     UIView *pasteCard = [UIView new];
-    pasteCard.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    pasteCard.backgroundColor = WXUISurface();
     pasteCard.layer.cornerRadius = 14;
     [stack addArrangedSubview:pasteCard];
 
@@ -157,7 +159,7 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 
     // 中间顺丰式「左标签 + 右输入」白色分组卡片
     UIView *formCard = [UIView new];
-    formCard.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    formCard.backgroundColor = WXUISurface();
     formCard.layer.cornerRadius = 14;
     UIStackView *formRows = [UIStackView new];
     formRows.translatesAutoresizingMaskIntoConstraints = NO;
@@ -327,38 +329,11 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 @end
 
 static UIColor *WXCustomerBrandColor(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithRed:0.35 green:0.76 blue:0.66 alpha:1.0]
-            : [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1.0];
-    }];
+    return WXUIAccent();
 }
 
 static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
-    if (!symbol.length) return nil;
-    static NSMutableDictionary<NSString *, UIImage *> *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
-    CGFloat r = 0, g = 0, b = 0, a = 1;
-    [tint getRed:&r green:&g blue:&b alpha:&a];
-    NSString *key = [NSString stringWithFormat:@"%@:%.2f:%.2f:%.2f", symbol, r, g, b];
-    UIImage *cached = cache[key];
-    if (cached) return cached;
-    CGSize sz = CGSizeMake(28, 28);
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:sz];
-    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [[tint colorWithAlphaComponent:0.13] setFill];
-        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, sz.width, sz.height) cornerRadius:8] fill];
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
-        UIImage *sym = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
-        if (sym) {
-            CGSize s = sym.size;
-            [sym drawInRect:CGRectMake((sz.width - s.width) / 2.0, (sz.height - s.height) / 2.0, s.width, s.height)];
-        }
-    }];
-    img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    if (img) cache[key] = img;
-    return img;
+    return WXUIIconBadge(symbol, tint);
 }
 
 @interface WXMemberCustomerVC ()
@@ -384,6 +359,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 64;
     self.tableView.separatorInset = UIEdgeInsetsMake(0, 56, 0, 0);
@@ -477,7 +453,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
 - (UIButton *)quickActionButtonWithTitle:(NSString *)title symbol:(NSString *)symbol tint:(UIColor *)tint action:(SEL)action {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    btn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    btn.backgroundColor = WXUISurface();
     btn.layer.cornerRadius = 13;
     btn.tintColor = tint;
     btn.translatesAutoresizingMaskIntoConstraints = NO;
@@ -538,8 +514,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(320, self.view.bounds.size.width), 286)];
     UIView *card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = WXCustomerBrandColor();
-    card.layer.cornerRadius = 20;
+    WXUIStyleCard(card, WXUIDeepGreen());
     [wrapper addSubview:card];
 
     WXPointsStore *store = [WXPointsStore sharedStore];
@@ -625,7 +600,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
     NSInteger redeemHint = [WXRepCommon redeemHintPoints];
     NSString *pointsStr = (redeemHint > 0 && points >= redeemHint)
-        ? [NSString stringWithFormat:@"%ld 🎁", (long)points]
+        ? [NSString stringWithFormat:@"%ld · 可兑换", (long)points]
         : [NSString stringWithFormat:@"%ld", (long)points];
     UIStackView *monthMetric = [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)monthMeters]
         title:@"本机本月采购" valueColor:[UIColor colorWithRed:0.62 green:0.95 blue:0.77 alpha:1.0] fontSize:19];
@@ -672,8 +647,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         NSInteger span = MAX(1, nextMin - curMin);
         NSInteger gap = MAX(0, nextMin - meters);
         progress = (float)MIN(1.0, MAX(0.0, (double)(meters - curMin) / (double)span));
-        progressText = [NSString stringWithFormat:@"%@还差 %ld 米升至「%@」",
-                        (gap <= 300 && gap > 0) ? @"🔥 " : @"", (long)gap, nextLv[@"name"] ?: @"下一等级"];
+        progressText = [NSString stringWithFormat:@"还差 %ld 米升至「%@」", (long)gap, nextLv[@"name"] ?: @"下一等级"];
     }
     NSString *benefitText = [curLv[@"benefit"] isKindOfClass:[NSString class]] ? curLv[@"benefit"] : @"";
     UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
@@ -968,7 +942,15 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         NSDate *until = [WXFreightStore defaultExpirationFromDate:now];
         NSDictionary *result = [[WXFreightStore shared] apply:kind cents:cents customer:customer expiresAt:until
             source:@"manual" note:input.textFields.lastObject.text operation:operation batch:nil at:now];
-        if (!result[@"error"]) { [self reloadCustomer]; return; }
+        if (!result[@"error"]) {
+            [self reloadCustomer];
+            NSString *draft = [[WXSettings shared] freightNoticeForEntry:result[@"entry"] customer:customer];
+            if (draft.length) dispatch_async(dispatch_get_main_queue(), ^{
+                [self presentViewController:[WXUIHelper copyAlertWithTitle:@"运费通知草稿" message:draft
+                    copyText:draft copyButtonTitle:@"复制通知"] animated:YES completion:nil];
+            });
+            return;
+        }
         UIAlertController *error = [UIAlertController alertControllerWithTitle:@"运费补贴操作未完成"
             message:result[@"error"] preferredStyle:UIAlertControllerStyleAlert];
         [error addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];

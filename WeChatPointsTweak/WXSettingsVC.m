@@ -3,6 +3,7 @@
 //  WeChatPoints
 //
 
+#import "WXMemberUI.h"
 #import "WXSettingsVC.h"
 #import "WXSettings.h"
 #import "WXMemberCommand.h"
@@ -110,6 +111,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = self.editorTitle ?: @"编辑";
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.navigationItem.leftBarButtonItem =
@@ -216,6 +218,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = self.titleText ?: @"文案块排序";
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"取消" style:UIBarButtonItemStylePlain
@@ -326,6 +329,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = self.orderTitle ?: @"板块排序";
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"取消" style:UIBarButtonItemStylePlain
@@ -388,6 +392,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"通知模板库";
     self.cfg = [WXSettings shared];
     self.navigationItem.leftBarButtonItem =
@@ -638,6 +643,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 60;
     self.tableView.separatorInset = UIEdgeInsetsMake(0, 56, 0, 0);
@@ -700,7 +706,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"tier-customer"] ?:
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"tier-customer"];
-    cell.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    cell.backgroundColor = WXUISurface();
     cell.accessoryView = nil;
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -786,8 +792,9 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
 @implementation WXMemberLevelEditor
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = self.level ? @"编辑等级" : @"添加等级";
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.view.backgroundColor = WXUIBackground();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
         style:UIBarButtonItemStyleDone target:self action:@selector(save)];
     self.name = [self field:self.level[@"name"] label:@"等级名称"];
@@ -877,7 +884,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     view.layer.cornerRadius = 12;
     view.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
     view.layer.borderColor = UIColor.separatorColor.CGColor;
-    view.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    view.backgroundColor = WXUISurface();
     view.textContainerInset = UIEdgeInsetsMake(12, 10, 12, 10);
     [view.heightAnchor constraintEqualToConstant:112].active = YES;
     return view;
@@ -921,6 +928,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
 @end
 
 @interface WXSettingsVC () <UISearchResultsUpdating>
+@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *listFreightBalances;
 @property (nonatomic, strong) NSArray<NSString *> *sections;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *collapsed;
 @property (nonatomic, strong) WXSettings *cfg;
@@ -934,32 +942,11 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
 @end
 
 static UIColor *WXSettingsBrandColor(void) {
-    return [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1.0];
+    return WXUIAccent();
 }
 
 static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint) {
-    static NSCache<NSString *, UIImage *> *sCache = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ sCache = [NSCache new]; });
-    UIColor *color = tint ?: WXSettingsBrandColor();
-    CGFloat r = 0, g = 0, b = 0, a = 0;
-    [color getRed:&r green:&g blue:&b alpha:&a];
-    NSString *key = [NSString stringWithFormat:@"%@|%.2f-%.2f-%.2f", symbol ?: @"", r, g, b];
-    UIImage *cached = [sCache objectForKey:key];
-    if (cached) return cached;
-    CGSize size = CGSizeMake(28, 28);
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
-    UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:7];
-        [[color colorWithAlphaComponent:0.13] setFill];
-        [bg fill];
-        UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
-        UIImage *img = [[UIImage systemImageNamed:symbol withConfiguration:sym] imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
-        CGSize isz = img.size;
-        [img drawInRect:CGRectMake((size.width - isz.width) / 2.0, (size.height - isz.height) / 2.0, isz.width, isz.height)];
-    }];
-    if (out) [sCache setObject:out forKey:key];
-    return out;
+    return WXUIIconBadge(symbol, tint);
 }
 
 static UIColor *WXTierColorForLevelName(NSString *name) {
@@ -985,6 +972,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 @property (nonatomic, strong) UIView *tierBar;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *detailLabel;
+@property (nonatomic, strong) UILabel *accountLabel;
 @property (nonatomic, strong) UIButton *manageButton;
 @end
 
@@ -1009,7 +997,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         _detailLabel.textColor = [UIColor secondaryLabelColor];
         _detailLabel.numberOfLines = 0;
 
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _detailLabel]];
+        _accountLabel = WXUILabel(nil, UIFontTextStyleFootnote, WXUIAccent());
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _detailLabel, _accountLabel]];
         stack.translatesAutoresizingMaskIntoConstraints = NO;
         stack.axis = UILayoutConstraintAxisVertical;
         stack.spacing = 4;
@@ -1056,7 +1045,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.tableView.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    WXUIStylePage(self);
+    self.tableView.backgroundColor = WXUIBackground();
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 60;
     self.tableView.separatorInset = UIEdgeInsetsMake(0, 56, 0, 0);
@@ -1140,7 +1130,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.tableView.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    WXUIStylePage(self);
+    self.tableView.backgroundColor = WXUIBackground();
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 52;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -1300,6 +1291,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = @"运费补贴管理";
 }
 
@@ -1482,6 +1474,10 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 @end
 
 @implementation WXSettingsVC
+
+- (void)reloadFreightBalances {
+    self.listFreightBalances = [[WXFreightStore shared] balancesAt:NSDate.date];
+}
 
 + (void)presentFrom:(UIViewController *)vc {
     if (!vc) return;
@@ -1753,6 +1749,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.title = self.customersOnly ? @"客户与账本" : @"会员设置";
     // sections 始终是"真实索引 -> 标题"的固定映射；显示顺序由 displayOrder 决定。
     self.sections = @[@"数据概览", @"入口与安全", @"指令设置", @"客户通知",
@@ -1854,7 +1851,10 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     if ([self.displayOrder containsObject:@"操作日志"]) [self reloadLogs];
-    if ([self.displayOrder containsObject:@"客户管理"]) [self reloadCustomers];
+    if ([self.displayOrder containsObject:@"客户管理"]) {
+        [self reloadCustomers];
+        [self reloadFreightBalances];
+    }
     [self.tableView reloadData];
 }
 
@@ -2062,7 +2062,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         case 2: return 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
-            return [self.settingsTitle isEqualToString:@"客户通知"] ? 13 : 12;
+            return [self.settingsTitle isEqualToString:@"客户通知"] ? 16 : 12;
         case 4: return self.cfg.customBlocks.count + 1;
         case 5: return self.cfg.levels.count + 5;   // 等级列表 + 添加 + 升级提醒模板 + 升级福利模板 + 复制配置 + 粘贴导入
         case 6: return self.visibleSettingsSections.count ? 8 : 9;
@@ -2089,7 +2089,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if (section == 2 && [self.settingsTitle isEqualToString:@"记账指令"])
         return [@[@10, @0, @1, @2, @9, @7, @8, @3, @4, @5][row] integerValue];
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户称呼方式"]) return 50 + row;
-    if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"]) return [@[@0,@9,@12,@1,@3,@41,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
+    if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"])
+        return [@[@0,@9,@46,@12,@1,@3,@41,@44,@45,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
     if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@1,@7,@2,@4,@5,@6,@3][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-6),@(-4),@(-3),@0,@1,@2,@3,@4,@(-5),@5,@6,@7][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 11 : -1;
@@ -2177,6 +2178,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 }
 
 - (void)setDetail:(NSString *)text forCell:(UITableViewCell *)cell {
+    WXUIStyleCell(cell);
     cell.detailTextLabel.text = text;
     cell.detailTextLabel.numberOfLines = 0;
     cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
@@ -2341,6 +2343,19 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             [self setDetail:self.cfg.showReferralCountInNotice ? @"已开启 · 显示「伙伴推荐：X 人 [握手]」" : @"已关闭 · 通知中隐藏伙伴推荐行" forCell:cell];
             UISwitch *sw = [UISwitch new]; sw.on = self.cfg.showReferralCountInNotice; sw.tag = 310;
             [self addSwitch:sw toCell:cell];
+        } else if (!titlePage && (row == 44 || row == 45)) {
+            BOOL balance = row == 44;
+            cell.textLabel.text = balance ? @"通知显示运费余额" : @"通知显示运费有效期";
+            cell.imageView.image = WXSettingsRowIcon(balance ? @"truck.box" : @"calendar", WXUIAccent());
+            [self setDetail:balance ? @"仅用于客户采购通知" : @"有多笔补贴时显示最近到期的日期及金额" forCell:cell];
+            UISwitch *control = [UISwitch new];
+            control.tag = balance ? 312 : 313;
+            control.on = balance ? self.cfg.showFreightBalanceInNotice : self.cfg.showFreightExpiryInNotice;
+            [self addSwitch:control toCell:cell];
+        } else if (!titlePage && row == 46) {
+            cell.textLabel.text = @"新版采购通知";
+            cell.imageView.image = WXSettingsRowIcon(@"doc.text", WXUIAccent());
+            [self setDetail:@"先预览，再决定是否替换当前采购模板" forCell:cell];
         } else if (!titlePage && row == 43) {
             cell.textLabel.text = @"下单后弹出粘贴地址横幅";
             cell.imageView.image = WXSettingsRowIcon(@"shippingbox.fill", [UIColor systemTealColor]);
@@ -2669,8 +2684,12 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         cCell.tierBar.backgroundColor = WXTierColorForLevelName(levelName);
         cCell.nameLabel.text = name;
         NSString *tagText = tags.count > 0 ? [tags componentsJoinedByString:@" / "] : @"无标签";
-        cCell.detailLabel.text = [NSString stringWithFormat:@"%@ · %ld 米 · %ld 分 · %@",
-                                  levelName, (long)meters, (long)points, tagText];
+        cCell.detailLabel.text = [NSString stringWithFormat:@"%@ · %@", levelName, tagText];
+        NSString *freight = self.listFreightBalances
+            ? [NSString stringWithFormat:@"%@ 元", [WXFreightStore amountFromCents:[self.listFreightBalances[wxid] integerValue]]]
+            : @"暂不可读";
+        cCell.accountLabel.text = [NSString stringWithFormat:@"采购 %ld 米 · 积分 %ld 分 · 运费 %@",
+            (long)meters, (long)points, freight];
         if (self.customersOnly) {
             cCell.manageButton.accessibilityLabel = [NSString stringWithFormat:@"管理%@", name];
             cCell.manageButton.tag = row;
@@ -2863,6 +2882,14 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             if (![self.cfg save]) { self.cfg.alwaysShowShippingBanner = !sw.on; sw.on = !sw.on; }
             else [self.tableView reloadData];
             break;
+        case 312:
+            self.cfg.showFreightBalanceInNotice = sw.on;
+            if (![self.cfg save]) { self.cfg.showFreightBalanceInNotice = !sw.on; sw.on = !sw.on; }
+            break;
+        case 313:
+            self.cfg.showFreightExpiryInNotice = sw.on;
+            if (![self.cfg save]) { self.cfg.showFreightExpiryInNotice = !sw.on; sw.on = !sw.on; }
+            break;
         case 309: self.cfg.blockSpacing = sw.on; [self.cfg save]; break;
         default: {
             UIView *cursor = sw.superview;
@@ -2933,7 +2960,8 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                 }];
             return;
         }
-        if (!titlePage && (row == 40 || row == 41 || row == 43)) return;
+        if (!titlePage && (row == 40 || row == 41 || row == 43 || row == 44 || row == 45)) return;
+        if (!titlePage && row == 46) { [self showRefreshedPurchaseNotice]; return; }
         if (row >= 50) {
             NSArray *options = @[@(WXNoticeSalutationNickname), @(WXNoticeSalutationRemark), @(WXNoticeSalutationGender)];
             NSUInteger previous = self.cfg.salutationOptions;
@@ -3884,6 +3912,19 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         [self.cfg save];
         [self.tableView reloadData];
     }];
+}
+
+- (void)showRefreshedPurchaseNotice {
+    NSString *template = [WXSettings refreshedPurchaseNoticeTemplate];
+    NSString *text = [self.cfg previewPurchaseNoticeTemplate:template];
+    UIAlertController *preview = [UIAlertController alertControllerWithTitle:@"新版采购通知预览"
+        message:text preferredStyle:UIAlertControllerStyleAlert];
+    [preview addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [preview addAction:[UIAlertAction actionWithTitle:@"设为采购通知" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if ([self.cfg savePurchaseNoticeTemplate:template]) [self.tableView reloadData];
+        else [self simpleAlert:@"采购通知模板保存失败。"];
+    }]];
+    [self presentViewController:preview animated:YES completion:nil];
 }
 
 - (void)previewTemplate {

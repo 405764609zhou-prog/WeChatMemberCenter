@@ -4,6 +4,7 @@
 //  统一设计系统实现。固定浅色卡片风格，不依赖微信主题，也不使用任何废弃 API。
 //
 
+#import "../WeChatPointsTweak/WXMemberUI.h"
 #import "WXRepTheme.h"
 
 static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
@@ -101,43 +102,22 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 #pragma mark - 颜色
 
 // v1.4.1 视觉回退：恢复 v1.3.0 橙红体系（用户真机反馈青绿版不如上一版好看）
-+ (UIColor *)pageBg      { return WXRGB(244, 246, 249, 1.0); }
-+ (UIColor *)card        { return WXRGB(255, 255, 255, 1.0); }
-+ (UIColor *)cardAlt     { return WXRGB(247, 248, 251, 1.0); }
-+ (UIColor *)ink         { return WXRGB(28, 32, 40, 1.0); }
-+ (UIColor *)ink2        { return WXRGB(105, 113, 128, 1.0); }
-+ (UIColor *)ink3        { return WXRGB(155, 162, 174, 1.0); }
-+ (UIColor *)line        { return WXRGB(232, 235, 240, 1.0); }
++ (UIColor *)pageBg      { return WXUIBackground(); }
++ (UIColor *)card        { return WXUISurface(); }
++ (UIColor *)cardAlt     { return UIColor.tertiarySystemGroupedBackgroundColor; }
++ (UIColor *)ink         { return UIColor.labelColor; }
++ (UIColor *)ink2        { return UIColor.secondaryLabelColor; }
++ (UIColor *)ink3        { return UIColor.tertiaryLabelColor; }
++ (UIColor *)line        { return UIColor.separatorColor; }
 + (UIColor *)accent      { return WXRGB(242, 106, 61, 1.0); }   // 提醒强调色（角标/紧迫提示）
 + (UIColor *)accentDeep  { return WXRGB(224, 78, 42, 1.0); }
 + (UIColor *)accentSoft  { return WXRGB(255, 240, 233, 1.0); }
-+ (UIColor *)brand       { return WXRGB(20, 88, 72, 1.0); }     // 全局统一品牌墨绿主色
-+ (UIColor *)brandDeep   { return WXRGB(14, 62, 50, 1.0); }
-+ (UIColor *)brandSoft   { return WXRGB(232, 245, 240, 1.0); }
++ (UIColor *)brand       { return WXUIAccent(); }     // 全局统一品牌墨绿主色
++ (UIColor *)brandDeep   { return WXUIDeepGreen(); }
++ (UIColor *)brandSoft   { return WXUIAccentSurface(); }
 
 + (UIImage *)badgeIcon:(NSString *)symbol tint:(UIColor *)tint {
-    static NSCache<NSString *, UIImage *> *sCache = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ sCache = [NSCache new]; });
-    UIColor *color = tint ?: [self brand];
-    CGFloat r = 0, g = 0, b = 0, a = 0;
-    [color getRed:&r green:&g blue:&b alpha:&a];
-    NSString *key = [NSString stringWithFormat:@"%@|%.2f-%.2f-%.2f", symbol ?: @"", r, g, b];
-    UIImage *cached = [sCache objectForKey:key];
-    if (cached) return cached;
-    CGSize size = CGSizeMake(28, 28);
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
-    UIImage *out = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:7];
-        [[color colorWithAlphaComponent:0.13] setFill];
-        [bg fill];
-        UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
-        UIImage *img = [[UIImage systemImageNamed:symbol withConfiguration:sym] imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
-        CGSize isz = img.size;
-        [img drawInRect:CGRectMake((size.width - isz.width) / 2.0, (size.height - isz.height) / 2.0, isz.width, isz.height)];
-    }];
-    if (out) [sCache setObject:out forKey:key];
-    return out;
+    return WXUIIconBadge(symbol, tint);
 }
 // 以下两个仅为兼容保留定义：值回到橙红，界面已不再调用（v1.4.1 回退 CTA 特化色）
 + (UIColor *)cta         { return [self accent]; }
@@ -187,20 +167,19 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 
 #pragma mark - 尺寸
 
-+ (CGFloat)pad         { return 16.0; }
++ (CGFloat)pad         { return WXUIPageInset; }
 + (CGFloat)gap         { return 10.0; }
-+ (CGFloat)radius      { return 16.0; }
++ (CGFloat)radius      { return WXUICardRadius; }
 + (CGFloat)smallRadius { return 10.0; }
 
 #pragma mark - 组件工厂
 
 + (UIView *)cardWithFrame:(CGRect)f {
     UIView *v = [[UIView alloc] initWithFrame:f];
-    v.backgroundColor = [self card];
-    v.layer.cornerRadius = [self radius];
+    WXUIStyleCard(v, [self card]);
     v.layer.shadowColor = WXRGB(30, 40, 60, 1.0).CGColor;
-    v.layer.shadowOpacity = 0.10;
-    v.layer.shadowRadius = 18;
+    v.layer.shadowOpacity = 0.04;
+    v.layer.shadowRadius = 9;
     v.layer.shadowOffset = CGSizeMake(0, 6);
     return v;
 }
@@ -241,13 +220,11 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
-    b.backgroundColor = [self accent];
-    b.layer.cornerRadius = 12;
-    b.layer.shadowColor = [self accent].CGColor;
-    b.layer.shadowOpacity = 0.24;
-    b.layer.shadowRadius = 8;
-    b.layer.shadowOffset = CGSizeMake(0, 3);
+    b.titleLabel.font = WXUIFont(16, UIFontWeightSemibold);
+    b.titleLabel.adjustsFontForContentSizeCategory = YES;
+    b.backgroundColor = WXUIDeepGreen();
+    b.layer.cornerRadius = WXUIControlRadius;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
     return b;
 }
 
@@ -256,13 +233,11 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
-    b.backgroundColor = [self cta];
-    b.layer.cornerRadius = 12;
-    b.layer.shadowColor = [self cta].CGColor;
-    b.layer.shadowOpacity = 0.28;
-    b.layer.shadowRadius = 9;
-    b.layer.shadowOffset = CGSizeMake(0, 3);
+    b.titleLabel.font = WXUIFont(16, UIFontWeightSemibold);
+    b.titleLabel.adjustsFontForContentSizeCategory = YES;
+    b.backgroundColor = WXUIDeepGreen();
+    b.layer.cornerRadius = WXUIControlRadius;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
     return b;
 }
 

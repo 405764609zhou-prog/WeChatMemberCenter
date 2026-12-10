@@ -530,8 +530,13 @@ static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxi
             if (![currentCustomer isEqualToString:customer]) { WXShowText(@"运费补贴", @"客户档案已变化，请重新操作。"); return; }
             NSDictionary *result = [freight apply:kind cents:cents customer:customer expiresAt:until source:@"command"
                 note:nil operation:operation batch:nil at:now];
-            NSString *balance = [WXFreightStore amountFromCents:[result[@"entry"][@"after"] integerValue]];
-            WXShowText(@"运费补贴", result[@"error"] ?: [NSString stringWithFormat:@"已记账，本机余额 %@ 元", balance]);
+            if (result[@"error"]) { WXShowText(@"运费补贴", result[@"error"]); return; }
+            NSString *draft = [settings freightNoticeForEntry:result[@"entry"] customer:customer];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIViewController *top = [WXUIHelper topViewController];
+                [top presentViewController:[WXUIHelper copyAlertWithTitle:@"运费通知草稿" message:draft
+                    copyText:draft copyButtonTitle:@"复制通知"] animated:YES completion:nil];
+            });
         }]];
         [presenter presentViewController:confirm animated:YES completion:nil];
     });

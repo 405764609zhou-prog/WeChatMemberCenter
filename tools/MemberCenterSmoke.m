@@ -169,6 +169,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
 }
 
 - (void)exerciseMemberCenter {
+    [self savePreview:@"14-workbench"];
     UIAlertController *query = [WXUIHelper queryResultAlertWithTitle:@"客户积分" message:@"当前积分：100"
         copyText:@"您好，您当前有 100 积分，会员等级为普通会员。"];
     [self check:[query.actions.firstObject.title isEqualToString:@"复制查询结果"] &&
@@ -304,6 +305,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:[settings saveMemberLevels:oldLevels] message:@"Could not restore fixture tier settings"];
     [self verifyReturnWeekWithSettings:settings store:store];
     [self verifyFreightAccount];
+    [self verifyFreightNotices:settings customer:customer];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
@@ -334,6 +336,34 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:[defaultReplacement.levels isEqualToArray:tiers] &&
         [[NSDictionary dictionaryWithContentsOfFile:path][@"levels"] isEqual:tiers]
         message:@"A default tier template overrode the ten saved custom tiers"];
+}
+
+- (void)verifyFreightNotices:(WXSettings *)settings customer:(NSString *)customer {
+    BOOL oldBalance = settings.showFreightBalanceInNotice;
+    BOOL oldExpiry = settings.showFreightExpiryInNotice;
+    NSDictionary *oldTemplates = settings.memberNoticeTemplates;
+    NSDate *now = NSDate.date;
+    NSDate *expiry = [now dateByAddingTimeInterval:86400 * 2];
+    NSString *previewCustomer = NSUUID.UUID.UUIDString;
+    NSDictionary *grant = [[WXFreightStore shared] apply:@"grant" cents:500 customer:previewCustomer expiresAt:expiry
+        source:@"test" note:nil operation:NSUUID.UUID.UUIDString batch:nil at:now];
+    NSString *draft = [settings freightNoticeForEntry:grant[@"entry"] customer:customer];
+    [self check:[draft containsString:@"本次补贴：5.00 元"] && [draft containsString:@"有效期限："]
+        message:@"Freight grant draft was missing the recorded amount or expiry"];
+    settings.memberNoticeTemplates = @{WXMemberPurchaseKind:[WXSettings refreshedPurchaseNoticeTemplate]};
+    settings.showFreightBalanceInNotice = YES;
+    settings.showFreightExpiryInNotice = NO;
+    NSString *balanceOnly = [settings renderNoticeForWxid:previewCustomer delta:100 meters:100 note:nil isAdd:YES];
+    settings.showFreightBalanceInNotice = NO;
+    settings.showFreightExpiryInNotice = YES;
+    NSString *dateOnly = [settings renderNoticeForWxid:previewCustomer delta:100 meters:100 note:nil isAdd:YES];
+    [self check:[balanceOnly containsString:@"运费补贴：5.00 元"] && ![balanceOnly containsString:@"有效期限："] &&
+        ![dateOnly containsString:@"运费补贴："] && [dateOnly containsString:@"到期 5.00 元"] &&
+        [balanceOnly containsString:@"可用积分："] && [dateOnly containsString:@"会员商城："]
+        message:@"Purchase notices did not respect independent freight fields"];
+    settings.memberNoticeTemplates = oldTemplates;
+    settings.showFreightBalanceInNotice = oldBalance;
+    settings.showFreightExpiryInNotice = oldExpiry;
 }
 
 - (void)verifyFreightAccount {
@@ -565,6 +595,10 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                 message:@"Customer detail must use the cloud month rank badge without falling back to the local lifetime rank"];
             [self check:hasFreightBalance message:@"The green customer card did not display the freight balance"];
             [self savePreview:@"05-member-ledger"];
+            self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            [self.window layoutIfNeeded];
+            [self savePreview:@"15-member-ledger-dark"];
+            self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
             UIPasteboard.generalPasteboard.string = @"拿货 #加10";
             [UIView performWithoutAnimation:^{
                 // v0.20.1：收货与发货精简为 3 行（快递/物流/收货信息），点第 2 行进入收货表单

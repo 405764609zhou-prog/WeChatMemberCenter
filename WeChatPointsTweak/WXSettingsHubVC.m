@@ -1,3 +1,4 @@
+#import "WXMemberUI.h"
 #import "WXSettingsHubVC.h"
 
 @interface WXSettingsHubItem ()
@@ -20,57 +21,11 @@
 @end
 
 static UIColor *WXHubAccentForItem(WXSettingsHubItem *item) {
-    NSString *icon = item.icon ?: @"";
-    if ([icon containsString:@"bell"] || [icon containsString:@"text.bubble"]) {
-        return [UIColor colorWithRed:0.08 green:0.54 blue:0.42 alpha:1.0];
-    }
-    if ([icon containsString:@"crown"] || [icon containsString:@"star"]) {
-        return [UIColor colorWithRed:0.84 green:0.53 blue:0.06 alpha:1.0];
-    }
-    if ([icon containsString:@"calendar"]) {
-        return [UIColor colorWithRed:0.90 green:0.42 blue:0.18 alpha:1.0];
-    }
-    if ([icon containsString:@"book"]) {
-        return [UIColor colorWithRed:0.16 green:0.52 blue:0.44 alpha:1.0];
-    }
-    if ([icon containsString:@"sparkles"]) {
-        return [UIColor systemPurpleColor];
-    }
-    if ([icon containsString:@"number"] || [icon containsString:@"command"] || [icon containsString:@"list.bullet"]) {
-        return [UIColor systemIndigoColor];
-    }
-    if ([icon containsString:@"lock"] || [icon containsString:@"shield"]) {
-        return [UIColor systemBlueColor];
-    }
-    if ([icon containsString:@"waveform"] || [icon containsString:@"stethoscope"] || [icon containsString:@"slider"]) {
-        return [UIColor colorWithRed:0.88 green:0.36 blue:0.22 alpha:1.0];
-    }
-    return [UIColor colorWithRed:0.10 green:0.38 blue:0.32 alpha:1.0];
+    return [item.icon containsString:@"star"] || [item.icon containsString:@"crown"] ? WXUIHonor() : WXUIAccent();
 }
 
 static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
-    static NSCache<NSString *, UIImage *> *sBadgeCache = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ sBadgeCache = [NSCache new]; });
-    CGFloat r = 0, g = 0, b = 0, a = 0;
-    [accent getRed:&r green:&g blue:&b alpha:&a];
-    NSString *key = [NSString stringWithFormat:@"%@|%.2f-%.2f-%.2f", symbolName ?: @"", r, g, b];
-    UIImage *cached = [sBadgeCache objectForKey:key];
-    if (cached) return cached;
-
-    CGSize size = CGSizeMake(38, 38);
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
-    UIImage *imgOut = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:10];
-        [[accent colorWithAlphaComponent:0.14] setFill];
-        [bg fill];
-        UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
-        UIImage *img = [[UIImage systemImageNamed:symbolName withConfiguration:sym] imageWithTintColor:accent renderingMode:UIImageRenderingModeAlwaysOriginal];
-        CGSize isz = img.size;
-        [img drawInRect:CGRectMake((size.width - isz.width) / 2.0, (size.height - isz.height) / 2.0, isz.width, isz.height)];
-    }];
-    if (imgOut) [sBadgeCache setObject:imgOut forKey:key];
-    return imgOut;
+    return WXUIIconBadge(symbolName, accent);
 }
 
 @interface WXSettingsHubVC ()
@@ -92,8 +47,9 @@ static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WXUIStylePage(self);
     self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
-    self.tableView.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.tableView.backgroundColor = WXUIBackground();
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 72;
     self.tableView.separatorInset = UIEdgeInsetsMake(0, 68, 0, 0);

@@ -4,6 +4,8 @@
 //
 
 #import "WXSettings.h"
+#import "WXFreightStore.h"
+#import "WXSyncService.h"
 #import "WXMemberCommand.h"
 
 static NSString *WXNoticeBlocksToTemplate(NSArray<NSDictionary *> *blocks, BOOL spacing);
@@ -210,6 +212,8 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     NSInteger referralRate = [d[@"referralPointsPerPerson"] integerValue];
     self.referralPointsPerPerson = referralRate > 0 && referralRate <= 999999999 ? referralRate : 100;
     self.showReferralCountInNotice = WXBoolValue(d[@"showReferralCountInNotice"], YES);
+    self.showFreightBalanceInNotice = WXBoolValue(d[@"showFreightBalanceInNotice"], NO);
+    self.showFreightExpiryInNotice = WXBoolValue(d[@"showFreightExpiryInNotice"], NO);
     self.alwaysShowShippingBanner = WXBoolValue(d[@"alwaysShowShippingBanner"], YES);
     NSInteger syncMin = d[@"autoSyncIntervalMinutes"] ? [d[@"autoSyncIntervalMinutes"] integerValue] : 5;
     self.autoSyncIntervalMinutes = (syncMin >= 0 && syncMin <= 1440) ? syncMin : 5;
@@ -540,6 +544,8 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         @"memberNoticeTemplates":self.memberNoticeTemplates ?: @{},
         @"referralPointsPerPerson":@(self.referralPointsPerPerson),
         @"showReferralCountInNotice":@(self.showReferralCountInNotice),
+        @"showFreightBalanceInNotice":@(self.showFreightBalanceInNotice),
+        @"showFreightExpiryInNotice":@(self.showFreightExpiryInNotice),
         @"alwaysShowShippingBanner":@(self.alwaysShowShippingBanner),
         @"autoSyncIntervalMinutes":@(self.autoSyncIntervalMinutes),
         @"autoResyncIntervalHours":@(self.autoResyncIntervalHours),
@@ -612,6 +618,42 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     }[kind];
 }
 
++ (NSString *)refreshedPurchaseNoticeTemplate {
+    return @"{客户名}\n本次拿货已登记 ✅\n\n"
+        @"本次登记：{本次米数} 米（已到账）\n可用积分：{当前积分} 分\n\n"
+        @"会员等级：{等级}\n享受福利：{等级福利}\n{升级提醒}\n\n"
+        @"{排名行}\n伙伴推荐：{累计推荐人数} 人 [握手]\n"
+        @"运费补贴：{运费补贴余额} 元\n有效期限：{运费有效期限}\n\n"
+        @"会员商城：{商城网址}\n\n感谢支持，有事随时喊我~";
+}
+
+static NSString *WXNoticeExpiryDay(NSDate *exclusiveEnd) {
+    if (!exclusiveEnd) return nil;
+    return [WXRepCommon dayKey:[exclusiveEnd dateByAddingTimeInterval:-1]];
+}
+
+static NSString *WXNoticeCalendarDate(NSDate *exclusiveEnd) {
+    NSString *day = WXNoticeExpiryDay(exclusiveEnd);
+    if (day.length != 8) return nil;
+    return [NSString stringWithFormat:@"%@-%@-%@", [day substringToIndex:4],
+        [day substringWithRange:NSMakeRange(4, 2)], [day substringFromIndex:6]];
+}
+
+- (NSString *)freightNoticeForEntry:(NSDictionary *)entry customer:(NSString *)customer {
+    NSString *kind = entry[@"kind"];
+    if (![kind isEqualToString:@"grant"] && ![kind isEqualToString:@"debit"] && ![kind isEqualToString:@"restore"]) return nil;
+    NSString *name = [WXContactHelper salutationForWxid:customer options:self.salutationOptions fallback:self.salutationFallback];
+    NSString *amount = [WXFreightStore amountFromCents:[entry[@"cents"] integerValue]];
+    NSString *balance = [WXFreightStore amountFromCents:[entry[@"after"] integerValue]];
+    if ([kind isEqualToString:@"debit"]) {
+        return [NSString stringWithFormat:@"%@\n\n您的运费补贴已使用 ✅\n\n本次抵扣：%@ 元\n运费余额：%@ 元\n\n感谢支持，有事随时喊我~",
+            name, amount, balance];
+    }
+    NSString *expiry = WXNoticeCalendarDate(entry[@"expiresAt"]) ?: @"永久有效";
+    return [NSString stringWithFormat:@"%@\n\n您的运费补贴已到账 ✅\n\n本次补贴：%@ 元\n运费余额：%@ 元\n有效期限：%@\n\n感谢支持，有事随时喊我~",
+        name, amount, balance, expiry];
+}
+
 - (NSString *)purchaseNoticeTemplate {
     NSString *text = self.memberNoticeTemplates[WXMemberPurchaseKind];
     if (!text.length && self.noticeUseBlocks) {
@@ -643,6 +685,12 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         }];
         [lines insertObject:@"伙伴推荐：{累计推荐人数} 人 [握手]" atIndex:position == NSNotFound ? lines.count : position + 1];
     }
+    NSUInteger afterReferral = [lines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
+        return [line containsString:@"{累计推荐人数}"];
+    }];
+    NSUInteger freightPosition = afterReferral == NSNotFound ? lines.count : afterReferral + 1;
+    if (![text containsString:@"{运费补贴余额}"]) [lines insertObject:@"运费补贴：{运费补贴余额} 元" atIndex:freightPosition++];
+    if (![text containsString:@"{运费有效期限}"]) [lines insertObject:@"有效期限：{运费有效期限}" atIndex:freightPosition];
     return [lines componentsJoinedByString:@"\n"];
 }
 
@@ -1027,7 +1075,7 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                   metersDelta:(NSInteger)metersDelta
                         note:(NSString *)note
                        isAdd:(BOOL)isAdd
-                 templateOverride:(NSString *)templateOverride {
+                 templateOverride:(NSString *)templateOverride freight:(NSDictionary *)freight {
     NSDictionary *lv = [self levelForMeters:meters];
     NSString *template = templateOverride ?: (isAdd ? [self purchaseNoticeTemplate] : nil);
     if (!template.length && self.noticeUseBlocks) {
@@ -1066,6 +1114,13 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
     }
 
     NSDictionary *upgrade = [self upgradeNoticeVariablesForMeters:meters];
+    NSInteger balance = [freight[@"balance"] integerValue];
+    NSDate *expires = freight[@"nextExpiration"];
+    NSString *expiration = @"";
+    if (expires && balance > 0) {
+        expiration = [NSString stringWithFormat:@"%@ 到期 %@ 元", WXNoticeCalendarDate(expires),
+            [WXFreightStore amountFromCents:[freight[@"expiring"] integerValue]]];
+    } else if (balance > 0) expiration = @"永久有效";
     NSDictionary *vars = @{
         @"{客户名}":   name.length > 0 ? name : self.salutationFallback,
         @"{称呼}":     name.length > 0 ? name : self.salutationFallback,
@@ -1081,7 +1136,10 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
         @"{升级提醒}": upgrade[@"{升级提醒}"],
         @"{升级福利}": upgrade[@"{升级福利}"],
         @"{自定义内容}": WXCustomBlocksText(self.customBlocks, self.blockSpacing),
-        @"{备注}":     note ?: @""
+        @"{备注}":     note ?: @"",
+        @"{运费补贴余额}": [WXFreightStore amountFromCents:balance],
+        @"{运费有效期限}": expiration,
+        @"{商城网址}": [WXSyncService currentMallURL] ?: @""
     };
 
     NSCharacterSet *whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
@@ -1095,6 +1153,8 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
         [sourceLines insertObject:@"伙伴推荐：{累计推荐人数} 人 [握手]" atIndex:insert];
     }
     for (NSString *line in sourceLines) {
+        if (([line containsString:@"{运费补贴余额}"] && (!self.showFreightBalanceInNotice || !freight.count)) ||
+            ([line containsString:@"{运费有效期限}"] && (!self.showFreightExpiryInNotice || !expiration.length))) continue;
         if ((!self.showReferralCountInNotice && [line containsString:@"{累计推荐人数}"]) ||
             (!self.showRankInNotice && ([line containsString:@"{排名行}"] || [line containsString:@"{排名}"])) ||
             (!self.showUpgradeReminder && ([line containsString:@"{升级提醒}"] || [line containsString:@"{升级福利}"]))) continue;
@@ -1157,7 +1217,8 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                           delta:delta
                      metersDelta:meters
                            note:note
-                          isAdd:isAdd templateOverride:nil];
+                          isAdd:isAdd templateOverride:nil freight:isAdd && (self.showFreightBalanceInNotice || self.showFreightExpiryInNotice)
+        ? [[WXFreightStore shared] summaryForCustomer:wxid at:NSDate.date] : nil];
 }
 
 - (NSString *)previewNoticeForWxid:(NSString *)wxid
@@ -1180,7 +1241,8 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                           delta:delta
                      metersDelta:meters
                            note:note
-                          isAdd:isAdd templateOverride:nil];
+                          isAdd:isAdd templateOverride:nil freight:isAdd && (self.showFreightBalanceInNotice || self.showFreightExpiryInNotice)
+        ? [[WXFreightStore shared] summaryForCustomer:wxid at:NSDate.date] : nil];
 }
 
 - (NSString *)previewNoticeText {
@@ -1196,7 +1258,7 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                           delta:2000
                      metersDelta:2000
                            note:@"预览备注（不会发送）"
-                          isAdd:YES templateOverride:text];
+                          isAdd:YES templateOverride:text freight:@{@"balance":@0}];
 }
 
 @end
