@@ -34,15 +34,6 @@ jobs:
           node --version
           node tools/test-weekly-ranking.js
 
-      - name: Build pinned Opus for device and simulator
-        shell: bash
-        run: |
-          bash tools/build-xiaozhi-opus.sh "$RUNNER_TEMP/xiaozhi-opus"
-
-      - name: Verify upstream Xiaozhi recording stop
-        shell: bash
-        run: bash tools/check-xiaozhi-manual-stop.sh "$RUNNER_TEMP/xiaozhi-compat"
-
       - name: Build and verify the unified library
         shell: bash
         run: |
@@ -104,7 +95,6 @@ jobs:
           )
 
           build_plugin WeChatPointsTweak WeChatMemberCenter
-          cp "$WX_OPUS_LICENSE" "$output_dir/Opus-COPYING.txt"
 
       - name: Store unsigned build output
         if: github.event.repository.private
@@ -113,7 +103,6 @@ jobs:
           name: member-center-ios-arm64-unsigned
           path: |
             ${{ runner.temp }}/ios-arm64-unsigned/WeChatMemberCenter.dylib
-            ${{ runner.temp }}/ios-arm64-unsigned/Opus-COPYING.txt
           if-no-files-found: error
           retention-days: 5
 

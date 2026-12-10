@@ -73,7 +73,8 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
 + (NSInteger)calendarDaysFrom:(NSDate *)from to:(NSDate *)to;  // 自然日差，不受时分秒影响
 + (NSMutableDictionary *)overrides;
 
-/// 唯一读取主数据的入口（进程内按文件修改时间缓存）。只读。
+/// 集成版读取会员账本的不可变快照，独立运行时读取已落盘的账本。
++ (void)setLedgerReader:(NSDictionary *(^)(void))reader version:(NSUInteger (^)(void))version;
 + (NSDictionary *)readMainDatabase;
 + (NSUInteger)mainDataVersion;
 + (NSUInteger)ownDataVersion;

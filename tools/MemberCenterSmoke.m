@@ -1,8 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "../WeChatPointsTweak/WXMemberWorkbenchVC.h"
-#import "../WeChatPointsTweak/WXXiaozhiCard.h"
-#import "../WeChatPointsTweak/WXXiaozhiSession.h"
 #import "../WeChatPointsTweak/WXMemberCustomerVC.h"
 #import "../WeChatPointsTweak/WXPointsStore.h"
 #import "../WeChatPointsTweak/WXSettings.h"
@@ -18,25 +16,6 @@
 #import "../Repurchase/WXRepurchaseBall.h"
 #import "../Repurchase/WXRepurchaseVC.h"
 #import "../Repurchase/WXRepAI.h"
-
-@interface WXXiaozhiSession (ProtocolSmoke)
-- (void)receiveJSON:(NSDictionary *)message;
-- (void)appendAudio:(NSData *)packet;
-- (void)sendJSON:(NSDictionary *)message;
-@end
-
-@interface WXXiaozhiCard (InteractionSmoke)
-- (void)beginReply;
-- (NSDictionary *)toolNamed:(NSString *)name arguments:(NSDictionary *)arguments;
-@end
-
-@interface WXXiaozhiSmokeSession : WXXiaozhiSession
-@property (nonatomic, strong) NSDictionary *sent;
-@end
-
-@implementation WXXiaozhiSmokeSession
-- (void)sendJSON:(NSDictionary *)message { self.sent = message; }
-@end
 
 @interface SmokeMessageWrap : NSObject
 @property (nonatomic, copy) NSString *m_nsContent;
@@ -188,7 +167,6 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
 }
 
 - (void)exerciseMemberCenter {
-    [self verifyXiaozhiTemplate];
     UIAlertController *query = [WXUIHelper queryResultAlertWithTitle:@"客户积分" message:@"当前积分：100"
         copyText:@"您好，您当前有 100 积分，会员等级为普通会员。"];
     [self check:[query.actions.firstObject.title isEqualToString:@"复制查询结果"] &&
@@ -322,91 +300,11 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         message:@"Existing customer export did not reflect the current tier and exchange count"];
     [self check:[settings saveMemberLevels:oldLevels] message:@"Could not restore fixture tier settings"];
     [self verifyReturnWeekWithSettings:settings store:store];
-    [self verifyXiaozhiLedgerWithStore:store];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self checkFollowUpAndExportFor:customer name:name store:store];
     });
-}
-
-- (void)verifyXiaozhiTemplate {
-    WXXiaozhiCard *card = [[WXXiaozhiCard alloc] initWithPresenter:self.window.rootViewController];
-    UIButton *toggle = (UIButton *)FindButtonContaining(card, @"展开");
-    [self check:toggle != nil && [[toggle titleForState:UIControlStateNormal] isEqualToString:@"展开"]
-        message:@"Xiaozhi template did not start collapsed"];
-    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
-    CGSize target = CGSizeMake(280, UILayoutFittingCompressedSize.height);
-    CGFloat shortHeight = [card systemLayoutSizeFittingSize:target withHorizontalFittingPriority:1000 verticalFittingPriority:50].height;
-    UILabel *reply = [card valueForKey:@"replyLabel"];
-    reply.text = [@"先问窗纱库存，再确认两家门店的新布规格和回访时间。"
-        stringByPaddingToLength:180 withString:@"需要补货的话，可以接着问哪一款。" startingAtIndex:0];
-    CGFloat tallHeight = [card systemLayoutSizeFittingSize:target withHorizontalFittingPriority:1000 verticalFittingPriority:50].height;
-    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
-    CGFloat collapsedHeight = [card systemLayoutSizeFittingSize:target withHorizontalFittingPriority:1000 verticalFittingPriority:50].height;
-    [self check:tallHeight > shortHeight && collapsedHeight < shortHeight
-        message:@"Long Xiaozhi text did not expand and collapse naturally"];
-    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
-    [card beginReply];
-    UIButton *cancel = FindButtonContaining(card, @"取消");
-    [self check:cancel != nil && cancel.enabled message:@"A pending reply could not be cancelled"];
-    [cancel sendActionsForControlEvents:UIControlEventTouchUpInside];
-    [self check:[FindButtonContaining(card, @"说话") isEnabled] &&
-        [[(UILabel *)[card valueForKey:@"status"] text] containsString:@"已取消"]
-        message:@"Cancelling a reply did not restore the microphone"];
-    [card beginReply];
-    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
-    [toggle sendActionsForControlEvents:UIControlEventTouchUpInside];
-    [self check:[FindButtonContaining(card, @"说话") isEnabled]
-        message:@"Collapsing during a reply left a pending microphone state"];
-
-    NSData *pcm = [NSMutableData dataWithLength:1920 + 160];
-    NSArray<NSData *> *packets = WXXiaozhiEncodePCM(pcm);
-    NSData *wav = WXXiaozhiWAV(pcm, 16000);
-    [self check:packets.count == 2 && packets.firstObject.length > 0 &&
-        wav.length == pcm.length + 44 && memcmp(wav.bytes, "RIFF", 4) == 0 &&
-        !WXXiaozhiEncodePCM([NSData data])
-        message:@"Xiaozhi audio framing or WAV output failed"];
-    WXXiaozhiSession *session = [WXXiaozhiSession new];
-    [self check:![session connectTo:[NSURL URLWithString:@"ws://localhost"] token:@"fixture"] &&
-        ![session connectTo:[NSURL URLWithString:@"wss://localhost"] token:@""]
-        message:@"Xiaozhi accepted a cleartext endpoint or a missing token"];
-
-    WXXiaozhiSmokeSession *peer = [WXXiaozhiSmokeSession new];
-    __block NSMutableArray *events = [NSMutableArray array];
-    __block NSData *voice;
-    __block NSUInteger calls = 0;
-    peer.onEvent = ^(NSString *event, id value) {
-        [events addObject:event];
-        if ([event isEqual:@"reply"]) voice = value;
-    };
-    peer.runTool = ^NSDictionary *(NSString *name, NSDictionary *arguments) {
-        calls++;
-        return @{@"weekMeters": @420};
-    };
-    [peer receiveJSON:@{@"type": @"hello", @"session_id": @"smoke-session",
-        @"audio_params": @{@"format": @"opus", @"sample_rate": @16000, @"channels": @1}}];
-    [self check:events.count == 0 message:@"Xiaozhi started before tool negotiation"];
-    [peer receiveJSON:@{@"type": @"mcp", @"payload": @{@"jsonrpc": @"2.0", @"id": @2, @"method": @"tools/list"}}];
-    NSArray *tools = peer.sent[@"payload"][@"result"][@"tools"];
-    [self check:[events.firstObject isEqual:@"ready"] && tools.count >= 4
-        message:@"Xiaozhi did not advertise business tools after handshake"];
-    NSDictionary *call = @{@"type": @"mcp", @"payload": @{@"jsonrpc": @"2.0", @"id": @3, @"method": @"tools/call",
-        @"params": @{@"name": @"self.business.performance", @"arguments": @{}}}};
-    [peer receiveJSON:call];
-    [self check:calls == 0 message:@"Xiaozhi exposed a tool outside the user's conversation"];
-    [peer sendPrompt:@"本周经营进度"];
-    [self check:[peer.sent[@"state"] isEqual:@"detect"] message:@"Xiaozhi could not initiate a prompt"];
-    [peer receiveJSON:call];
-    [self check:calls == 1 && [peer.sent[@"payload"][@"result"][@"content"][0][@"text"] containsString:@"420"]
-        message:@"Xiaozhi did not return a real tool result to the active conversation"];
-    [peer receiveJSON:@{@"type": @"tts", @"state": @"start"}];
-    [peer receiveJSON:@{@"type": @"tts", @"state": @"sentence_start", @"text": @"本周采购四百二十米。"}];
-    [peer appendAudio:packets.firstObject];
-    [peer receiveJSON:@{@"type": @"tts", @"state": @"stop"}];
-    [self check:[events containsObject:@"sentence"] && [events.lastObject isEqual:@"reply"] && voice.length == 44 + 5760
-        message:@"Xiaozhi did not decode Opus and emit subtitle plus WAV reply"];
-    [peer close];
 }
 
 - (void)verifyReturnWeekWithSettings:(WXSettings *)settings store:(WXPointsStore *)store {
@@ -429,35 +327,6 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:saved && returned[@"effectiveDate"] && [row[@"meters"] integerValue] == 25 &&
         [store metersForWxid:wxid] == 20 && !WXParseAccountingCommand(@"#退货5米 2099-02-01", settings, NULL)
         message:@"Backdated return did not use its actual week"];
-}
-
-- (void)verifyXiaozhiLedgerWithStore:(WXPointsStore *)store {
-    NSDate *now = NSDate.date;
-    NSDate *prior = [WXRepCommon.businessCalendar dateByAddingUnit:NSCalendarUnitMonth value:-1 toDate:now options:0];
-    NSInteger before = [[store ledgerSummaryForMonth:now][@"monthlyNetMeters"] integerValue];
-    NSInteger previous = [[store ledgerSummaryForMonth:prior][@"monthlyNetMeters"] integerValue];
-    NSString *fixture = @"fixture-xiaozhi-period";
-    BOOL bought = [store addDelta:25 meters:25 forWxid:fixture note:@"复测采购" raw:@"fixture-xz-buy"
-        kind:WXMemberPurchaseKind error:NULL];
-    BOOL returned = [store addDelta:-5 meters:-5 forWxid:fixture note:@"复测补录退货" raw:@"fixture-xz-return"
-        kind:WXMemberReturnKind effectiveDate:prior error:NULL];
-    UINavigationController *navigation = (UINavigationController *)self.window.rootViewController;
-    WXMemberWorkbenchVC *home = (WXMemberWorkbenchVC *)navigation.topViewController;
-    UISegmentedControl *period = [home valueForKey:@"periodSwitch"];
-    NSInteger original = period.selectedSegmentIndex;
-    period.selectedSegmentIndex = 1;
-    [period sendActionsForControlEvents:UIControlEventValueChanged];
-    WXXiaozhiCard *card = [home valueForKey:@"xiaozhiCard"];
-    NSDictionary *month = [card toolNamed:@"self.business.performance" arguments:@{}][@"month"];
-    NSString *expected = [NSNumberFormatter localizedStringFromNumber:@(before + 25) numberStyle:NSNumberFormatterDecimalStyle];
-    [self check:bought && returned && period && card &&
-        [[(UILabel *)[home valueForKey:@"purchaseTotal"] text] isEqualToString:expected] &&
-        [month[@"current"][@"monthlyNetMeters"] integerValue] == before + 25 &&
-        [month[@"previous"][@"monthlyNetMeters"] integerValue] == previous - 5
-        message:@"Workbench and Xiaozhi differed for a backdated return"];
-    [store deleteWxid:fixture];
-    period.selectedSegmentIndex = original;
-    [period sendActionsForControlEvents:UIControlEventValueChanged];
 }
 
 - (void)verifyFailedSaveFor:(NSString *)customer store:(WXPointsStore *)store {
@@ -1688,10 +1557,58 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self verifyR2MainThreadNameHydrationWithStore:store completion:^{
         [self verifyR2PassWindowFocusExclusion:navigation completion:^{
             [self verifyR2MessageHookGuardsWithStore:store navigation:navigation completion:^{
-                [self writeReport];
+                [self verifyRepurchaseLedgerRoster:store navigation:navigation completion:^{ [self writeReport]; }];
             }];
         }];
     }];
+}
+
+- (void)verifyRepurchaseLedgerRoster:(WXPointsStore *)store navigation:(UINavigationController *)navigation
+                          completion:(void (^)(void))done {
+    NSString *wxid = @"fixture-repurchase-ledger-roster";
+    NSString *name = @"仅建档测试会员";
+    NSDictionary *originalFollowups = [[WXRepCommon readOwnStore] copy];
+    NSDate *tomorrow = [[WXRepCommon businessCalendar] dateByAddingUnit:NSCalendarUnitDay value:1
+        toDate:NSDate.date options:0];
+    [self check:[WXRepCommon saveFollowUpForWxid:wxid name:name result:@"下次再联系" note:@"原有跟进备注" nextDate:tomorrow]
+        message:@"Could not prepare an existing repurchase appointment"];
+    (void)[WXRepurchaseEngine snapshot];
+    // setAlias creates the ledger profile in memory and schedules its disk write for later.
+    [store setAlias:name forWxid:wxid];
+    WXRepSnapshot *fresh = [WXRepurchaseEngine snapshot];
+    WXRepCustomer *customer = [WXRepurchaseEngine customerForWxid:wxid];
+    [self check:customer && [customer.name isEqual:name] && [fresh.all containsObject:customer] &&
+        ![fresh.today containsObject:customer] && customer.purchaseCount == 0 && customer.meters == 0
+        message:@"A newly created ledger profile did not immediately appear in All, or acquired a fictitious purchase or due task"];
+
+    [WXRepurchaseRouter install];
+    [UIView performWithoutAnimation:^{
+        [NSNotificationCenter.defaultCenter postNotificationName:@"WXRepOpenMainNotification" object:nil];
+    }];
+    UINavigationController *modal = (UINavigationController *)navigation.presentedViewController;
+    UIViewController *main = [modal isKindOfClass:UINavigationController.class] ? modal.topViewController : nil;
+    UISegmentedControl *tabs = (UISegmentedControl *)FirstViewOfClass(main.view, UISegmentedControl.class);
+    UITableView *table = (UITableView *)FirstViewOfClass(main.view, UITableView.class);
+    BOOL renderedProfile = NO;
+    for (NSInteger row = 0; row < [table numberOfRowsInSection:0]; row++) {
+        UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+        NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+        CollectLabelsInView(cell.contentView, labels);
+        for (UILabel *label in labels) if ([label.text isEqual:name]) renderedProfile = YES;
+    }
+    [self check:[main isKindOfClass:WXRepurchaseMainVC.class] && tabs.selectedSegmentIndex == 3 && renderedProfile
+        message:@"The floating-ball repurchase manager did not open All with the ledger-only customer's row"];
+    [store flush];
+    [WXRepCommon invalidateCaches];
+    [WXRepurchaseEngine invalidate];
+    WXRepCustomer *reloaded = [WXRepurchaseEngine customerForWxid:wxid];
+    [self check:[reloaded.name isEqual:name] && [[WXRepCommon latestFollowUpForWxid:wxid][@"note"] isEqual:@"原有跟进备注"] &&
+        [[WXRepCommon scheduledFollowUpDayForWxid:wxid] isEqual:[WXRepCommon dayKey:tomorrow]]
+        message:@"Reloading the ledger roster lost an existing note or appointment"];
+    [WXRepCommon writeOwnStore:originalFollowups];
+    [store deleteWxid:wxid];
+    if (modal) [navigation dismissViewControllerAnimated:NO completion:done];
+    else done();
 }
 
 - (void)savePreview:(NSString *)name {

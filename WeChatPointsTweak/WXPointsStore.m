@@ -26,6 +26,8 @@ NSString * const WXMemberDelayedSaveFailedNotification = @"WXMemberDelayedSaveFa
 @interface WXPointsStore ()
 @property (nonatomic, strong) NSMutableDictionary *db;   // wxid -> @{ @"points":NSNumber, @"alias":String, @"records":[dict] }
 @property (nonatomic, strong) NSRecursiveLock *lock;
+@property (atomic) NSUInteger ledgerRevision;
+@property (nonatomic, copy) NSDictionary *cachedFollowUpLedger;
 @property (nonatomic, strong) dispatch_queue_t ioQueue;  // 串行写盘队列，避免主线程卡顿
 @property (nonatomic, assign) BOOL flushPending;         // 是否有待合并的写盘任务
 @property (nonatomic, assign) BOOL dirty;                // 内存数据是否尚未落盘
@@ -59,7 +61,11 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
 + (instancetype)sharedStore {
     static WXPointsStore *inst;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ inst = [[self alloc] init]; });
+    dispatch_once(&once, ^{
+        inst = [[self alloc] init];
+        [WXRepCommon setLedgerReader:^NSDictionary *{ return [inst followUpLedger]; }
+                             version:^NSUInteger{ return inst.ledgerRevision; }];
+    });
     return inst;
 }
 
@@ -193,8 +199,25 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
 
 #pragma mark - 读写
 
+- (NSDictionary *)followUpLedger {
+    [_lock lock];
+    if (!_cachedFollowUpLedger) {
+        _cachedFollowUpLedger = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL,
+            (__bridge CFPropertyListRef)_db, kCFPropertyListImmutable));
+    }
+    NSDictionary *snapshot = _cachedFollowUpLedger;
+    [_lock unlock];
+    return snapshot ?: @{};
+}
+
+- (void)ledgerChanged_unlocked {
+    _cachedFollowUpLedger = nil;
+    self.ledgerRevision++;
+}
+
 - (void)load {
     [_lock lock];
+    [self ledgerChanged_unlocked];
     NSData *data = [NSData dataWithContentsOfFile:[self plistPath]];
     if (data) {
         NSDictionary *d = [NSPropertyListSerialization propertyListWithData:data
@@ -249,6 +272,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
 /// 记账热路径用的"合并写盘"：只在内存改数据，实际写盘合并到后台串行队列，
 /// 300ms 内的多笔记账只写一次盘。避免客户/流水多时每次记账都全量序列化阻塞主线程。
 - (void)flushAsyncDebounced_unlocked {
+    [self ledgerChanged_unlocked];
     self.dirty = YES;
     if (self.flushPending) return;
     self.flushPending = YES;
@@ -1610,6 +1634,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     NSString *path = [self plistPath];
     BOOL saved = data && [data writeToFile:path atomically:YES];
     self.dirty = !saved;
+    if (saved) [self ledgerChanged_unlocked];
     if (!saved || !notify) return saved;
 
     [WXPluginBridge noteDataBroadcast];

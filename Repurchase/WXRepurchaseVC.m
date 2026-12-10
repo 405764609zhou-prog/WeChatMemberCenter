@@ -4894,13 +4894,13 @@ static BOOL (^sWXRepBallTapHandler)(void) = nil;
         if (!presenter.viewIfLoaded.window || presenter.isBeingPresented || presenter.isBeingDismissed ||
             [presenter isKindOfClass:[UIAlertController class]]) return;
         NSNumber *pageObj = notification.userInfo[@"page"];
-        WXRepQueuePage page = pageObj ? (WXRepQueuePage)[pageObj integerValue] : WXRepQueuePageToday;
+        WXRepQueuePage page = pageObj ? (WXRepQueuePage)[pageObj integerValue] : WXRepQueuePageAll;
         if ([presenter.view.accessibilityIdentifier isEqualToString:@"repurchase-main-modal"]) {
             if ([presenter isKindOfClass:[UINavigationController class]]) {
                 UINavigationController *nav = (UINavigationController *)presenter;
                 [nav popToRootViewControllerAnimated:YES];
                 UIViewController *first = nav.viewControllers.firstObject;
-                if ([first isKindOfClass:[WXRepurchaseMainVC class]] && pageObj) {
+                if ([first isKindOfClass:[WXRepurchaseMainVC class]]) {
                     WXRepurchaseMainVC *mainVC = (WXRepurchaseMainVC *)first;
                     mainVC.segment.selectedSegmentIndex = page;
                     [mainVC onSegment:mainVC.segment];

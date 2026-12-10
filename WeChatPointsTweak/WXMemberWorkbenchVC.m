@@ -6,7 +6,6 @@
 #import "WXSettingsVC.h"
 #import "WXSyncService.h"
 #import "WXUIHelper.h"
-#import "WXXiaozhiCard.h"
 #import "../Repurchase/WXRepurchaseVC.h"
 #import "../Repurchase/WXRepurchaseBall.h"
 
@@ -434,7 +433,6 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 @property (nonatomic, strong) WXWorkbenchRow *resyncRow;
 @property (nonatomic, strong) WXWorkbenchRow *pendingClaimRow;
 @property (nonatomic, assign) BOOL syncBusy;
-@property (nonatomic, strong) WXXiaozhiCard *xiaozhiCard;
 @end
 
 @implementation WXMemberWorkbenchVC
@@ -537,14 +535,12 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), adminWeb, self.pendingClaimRow, settings],
                                              UILayoutConstraintAxisVertical, 10);
     UIStackView *actions = WXWorkbenchStack(@[dailyGroup, auxGroup], UILayoutConstraintAxisVertical, 18);
-    self.xiaozhiCard = [[WXXiaozhiCard alloc] initWithPresenter:self];
-    WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, self.xiaozhiCard, actions], UILayoutConstraintAxisVertical, 18), self.view);
+    WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, actions], UILayoutConstraintAxisVertical, 18), self.view);
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(followUpDidChange:) name:WXRepFollowChangedNotification object:nil];
     [center addObserver:self selector:@selector(outboxArchived:) name:WXSyncOutboxArchivedNotification object:nil];
     [center addObserver:self selector:@selector(cloudPulled:) name:WXPointsDidPullCloudNotification object:nil];
     [center addObserver:self selector:@selector(appDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
-    [center addObserver:self selector:@selector(xiaozhiDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -557,7 +553,6 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    [self.xiaozhiCard setActiveOnWorkbench:YES];
     __weak typeof(self) weakSelf = self;
     [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSDictionary *result, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
@@ -567,18 +562,8 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     }];
 }
 
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    [self.xiaozhiCard setActiveOnWorkbench:NO];
-}
-
-- (void)xiaozhiDidEnterBackground:(NSNotification *)notification {
-    [self.xiaozhiCard setActiveOnWorkbench:NO];
-}
-
 - (void)appDidBecomeActive:(NSNotification *)notification {
     if (!self.viewIfLoaded.window || self.navigationController.topViewController != self) return;
-    [self.xiaozhiCard setActiveOnWorkbench:YES];
     __weak typeof(self) weakSelf = self;
     [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSDictionary *result, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;

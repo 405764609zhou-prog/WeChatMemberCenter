@@ -22,6 +22,8 @@ static NSString *WXRepMainDataPath(void) {
 }
 
 static NSDictionary *sMainDB = nil;
+static NSDictionary *(^sLedgerReader)(void);
+static NSUInteger (^sLedgerVersion)(void);
 static NSString     *sMainStamp = nil;
 static NSMutableDictionary *sOwnStore = nil;
 static NSUInteger sOwnVersion = 0;
@@ -176,7 +178,19 @@ static NSString * const kWXRepDateLock = @"WXRepDateLock";
 
 #pragma mark - 只读主数据（唯一入口，带缓存）
 
-+ (NSUInteger)mainDataVersion { return [WXRepMainDataStamp() hash]; }
++ (void)setLedgerReader:(NSDictionary *(^)(void))reader version:(NSUInteger (^)(void))version {
+    @synchronized (self) {
+        sLedgerReader = [reader copy];
+        sLedgerVersion = [version copy];
+    }
+}
+
++ (NSUInteger)mainDataVersion {
+    NSUInteger (^version)(void);
+    @synchronized (self) { version = sLedgerVersion; }
+    // 区分磁盘快照与已注册的宿主账本，即使二者的版本号相同。
+    return version ? (version() << 1) | 1 : [WXRepMainDataStamp() hash] << 1;
+}
 + (NSUInteger)ownDataVersion {
     @synchronized ([WXRepCommon class]) { return sOwnVersion; }
 }
@@ -198,6 +212,9 @@ static NSString * const kWXRepDateLock = @"WXRepDateLock";
 }
 
 + (NSDictionary *)readMainDatabase {
+    NSDictionary *(^reader)(void);
+    @synchronized (self) { reader = sLedgerReader; }
+    if (reader) return reader();
     NSString *stamp = WXRepMainDataStamp();
     @synchronized ([WXRepCommon class]) {
         if (sMainDB && sMainStamp && [sMainStamp isEqualToString:stamp]) return sMainDB;
