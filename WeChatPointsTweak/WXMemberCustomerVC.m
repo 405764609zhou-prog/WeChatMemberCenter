@@ -765,7 +765,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 - (void)quickCopySummary {
     if (!self.wxid.length) return;
     NSString *reply = [[WXPointsStore sharedStore] customerQueryReplyForWxid:self.wxid];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客户积分查询"
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"客户积分查询"
         message:reply preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"复制查询结果" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *copy) {
@@ -920,9 +920,16 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 }
 
 - (void)showFreightAdjustment:(NSString *)kind {
+    if ([WXSettings shared].testMode) {
+        UIAlertController *notice = [WXMemberUI alertControllerWithTitle:@"当前为测试模式"
+            message:@"本机运费账户没有写入。" preferredStyle:UIAlertControllerStyleAlert];
+        [notice addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:notice animated:YES completion:nil];
+        return;
+    }
     NSDictionary *titles = @{@"grant":@"增加运费补贴", @"debit":@"扣除运费补贴", @"restore":@"退回补贴"};
     NSString *customer = [self.wxid copy];
-    UIAlertController *input = [UIAlertController alertControllerWithTitle:titles[kind]
+    UIAlertController *input = [WXMemberUI alertControllerWithTitle:titles[kind]
         message:self.title preferredStyle:UIAlertControllerStyleAlert];
     [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = @"填写金额（元）";
@@ -951,7 +958,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
             });
             return;
         }
-        UIAlertController *error = [UIAlertController alertControllerWithTitle:@"运费补贴操作未完成"
+        UIAlertController *error = [WXMemberUI alertControllerWithTitle:@"运费补贴操作未完成"
             message:result[@"error"] preferredStyle:UIAlertControllerStyleAlert];
         [error addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:error animated:YES completion:nil];
@@ -1039,7 +1046,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     }
     if ([action isEqualToString:@"customer-tags"]) {
         NSString *cur = [WXRepCommon customerTagsForWxid:self.wxid];
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"常拿面料 / 偏好标签"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"常拿面料 / 偏好标签"
             message:@"用空格或顿号分隔（如：雪纺 窗帘纱 现货急单），会自动写入 AI 提示词让话术更精准。"
             preferredStyle:UIAlertControllerStyleAlert];
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -1059,7 +1066,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         NSArray<NSString *> *row = self.sections[indexPath.section][indexPath.row];
         NSString *curResult = row.count > 1 ? row[1] : @"";
         NSString *curNote = row.count > 3 ? row[3] : @"";
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"编辑跟进记录"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"编辑跟进记录"
             message:stamp preferredStyle:UIAlertControllerStyleAlert];
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
             tf.placeholder = @"跟进结果（如：已跟进 / 等客户回复）";
@@ -1098,7 +1105,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     if ([action hasPrefix:@"reverse:"]) {
         NSString *recordID = [action substringFromIndex:8];
         NSString *summary = self.sections[indexPath.section][indexPath.row][1];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"撤销这笔流水？"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"撤销这笔流水？"
             message:[NSString stringWithFormat:@"%@\n\n确认后将自动回退对应积分、米数、兑换/推荐统计并标记为已撤销。", summary]
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -1107,7 +1114,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
                 NSError *error = nil;
                 if ([[WXPointsStore sharedStore] reverseRecord:recordID forWxid:self.wxid error:&error]) [self reloadCustomer];
                 else {
-                    UIAlertController *failure = [UIAlertController alertControllerWithTitle:@"未能撤销"
+                    UIAlertController *failure = [WXMemberUI alertControllerWithTitle:@"未能撤销"
                         message:error.localizedDescription ?: @"请刷新账本后再试。" preferredStyle:UIAlertControllerStyleAlert];
                     [failure addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
                     dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:failure animated:YES completion:nil]; });
@@ -1140,7 +1147,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     if ([action isEqualToString:@"customer-shipping-import"]) { [self openShippingImport]; return; }
     if ([action isEqualToString:@"customer-copy-summary"]) {
         NSString *reply = [[WXPointsStore sharedStore] customerQueryReplyForWxid:self.wxid];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客户积分查询"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"客户积分查询"
             message:reply preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"复制查询结果" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *copy) {
@@ -1184,7 +1191,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     NSString *customer = [store resolvedWxidForWxid:self.wxid];
     if (!customer.length || [customer hasPrefix:@"__"]) return;
     BOOL allowed = [store queryAllowedForWxid:customer];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客户查询权限"
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"客户查询权限"
         message:@"授权后，此客户发送 #查询 可查询自己的积分和会员等级。" preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:allowed ? @"取消授权" : @"开启授权"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -1196,7 +1203,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 }
 
 - (void)shippingAlert:(NSString *)title message:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -1208,7 +1215,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
 - (void)editShippingProvider:(NSString *)key title:(NSString *)title {
     NSDictionary *current = [[WXPointsStore sharedStore] shippingForWxid:self.wxid];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[@"填写" stringByAppendingString:title]
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:[@"填写" stringByAppendingString:title]
         message:nil preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = [title stringByAppendingString:@"名称"];
@@ -1243,7 +1250,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 }
 
 - (void)showScheduleOptions {
-    UIAlertController *options = [UIAlertController alertControllerWithTitle:@"安排下一次跟进"
+    UIAlertController *options = [WXMemberUI alertControllerWithTitle:@"安排下一次跟进"
         message:nil preferredStyle:UIAlertControllerStyleAlert];
     NSArray *titles = @[@"明天", @"三天后", @"一周后"];
     NSArray *offsets = @[@1, @3, @7];
@@ -1264,7 +1271,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
         return;
     }
-    UIAlertController *error = [UIAlertController alertControllerWithTitle:@"跟进日期未保存"
+    UIAlertController *error = [WXMemberUI alertControllerWithTitle:@"跟进日期未保存"
         message:@"请稍后重试。" preferredStyle:UIAlertControllerStyleAlert];
     [error addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:error animated:YES completion:nil];

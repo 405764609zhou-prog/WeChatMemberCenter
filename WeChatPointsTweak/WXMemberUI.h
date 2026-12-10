@@ -19,3 +19,8 @@ FOUNDATION_EXPORT UIImage *WXUIIconBadge(NSString *symbol, UIColor *tint);
 FOUNDATION_EXPORT void WXUIStylePage(UIViewController *page);
 FOUNDATION_EXPORT void WXUIStyleCard(UIView *card, UIColor *color);
 FOUNDATION_EXPORT void WXUIStyleCell(UITableViewCell *cell);
+
+@interface WXMemberUI : NSObject
++ (UIAlertController *)alertControllerWithTitle:(NSString *)title message:(NSString *)message
+                                  preferredStyle:(UIAlertControllerStyle)style;
+@end

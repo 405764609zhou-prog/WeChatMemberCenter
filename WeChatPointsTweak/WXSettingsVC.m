@@ -194,7 +194,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 - (void)save {
     NSString *text = self.textView.text ?: @"";
     if (self.saveValidatedText && !self.saveValidatedText(text)) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"预设未保存"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"预设未保存"
             message:@"请检查正文是否为空，或稍后再试。" preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -445,7 +445,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
     NSDictionary *tpl = [self templates][ip.row];
     NSString *name = tpl[@"name"];
     if (self.cfg.memberNoticeTemplates[WXMemberPurchaseKind].length) {
-        UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"应用拿货通知预设？"
+        UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"应用拿货通知预设？"
             message:@"应用后会替换当前自定义的拿货文案。"
             preferredStyle:UIAlertControllerStyleAlert];
         [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -470,7 +470,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 - (void)tableView:(UITableView *)t accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)ip {
     NSDictionary *tpl = [self templates][ip.row];
     NSString *name = tpl[@"name"] ?: @"";
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:name
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:name
         message:@"编辑或删除这套模板"
         preferredStyle:UIAlertControllerStyleActionSheet];
     [ac addAction:[UIAlertAction actionWithTitle:@"编辑拿货预设" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -513,7 +513,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 - (void)renameTemplateAtIndex:(NSUInteger)index {
     NSDictionary *tpl = [self templates][index];
     NSString *old = tpl[@"name"] ?: @"";
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"重命名模板"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"重命名模板"
         message:nil preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.text = old; }];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -552,7 +552,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 }
 
 - (void)addTemplate {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"新建模板"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"新建模板"
         message:@"给这套模板起个名字，之后可编辑加分/减分文案"
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"例如：活动专版"; }];
@@ -576,7 +576,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 }
 
 - (void)simpleTip:(NSString *)msg {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:nil message:msg
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:nil message:msg
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:ac animated:YES completion:nil]; });
@@ -745,7 +745,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
         return;
     }
     NSString *message = level[@"monthlyBenefit"] ?: @"";
-    UIAlertController *actions = [UIAlertController alertControllerWithTitle:@"本月福利通知"
+    UIAlertController *actions = [WXMemberUI alertControllerWithTitle:@"本月福利通知"
         message:level[@"name"] preferredStyle:UIAlertControllerStyleAlert];
     [actions addAction:[UIAlertAction actionWithTitle:@"编辑通知" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         WXTextEditorVC *editor = [WXTextEditorVC new];
@@ -890,7 +890,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     return view;
 }
 - (void)showIssue {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未能保存等级"
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"未能保存等级"
         message:@"请填写等级名称和有效的米数门槛。门槛不能重复，并需保留一个 0 米基础等级。"
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"返回编辑" style:UIAlertActionStyleCancel handler:nil]];
@@ -905,7 +905,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
         @"benefit":self.benefit.text ?: @"", @"upgradeBenefit":self.upgrade.text ?: @""};
     NSString *impact = self.impactForLevel ? self.impactForLevel(draft) : nil;
     if (!impact) { [self showIssue]; return; }
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"确认保存等级" message:impact
+    UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"确认保存等级" message:impact
         preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"继续编辑" style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -915,7 +915,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     [self presentViewController:confirm animated:YES completion:nil];
 }
 - (void)confirmDelete {
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"删除此等级？"
+    UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"删除此等级？"
         message:@"符合该等级的会员会按剩余门槛重新判级。"
         preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -1202,7 +1202,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text": self.generatedBackupCode}]
             options:@{UIPasteboardOptionLocalOnly: @YES}];
         [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
-        UIAlertController *ok = [UIAlertController alertControllerWithTitle:@"已复制备用码"
+        UIAlertController *ok = [WXMemberUI alertControllerWithTitle:@"已复制备用码"
             message:self.generatedBackupCode preferredStyle:UIAlertControllerStyleAlert];
         [ok addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:ok animated:YES completion:nil];
@@ -1217,7 +1217,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 - (void)showError:(NSString *)msg {
     [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeError];
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"提示" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"提示" message:msg preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
@@ -1248,7 +1248,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     NSString *doneMsg = self.backupEnabled
         ? [NSString stringWithFormat:@"管理密码已保存。\n\n备用码：%@\n请务必抄写保存！", self.generatedBackupCode]
         : @"管理密码已保存";
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"保存成功" message:doneMsg preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"保存成功" message:doneMsg preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [self.navigationController popViewControllerAnimated:YES];
     }]];
@@ -1284,6 +1284,41 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 + (UIViewController *)editorForTitle:(NSString *)title sections:(NSArray<NSString *> *)sections;
 @end
 
+@interface WXFreightBatchNoticesVC : UITableViewController
+@property (nonatomic, copy) NSArray<NSString *> *customers;
+@property (nonatomic, copy) NSString *batch;
+@end
+
+@implementation WXFreightBatchNoticesVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    WXUIStylePage(self);
+    self.title = @"补贴通知草稿";
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.customers.count; }
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return @"点选客户，复制文案后回到该客户会话手动发送。";
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"freight-draft"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"freight-draft"];
+    cell.textLabel.text = [WXPointsStore.sharedStore aliasForWxid:self.customers[path.row]];
+    cell.imageView.image = WXUIIconBadge(@"text.bubble", nil);
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    WXUIStyleCell(cell);
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [tableView deselectRowAtIndexPath:path animated:YES];
+    NSString *customer = self.customers[path.row];
+    NSDictionary *entry = [[WXFreightStore shared] grantEntryForBatch:self.batch customer:customer];
+    NSString *draft = [[WXSettings shared] freightNoticeForEntry:entry customer:customer];
+    if (!draft.length) return;
+    [self presentViewController:[WXUIHelper copyAlertWithTitle:@"运费发放通知" message:draft
+        copyText:draft copyButtonTitle:@"复制通知"] animated:YES completion:nil];
+}
+@end
+
 @interface WXFreightSettingsVC : UITableViewController
 @end
 
@@ -1317,7 +1352,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.row == 0) { [self enterBatchGrant]; return; }
-    UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"默认有效期"
+    UIAlertController *choice = [WXMemberUI alertControllerWithTitle:@"默认有效期"
         message:@"用于新发放和手动退回的补贴。" preferredStyle:UIAlertControllerStyleAlert];
     NSArray *labels = @[@"永久有效", @"本月底到期", @"下月底到期", @"自定义到期日期"];
     NSArray *presets = @[@"permanent", @"month", @"nextMonth", @"custom"];
@@ -1337,7 +1372,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 }
 
 - (void)showFreightMessage:(NSString *)message title:(NSString *)title {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -1352,7 +1387,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [self showFreightMessage:@"本机账本暂无客户。" title:@"没有可发放的客户"];
         return;
     }
-    UIAlertController *input = [UIAlertController alertControllerWithTitle:@"批量发放运费补贴"
+    UIAlertController *input = [WXMemberUI alertControllerWithTitle:@"批量发放运费补贴"
         message:[NSString stringWithFormat:@"全部本机客户 · %lu 人", (unsigned long)customers.count]
         preferredStyle:UIAlertControllerStyleAlert];
     [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
@@ -1380,7 +1415,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     NSString *message = [NSString stringWithFormat:@"发放范围：全部本机客户\n客户人数：%lu\n每人金额：%@ 元\n预计总额：%@ 元\n有效期限：%@%@%@",
         (unsigned long)customers.count, [WXFreightStore amountFromCents:cents], total, time, note.length ? @"\n备注：" : @"", note];
     NSString *batch = NSUUID.UUID.UUIDString;
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"确认批量发放"
+    UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"确认批量发放"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"确认发放" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -1398,13 +1433,22 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         NSString *summary = [NSString stringWithFormat:@"成功 %@ 人 · 失败 %@ 人 · 跳过 %@ 人\n实际发放 %@ 元",
             result[@"success"], result[@"failed"], result[@"skipped"],
             [WXFreightStore amountFromCents:[result[@"total"] integerValue]]];
-        [self showFreightMessage:summary title:@"批量发放完成"];
+        UIAlertController *done = [WXMemberUI alertControllerWithTitle:@"批量发放完成"
+            message:summary preferredStyle:UIAlertControllerStyleAlert];
+        [done addAction:[UIAlertAction actionWithTitle:@"查看通知草稿" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            WXFreightBatchNoticesVC *notices = [[WXFreightBatchNoticesVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+            notices.batch = batch;
+            notices.customers = result[@"customers"];
+            [self.navigationController pushViewController:notices animated:YES];
+        }]];
+        [done addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:done animated:YES completion:nil];
     }]];
     [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)editExpirationDay {
-    UIAlertController *input = [UIAlertController alertControllerWithTitle:@"自定义到期日期"
+    UIAlertController *input = [WXMemberUI alertControllerWithTitle:@"自定义到期日期"
         message:@"填写年-月-日，例如 2027-01-31。" preferredStyle:UIAlertControllerStyleAlert];
     [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = @"年-月-日";
@@ -1417,7 +1461,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         NSDate *day = key.length == 8 && text.length == 10 ? [WXRepCommon dateFromDayKey:key] : nil;
         NSDate *expiry = [WXFreightStore expirationFromDate:NSDate.date preset:@"custom" customDay:day];
         if (!expiry || [expiry compare:NSDate.date] != NSOrderedDescending) {
-            UIAlertController *error = [UIAlertController alertControllerWithTitle:@"日期无效"
+            UIAlertController *error = [WXMemberUI alertControllerWithTitle:@"日期无效"
                 message:@"请填写今天或之后的到期日期。" preferredStyle:UIAlertControllerStyleAlert];
             [error addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:error animated:YES completion:nil];
@@ -1465,7 +1509,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
     UIPasteboard.generalPasteboard.string = self.groups[path.section][path.row][1];
-    UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"已复制指令"
+    UIAlertController *notice = [WXMemberUI alertControllerWithTitle:@"已复制指令"
         message:UIPasteboard.generalPasteboard.string preferredStyle:UIAlertControllerStyleAlert];
     [notice addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:notice animated:YES completion:nil];
@@ -1674,7 +1718,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         WXSettings *settings = [WXSettings shared];
         UIViewController *presenter = self.navigationController.topViewController;
         if (!presenter) return;
-        UIAlertController *test = [UIAlertController alertControllerWithTitle:@"试一条指令" message:@"只解析示例，不会写账。"
+        UIAlertController *test = [WXMemberUI alertControllerWithTitle:@"试一条指令" message:@"只解析示例，不会写账。"
             preferredStyle:UIAlertControllerStyleAlert];
         [test addTextFieldWithConfigurationHandler:^(UITextField *field) {
             field.placeholder = [settings fullCommand:@"兑换10"];
@@ -1686,7 +1730,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             NSDictionary *entry = WXParseAccountingCommand(test.textFields.firstObject.text, settings, &problem);
             NSString *message = entry ? [NSString stringWithFormat:@"积分 %+ld · 拿货 %+ld 米",
                 (long)[entry[@"delta"] integerValue], (long)[entry[@"meters"] integerValue]] : problem;
-            UIAlertController *answer = [UIAlertController alertControllerWithTitle:entry ? @"解析成功" : @"请检查指令"
+            UIAlertController *answer = [WXMemberUI alertControllerWithTitle:entry ? @"解析成功" : @"请检查指令"
                 message:message preferredStyle:UIAlertControllerStyleAlert];
             [answer addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
             dispatch_async(dispatch_get_main_queue(), ^{ [presenter presentViewController:answer animated:YES completion:nil]; });
@@ -1906,7 +1950,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [self.cfg save];
     }
     // 让用户选加分还是减分场景
-    UIAlertController *pick = [UIAlertController alertControllerWithTitle:@"选择通知类型"
+    UIAlertController *pick = [WXMemberUI alertControllerWithTitle:@"选择通知类型"
         message:@"分别设置加分/减分文案块，可拖动排序、开关、点行编辑文字。"
         preferredStyle:UIAlertControllerStyleAlert];
     [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -2017,7 +2061,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)toggleSort {
     // 之前只是 setEditing，但 canMoveRow 只允许「自定义展示」区，
     // 大多数板块不可拖动，用户点了看起来"没反应"。改成明确的排序入口菜单。
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"排序"
+    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"排序"
         message:@"选择要调整顺序的内容"
         preferredStyle:UIAlertControllerStyleActionSheet];
     [sheet addAction:[UIAlertAction actionWithTitle:@"后台板块顺序（各板块上下位置）"
@@ -3101,7 +3145,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)editCustomMallURL {
     [self requirePasswordForAction:@"editSettings" then:^{
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客户页网址（#会员）"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"客户页网址（#会员）"
             message:@"#会员 发送的专链及认领码链接将使用此网址；留空则恢复默认。\n若未单独设置同步接口地址，接口也会自动跟随此网址。"
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -3122,7 +3166,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)editCustomSyncAPIURL {
     [self requirePasswordForAction:@"editSettings" then:^{
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"同步接口地址"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"同步接口地址"
             message:@"数据同步与获取专链使用的后端地址（通常为 客户页网址 + /api/v1）；留空则自动跟随客户页网址。"
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -3142,7 +3186,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)openOrEditAdminURL {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"网页管理后台"
+    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"网页管理后台"
         message:[WXSyncService currentAdminURL]
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
@@ -3151,7 +3195,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"修改网页后台网址" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [weakSelf requirePasswordForAction:@"editSettings" then:^{
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"网页管理后台网址"
+            UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"网页管理后台网址"
                 message:@"点击「网页管理后台」入口及手机端清空云端数据时将使用此网址；留空则恢复默认。"
                 preferredStyle:UIAlertControllerStyleAlert];
             [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -3175,12 +3219,12 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)editAutoSyncSchedule {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"自动同步与全量校对"
+    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"自动同步与全量校对"
         message:@"前台运行时按周期自动静默双向同步和全量校对，无需频繁手动操作。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"设置自动双向同步频率" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"自动双向同步频率" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"自动双向同步频率" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         NSArray<NSNumber *> *opts = @[@0, @1, @5, @15, @30, @60];
         NSArray<NSString *> *labels = @[@"关闭（仅手动）", @"每 1 分钟", @"每 5 分钟（推荐）", @"每 15 分钟", @"每 30 分钟", @"每 60 分钟"];
         for (NSUInteger i = 0; i < opts.count; i++) {
@@ -3198,7 +3242,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         [weakSelf presentViewController:ac animated:YES completion:nil];
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"设置定时全量校对周期" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"定时全量校对周期" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"定时全量校对周期" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         NSArray<NSNumber *> *opts = @[@0, @12, @24, @72, @168];
         NSArray<NSString *> *labels = @[@"关闭（仅手动）", @"每 12 小时", @"每 24 小时（推荐）", @"每 3 天", @"每 7 天"];
         for (NSUInteger i = 0; i < opts.count; i++) {
@@ -3226,7 +3270,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)editSyncRepKey {
     [self requirePasswordForAction:@"editSettings" then:^{
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置同步密钥"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"设置同步密钥"
             message:@"请输入商城后端给本机分配的同步密钥，只保存在本机钥匙串中，不会上传或记录。"
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -3271,7 +3315,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)clearLogsAction {
     [self requirePasswordForAction:@"clearLog" then:^{
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"清除操作日志"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"清除操作日志"
                                                                     message:@"确定清空全部操作记录吗？此操作不可撤销。"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -3296,7 +3340,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     NSString *curName = [store aliasForWxid:wxid];
     NSString *curTags = [[store tagsForWxid:wxid] componentsJoinedByString:@"，"];
 
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"编辑客户"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"编辑客户"
                                                                 message:[NSString stringWithFormat:@"识别码：%@", wxid]
                                                          preferredStyle:UIAlertControllerStyleAlert];
     NSArray *quickNotes = self.cfg.quickNotes ?: @[];
@@ -3354,7 +3398,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     if (targets.count == 0) {
         [self simpleAlert:@"没有其他客户可合并。"]; return;
     }
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"合并到哪个客户？"
+    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"合并到哪个客户？"
                                                                   message:@"源客户的积分/米数/流水/标签会并入目标，源客户删除。合并前自动备份。"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSString *w in targets) {
@@ -3384,7 +3428,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     if (wxid.length == 0) return;
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *name = [store aliasForWxid:wxid] ?: wxid;
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"删除客户"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"删除客户"
         message:[NSString stringWithFormat:@"确定删除「%@」吗？\n\n本机的积分、米数、流水、备注和未发出的队列会一起删除（云端商城历史数据不会自动删除）。\n删除前会自动备份，可在「数据与安全 → 备份管理」找回。", name]
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -3450,13 +3494,13 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         [self simpleAlert:@"请先在上方「同步密钥」里配置密钥后再全量重推。"];
         return;
     }
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"全量重推本机全部账本"
+    UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"全量重推本机全部账本"
         message:@"将本机全部客户的订单与资料按 100 条一批重新推给云端后端（后端按记录 ID 自动去重，绝不会重复记账）。\n\n适合清空云端或更换手机后恢复线上数据，确定开始吗？"
         preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
     [confirm addAction:[UIAlertAction actionWithTitle:@"确认全量重推" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        UIAlertController *loading = [UIAlertController alertControllerWithTitle:@"正在全量重推…"
+        UIAlertController *loading = [WXMemberUI alertControllerWithTitle:@"正在全量重推…"
             message:@"正在整理并推送本机全部客户账本，请稍候"
             preferredStyle:UIAlertControllerStyleAlert];
         [weakSelf presentViewController:loading animated:YES completion:^{
@@ -3476,7 +3520,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                             NSString *msg = [NSString stringWithFormat:@"共 %lu 条记录，成功 %lu 条，失败 %lu 条。%@",
                                 (unsigned long)total, (unsigned long)pushed, (unsigned long)failed,
                                 error.localizedDescription.length ? [NSString stringWithFormat:@"\n%@", error.localizedDescription] : @""];
-                            UIAlertController *done = [UIAlertController alertControllerWithTitle:title
+                            UIAlertController *done = [WXMemberUI alertControllerWithTitle:title
                                 message:msg preferredStyle:UIAlertControllerStyleAlert];
                             [done addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
                             [self presentViewController:done animated:YES completion:nil];
@@ -3491,7 +3535,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)confirmResetPullCursor {
     [self requirePasswordForAction:@"editSettings" then:^{
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"重置云端拉取游标"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"重置云端拉取游标"
             message:@"重置后，下次同步将从头核对商城兑换与奖励事件。本机已入账记录按唯一 ID 自动去重，不会重复扣分。\n\n确定重置吗？"
             preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -3538,7 +3582,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     [self requirePasswordForAction:@"restore" then:^{
         NSArray *files = [[WXPointsStore sharedStore] backupFiles];
         if (files.count == 0) { [self simpleAlert:@"暂无备份"]; return; }
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"备份管理"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"备份管理"
                                                                     message:[NSString stringWithFormat:@"共 %lu 份备份（时间倒序，最多保留 10 份）", (unsigned long)files.count]
                                                              preferredStyle:UIAlertControllerStyleActionSheet];
         [ac addAction:[UIAlertAction actionWithTitle:@"恢复备份…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -3557,7 +3601,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)pickBackupFileForDelete:(BOOL)forDelete {
     NSArray *files = [[WXPointsStore sharedStore] backupFiles];
     if (files.count == 0) { [self simpleAlert:@"暂无备份"]; return; }
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:forDelete ? @"删除哪个备份" : @"恢复哪个备份"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:forDelete ? @"删除哪个备份" : @"恢复哪个备份"
                                                                 message:forDelete ? @"删除的是备份文件本身，当前数据不受影响"
                                                                                   : @"恢复会覆盖当前数据（恢复前会自动备份当前版本）"
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
@@ -3573,7 +3617,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                 [self.tableView reloadData];
                 return;
             }
-            UIAlertController *cf = [UIAlertController alertControllerWithTitle:@"确认删除备份"
+            UIAlertController *cf = [WXMemberUI alertControllerWithTitle:@"确认删除备份"
                                                                         message:[NSString stringWithFormat:@"「%@」删除后无法找回，确定删除？", f]
                                                                  preferredStyle:UIAlertControllerStyleAlert];
             [cf addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -3593,7 +3637,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)confirmClearData {
     [self requirePasswordForAction:@"clearData" then:^{
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"⚠️ 清空所有积分数据"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"⚠️ 清空所有积分数据"
                                                                     message:@"这会删除本机全部客户的积分、米数和流水（不会删除云端商城历史数据，同时会清空待传队列并重置拉取游标）。备份保存成功后才会清空。\n\n请输入「清空」二字确认："
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"输入 清空"; }];
@@ -3614,12 +3658,12 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)confirmFactoryReset {
     [self requirePasswordForAction:@"clearData" then:^{
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"⚠️ 一键清理所有数据（恢复出厂）"
+        UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"⚠️ 一键清理所有数据（恢复出厂）"
             message:@"彻底抹掉本机所有客户账本、历史备份、操作日志、复购跟进/人设/话术、同步密钥及全部插件设置（不可恢复）。请选择清理范围："
             preferredStyle:UIAlertControllerStyleActionSheet];
         __weak typeof(self) weakSelf = self;
         [sheet addAction:[UIAlertAction actionWithTitle:@"仅彻底清空本机所有数据" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"确认恢复出厂（仅本机）"
+            UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"确认恢复出厂（仅本机）"
                 message:@"此操作不可恢复，不会删除云端数据。\n请输入「彻底清空」四字确认："
                 preferredStyle:UIAlertControllerStyleAlert];
             [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"输入 彻底清空"; }];
@@ -3637,7 +3681,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             [weakSelf presentViewController:ac animated:YES completion:nil];
         }]];
         [sheet addAction:[UIAlertAction actionWithTitle:@"清空本机 + 云端全部客户与流水" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"⚠️ 双端彻底清空（本机 + 云端）"
+            UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"⚠️ 双端彻底清空（本机 + 云端）"
                 message:@"将先验证网页后台管理员密码并清空云端全部客户、流水、勋章、认领码、专链与结算记录（保留商品、页面装修与客服密钥），云端成功后再彻底清空本机所有数据。\n\n管理员密码仅本次校验，绝不保存。"
                 preferredStyle:UIAlertControllerStyleAlert];
             [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -3657,7 +3701,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                 if (!adminPw.length) {
                     [weakSelf simpleAlert:@"请输入网页管理后台的管理员密码"]; return;
                 }
-                UIAlertController *loading = [UIAlertController alertControllerWithTitle:@"正在清空云端与本机…"
+                UIAlertController *loading = [WXMemberUI alertControllerWithTitle:@"正在清空云端与本机…"
                     message:@"请稍候，正在校验管理员密码并清空云端客户与流水"
                     preferredStyle:UIAlertControllerStyleAlert];
                 [weakSelf presentViewController:loading animated:YES completion:^{
@@ -3687,7 +3731,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)confirmResetSettings {
     [self requirePasswordForAction:@"resetSettings" then:^{
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"恢复默认设置"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"恢复默认设置"
                                                                     message:@"只重置指令、等级、开关等配置，积分数据不删除。确定吗？"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -3702,7 +3746,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 #pragma mark - 工具弹窗
 
 - (void)simpleAlert:(NSString *)msg {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"提示"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"提示"
                                                                 message:msg
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
@@ -3723,7 +3767,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 #pragma mark - 客户通知编辑
 
 - (void)editNoticeFieldTitle:(NSString *)token {
-    UIAlertController *editor = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ 标题", token]
+    UIAlertController *editor = [WXMemberUI alertControllerWithTitle:[NSString stringWithFormat:@"%@ 标题", token]
         message:@"设置该字段在通知里的标题。留空时使用模板原有排版。" preferredStyle:UIAlertControllerStyleAlert];
     [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.text = self.cfg.noticeFieldTitles[token];
@@ -3748,7 +3792,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)editNoticeRankTitle {
-    UIAlertController *editor = [UIAlertController alertControllerWithTitle:@"积分排名标题"
+    UIAlertController *editor = [WXMemberUI alertControllerWithTitle:@"积分排名标题"
         message:@"填写「第 1 名」前面的标题。留空使用「积分排名」。" preferredStyle:UIAlertControllerStyleAlert];
     [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.text = self.cfg.noticeRankTitle;
@@ -3771,7 +3815,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)editReferralRate {
-    UIAlertController *editor = [UIAlertController alertControllerWithTitle:@"每人推荐奖励"
+    UIAlertController *editor = [WXMemberUI alertControllerWithTitle:@"每人推荐奖励"
         message:@"填写正整数，保存后用于新登记的推荐。" preferredStyle:UIAlertControllerStyleAlert];
     [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.text = @(self.cfg.referralPointsPerPerson).stringValue;
@@ -3796,7 +3840,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)chooseMemberNotice {
     NSArray *titles = @[@"积分通知", @"推荐通知", @"兑换通知", @"退货通知"];
     NSArray *kinds = @[WXMemberCreditKind, WXMemberReferralKind, WXMemberRedemptionKind, WXMemberReturnKind];
-    UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"选择业务通知" message:nil
+    UIAlertController *picker = [WXMemberUI alertControllerWithTitle:@"选择业务通知" message:nil
         preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSUInteger index = 0; index < kinds.count; index++) {
         NSString *kind = kinds[index], *title = titles[index];
@@ -3883,7 +3927,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)editFallback {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"识别失败回退称呼"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"识别失败回退称呼"
                                                                 message:@"例如：老板 / 亲 / 您"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.text = self.cfg.salutationFallback; }];
@@ -3917,7 +3961,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)showRefreshedPurchaseNotice {
     NSString *template = [WXSettings refreshedPurchaseNoticeTemplate];
     NSString *text = [self.cfg previewPurchaseNoticeTemplate:template];
-    UIAlertController *preview = [UIAlertController alertControllerWithTitle:@"新版采购通知预览"
+    UIAlertController *preview = [WXMemberUI alertControllerWithTitle:@"新版采购通知预览"
         message:text preferredStyle:UIAlertControllerStyleAlert];
     [preview addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [preview addAction:[UIAlertAction actionWithTitle:@"设为采购通知" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -3930,7 +3974,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)previewTemplate {
     NSString *text = [self.cfg previewPurchaseNoticeTemplate:[self.cfg purchaseNoticeTemplate]];
     if (!text.length) text = [self.cfg previewNoticeText];
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"拿货通知预览"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"拿货通知预览"
                                                                 message:text
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"复制预览" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -3959,7 +4003,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     BOOL isNew = (index == NSNotFound);
     NSDictionary *b = isNew ? nil : self.cfg.customBlocks[index];
 
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:isNew ? @"添加自定义内容" : @"编辑自定义内容"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:isNew ? @"添加自定义内容" : @"编辑自定义内容"
                                                                 message:@"标题可留空；内容可以是一段文字，也可以直接放链接。用后台“排序”按钮调整上下顺序。"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -4013,7 +4057,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         case 5: current = self.cfg.settingsCommand; break;
         case 6: current = [self joinArray:self.cfg.quickNotes]; break;
     }
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:titles[row]
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:titles[row]
                                                                 message:row == 0 ? @"输入一个符号，例如 # 或 @。" : @"多个词用中文逗号或英文逗号分隔"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -4070,7 +4114,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)editDuplicateWindow {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"重复确认时间窗"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"重复确认时间窗"
                                                                 message:@"请输入整数"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -4245,7 +4289,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         if (preview.length > 160) preview = [[preview substringToIndex:160] stringByAppendingString:@"..."];
         NSString *msg = [NSString stringWithFormat:@"检测到 %lu 个会员等级：\n%@\n\n导入后将覆盖本机当前的会员等级与升级文案，确定覆盖吗？",
             (unsigned long)levels.count, preview];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认导入等级配置"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"确认导入等级配置"
             message:msg preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         __weak typeof(self) weakSelf = self;
@@ -4255,7 +4299,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    UIAlertController *prompt = [UIAlertController alertControllerWithTitle:@"粘贴导入等级配置"
+    UIAlertController *prompt = [WXMemberUI alertControllerWithTitle:@"粘贴导入等级配置"
         message:@"剪贴板中未检测到有效的等级配置口令，请先在另一台手机点击「复制等级配置」，或直接粘贴到下方输入框："
         preferredStyle:UIAlertControllerStyleAlert];
     [prompt addTextFieldWithConfigurationHandler:^(UITextField *tf) {

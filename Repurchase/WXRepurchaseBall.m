@@ -714,7 +714,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     [self cancelCollapse];   // 菜单弹出期间不收起，避免菜单错位
     @try {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"会员与复购快捷入口"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"会员与复购快捷入口"
                                                                    message:@"单击：复购管家 · 双击：会员工作台"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
         [ac addAction:[UIAlertAction actionWithTitle:@"打开会员工作台"

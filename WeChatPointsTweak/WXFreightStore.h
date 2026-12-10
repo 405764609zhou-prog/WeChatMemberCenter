@@ -15,4 +15,5 @@ FOUNDATION_EXPORT NSString * const WXFreightDidChangeNotification;
                operation:(NSString *)operation batch:(NSString *)batch at:(NSDate *)date;
 - (NSDictionary *)grantBatch:(NSString *)batch customers:(NSArray<NSString *> *)customers
                        cents:(NSInteger)cents expiresAt:(NSDate *)expiresAt note:(NSString *)note at:(NSDate *)date;
+- (NSDictionary *)grantEntryForBatch:(NSString *)batch customer:(NSString *)customer;
 @end

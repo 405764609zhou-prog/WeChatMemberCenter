@@ -107,6 +107,10 @@
 @property (nonatomic, strong) NSMutableArray<NSString *> *failures;
 @end
 
+@interface WXSettingsVC (MemberCenterSmokeDesign)
++ (UIViewController *)editorForTitle:(NSString *)title sections:(NSArray<NSString *> *)sections;
+@end
+
 static UIControl *FollowUpControlInView(UIView *view) {
     if ([view isKindOfClass:[UIControl class]] && [view.accessibilityLabel isEqualToString:@"今日跟进"]) {
         return (UIControl *)view;
@@ -954,8 +958,14 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                         [settings save];
                         [navigation popViewControllerAnimated:NO];
 
-                        NSIndexPath *copyIndex = [NSIndexPath indexPathForRow:7 inSection:0];
-                        [childTable.delegate tableView:childTable didSelectRowAtIndexPath:copyIndex];
+                        NSIndexPath *copyIndex = nil;
+                        for (NSInteger index = 0; index < [childTable numberOfRowsInSection:0]; index++) {
+                            NSIndexPath *candidate = [NSIndexPath indexPathForRow:index inSection:0];
+                            UITableViewCell *cell = [childTable.dataSource tableView:childTable cellForRowAtIndexPath:candidate];
+                            if ([cell.textLabel.text isEqualToString:@"占位符文案"]) { copyIndex = candidate; break; }
+                        }
+                        [self check:copyIndex != nil message:@"The placeholder editor entry was missing"];
+                        if (copyIndex) [childTable.delegate tableView:childTable didSelectRowAtIndexPath:copyIndex];
                         UITableViewController *copySettings = (UITableViewController *)navigation.topViewController;
                         [copySettings loadViewIfNeeded];
                         [self check:[copySettings.title isEqualToString:@"占位符文案"] &&
@@ -1673,10 +1683,32 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self verifyR2MainThreadNameHydrationWithStore:store completion:^{
         [self verifyR2PassWindowFocusExclusion:navigation completion:^{
             [self verifyR2MessageHookGuardsWithStore:store navigation:navigation completion:^{
-                [self verifyRepurchaseLedgerRoster:store navigation:navigation completion:^{ [self writeReport]; }];
+                [self verifyRepurchaseLedgerRoster:store navigation:navigation completion:^{
+                    UITableViewController *freight = [[NSClassFromString(@"WXFreightSettingsVC") alloc]
+                        initWithStyle:UITableViewStyleInsetGrouped];
+                    NSArray *pages = @[
+                        [WXSettingsVC managementPageForCustomers:YES],
+                        freight,
+                        [WXSettingsVC editorForTitle:@"客户通知" sections:@[@"客户通知", @"自定义展示"]],
+                        [WXSettingsVC editorForTitle:@"会员等级" sections:@[@"会员等级", @"数据概览"]]
+                    ];
+                    [self saveRedesignPreviews:pages index:0 navigation:navigation];
+                }];
             }];
         }];
     }];
+}
+
+- (void)saveRedesignPreviews:(NSArray<UIViewController *> *)pages index:(NSUInteger)index
+                 navigation:(UINavigationController *)navigation {
+    if (index == pages.count) { [self writeReport]; return; }
+    NSArray *names = @[@"16-customer-list", @"17-freight-settings", @"18-notice-settings", @"19-member-levels"];
+    [navigation setViewControllers:@[navigation.viewControllers.firstObject, pages[index]] animated:NO];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self.window layoutIfNeeded];
+        [self savePreview:names[index]];
+        [self saveRedesignPreviews:pages index:index + 1 navigation:navigation];
+    });
 }
 
 - (void)verifyRepurchaseLedgerRoster:(WXPointsStore *)store navigation:(UINavigationController *)navigation

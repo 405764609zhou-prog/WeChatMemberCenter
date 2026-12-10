@@ -11,6 +11,7 @@
 //   再决定是否调用原实现。
 //
 
+#import "WXMemberUI.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -116,7 +117,7 @@ static void WXShowText(NSString *title, NSString *text) {
         UIViewController *vc = [WXUIHelper topViewController];
         if (!vc) return;
         UIAlertController *ac =
-            [UIAlertController alertControllerWithTitle:title
+            [WXMemberUI alertControllerWithTitle:title
                                                 message:text
                                          preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"知道了"
@@ -289,7 +290,7 @@ static void WXFinishRecordNotice(NSString *wxid, NSString *raw, NSString *draft,
         NSString *message = receipt.length
             ? [NSString stringWithFormat:@"%@\n\n通知已生成。请复制后在对应客户的聊天中粘贴。", receipt]
             : @"通知已生成。请复制后在对应客户的聊天中粘贴。";
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:receiptTitle
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:receiptTitle
             message:message preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"复制通知" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *action) { [UIPasteboard generalPasteboard].string = draft; }]];
@@ -469,7 +470,7 @@ static void WXAskDuplicateThen(NSString *wxid, NSInteger delta, NSInteger meters
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *vc = [WXUIHelper topViewController];
         if (!vc) { WXShowText(@"请重新确认", @"检测到重复记账。回到客户会话后再试。"); return; }
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"重复操作提醒"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"重复操作提醒"
                                                                     message:[NSString stringWithFormat:
                                                                              @"同一客户短时间内重复登记积分 %+ld、拿货 %+ld 米。\n是否确认继续？",
                                                                              (long)delta, (long)meters]
@@ -520,7 +521,7 @@ static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxi
         WXPointsStore *ledger = WXPointsStore.sharedStore;
         NSString *customer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
         NSString *detail = [NSString stringWithFormat:@"%@\n%@", [ledger aliasForWxid:customer], text];
-        UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"确认运费操作"
+        UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"确认运费操作"
             message:detail preferredStyle:UIAlertControllerStyleAlert];
         [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [confirm addAction:[UIAlertAction actionWithTitle:@"确认记账" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -645,7 +646,7 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
         dispatch_async(dispatch_get_main_queue(), ^{
             NSString *message = [NSString stringWithFormat:@"推荐 %lu 人，每人 %lu 积分，共 %ld 积分。%@",
                 (unsigned long)count, (unsigned long)rate, (long)delta, preview ? @"当前为测试模式。" : @""];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认推荐奖励" message:message
+            UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"确认推荐奖励" message:message
                 preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
             [alert addAction:[UIAlertAction actionWithTitle:@"确认" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -1387,7 +1388,7 @@ __attribute__((constructor)) static void WXInit(void) {
             [msg appendString:@"\n已达最高会员等级"];
         }
 
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · %@", name, lvName]
+        UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:[NSString stringWithFormat:@"%@ · %@", name, lvName]
                                                                        message:msg
                                                                 preferredStyle:UIAlertControllerStyleActionSheet];
         NSString *pfx = cfg.prefix.length ? cfg.prefix : @"#";
@@ -1400,7 +1401,7 @@ __attribute__((constructor)) static void WXInit(void) {
                 @"兑换 ｜ %@兑换200\n"
                 @"运费 ｜ %@运费补贴+50 · %@运费查询",
                 pfx, pfx, pfx, pfx, pfx, pfx, pfx];
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷记账", name]
+            UIAlertController *ac = [WXMemberUI alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷记账", name]
                                                                         message:guide
                                                                  preferredStyle:UIAlertControllerStyleAlert];
             [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {

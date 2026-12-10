@@ -112,3 +112,12 @@ void WXUIStyleCell(UITableViewCell *cell) {
     cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
 }
+
+@implementation WXMemberUI
++ (UIAlertController *)alertControllerWithTitle:(NSString *)title message:(NSString *)message
+                                  preferredStyle:(UIAlertControllerStyle)style {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:style];
+    alert.view.tintColor = WXUIAccent();
+    return alert;
+}
+@end

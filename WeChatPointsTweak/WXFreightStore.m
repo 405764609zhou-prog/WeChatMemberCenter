@@ -180,6 +180,12 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     return summary;
 }
 
+- (NSDictionary *)grantEntryForBatch:(NSString *)batch customer:(NSString *)customer {
+    if (!batch.length || !customer.length) return nil;
+    NSString *operation = [NSString stringWithFormat:@"batch:%@:%@", batch, customer];
+    @synchronized (self) { return [self readState][@"operations"][operation]; }
+}
+
 - (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date {
     if (!customer.length) return @{};
     @synchronized (self) {

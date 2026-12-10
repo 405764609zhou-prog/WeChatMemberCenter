@@ -3,6 +3,7 @@
 //  WeChatPoints
 //
 
+#import "WXMemberUI.h"
 #import "WXPointsStore.h"
 #import "WXPluginBridge.h"
 #import "WXConfig.h"
@@ -245,7 +246,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         UIViewController *vc = [WXUIHelper topViewController];
                         if (vc) {
-                            UIAlertController *a = [UIAlertController alertControllerWithTitle:@"账本已从备份恢复"
+                            UIAlertController *a = [WXMemberUI alertControllerWithTitle:@"账本已从备份恢复"
                                 message:[NSString stringWithFormat:@"检测到主账本文件损坏，已自动从备份 %@ 恢复。", bakName]
                                 preferredStyle:UIAlertControllerStyleAlert];
                             [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];

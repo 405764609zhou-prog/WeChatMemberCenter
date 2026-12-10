@@ -1519,7 +1519,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
 
 - (void)showFollowUpEvidence {
     NSString *message = [NSString stringWithFormat:@"%@\n\n%@", self.customer.reason ?: @"", self.customer.basis ?: @""];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"判断依据"
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"判断依据"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
     WXRepPresentAlert(self, alert);
@@ -1538,7 +1538,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
 }
 
 - (void)onRename {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"给客户改个称呼"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"给客户改个称呼"
                                                                 message:@"只影响复购管家的显示，不改积分插件数据"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.text = self.customer.name; }];
@@ -1566,7 +1566,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
     formatter.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
     formatter.dateFormat = @"yyyy-MM-dd";
     formatter.lenient = NO;
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:latest ? @"更新跟进结果" : @"记录跟进结果"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:latest ? @"更新跟进结果" : @"记录跟进结果"
                                                                 message:@"结果可自填。预约日期可留空，填写时使用年-月-日。"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -1634,7 +1634,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
 }
 
 - (void)onCustom {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"这个客户单独设置"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"这个客户单独设置"
                                                                 message:@"只影响本插件的提醒判断，不改积分数据"
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
     [ac addAction:[UIAlertAction actionWithTitle:@"手动指定进货周期（天）"
@@ -1666,7 +1666,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
 
 - (void)askManualCycle {
     NSInteger minCycle = [WXRepCommon minCycleDays];
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"手动进货周期"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"手动进货周期"
                                                                 message:[NSString stringWithFormat:@"填这个客户大约多少天进一次货（%ld ～ 180 天），例如 30。填 0 恢复自动计算。", (long)minCycle]
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -2237,7 +2237,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
     if (ip.row >= (NSInteger)tpl.count) return;
     NSString *text = tpl[ip.row];
     if (!self.pickingDraft) {
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"话术操作"
+        UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"话术操作"
             message:text preferredStyle:UIAlertControllerStyleActionSheet];
         [sheet addAction:[UIAlertAction actionWithTitle:@"编辑这条话术" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *action) {
@@ -2442,7 +2442,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     if (ip.section == 0) return;
     NSDictionary *p = [self groupedPresets][ip.section - 1][ip.row];
     NSString *regURL = p[@"registerURL"] ?: @"";
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:p[@"name"]
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:p[@"name"]
         message:[NSString stringWithFormat:@"注册网址：\n%@\n\n%@", regURL, p[@"steps"]]
         preferredStyle:UIAlertControllerStyleActionSheet];
     [ac addAction:[UIAlertAction actionWithTitle:@"在浏览器打开注册页面" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -2601,7 +2601,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (ip.section == 0) {
         if (ip.row == 1 && self.registerURL.length) {
-            UIAlertController *reg = [UIAlertController alertControllerWithTitle:@"去官网注册并复制 API Key"
+            UIAlertController *reg = [WXMemberUI alertControllerWithTitle:@"去官网注册并复制 API Key"
                 message:self.registerURL preferredStyle:UIAlertControllerStyleActionSheet];
             [reg addAction:[UIAlertAction actionWithTitle:@"在浏览器打开注册页" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
                 WXRepOpenURLInSafari(self.registerURL);
@@ -2616,7 +2616,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             [self presentViewController:reg animated:YES completion:nil];
             return;
         }
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择平台预设"
+        UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"选择平台预设"
             message:@"选中后自动填入名称、Base URL 和推荐模型" preferredStyle:UIAlertControllerStyleActionSheet];
         for (NSDictionary *p in [WXRepAIService presetTemplates]) {
             NSString *title = [NSString stringWithFormat:@"[%@] %@（%@）", p[@"group"], p[@"name"], p[@"tag"]];
@@ -2642,7 +2642,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             WXRepToast(@"正在测试连通性…");
             [WXRepAIService testConnectionWithBaseURL:u key:k model:(self.modelField.text ?: @"")
                 completion:^(BOOL ok, NSString *message) {
-                UIAlertController *res = [UIAlertController alertControllerWithTitle:(ok ? @"连通性测试通过" : @"连通性测试失败")
+                UIAlertController *res = [WXMemberUI alertControllerWithTitle:(ok ? @"连通性测试通过" : @"连通性测试失败")
                     message:(ok ? [message stringByAppendingString:@"\n\n请点右上角「保存」让配置生效！"] : message)
                     preferredStyle:UIAlertControllerStyleAlert];
                 [res addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
@@ -2654,7 +2654,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
                 if (err) { WXRepToast(err); return; }
                 NSArray<NSString *> *sorted = [models sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
                 if (sorted.count <= 10) {
-                    UIAlertController *pick = [UIAlertController alertControllerWithTitle:@"选择模型"
+                    UIAlertController *pick = [WXMemberUI alertControllerWithTitle:@"选择模型"
                         message:@"选中后填入 Model 字段" preferredStyle:UIAlertControllerStyleActionSheet];
                     for (NSString *mid in sorted) {
                         [pick addAction:[UIAlertAction actionWithTitle:mid style:UIAlertActionStyleDefault
@@ -2665,7 +2665,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
                     pick.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
                     [self presentViewController:pick animated:YES completion:nil];
                 } else {
-                    UIAlertController *pick = [UIAlertController alertControllerWithTitle:@"已获取模型列表"
+                    UIAlertController *pick = [WXMemberUI alertControllerWithTitle:@"已获取模型列表"
                         message:[NSString stringWithFormat:@"共 %lu 个模型（展示前 10 个），若需其他模型请手动输入或复制名称。", (unsigned long)sorted.count]
                         preferredStyle:UIAlertControllerStyleActionSheet];
                     NSUInteger cap = MIN((NSUInteger)10, sorted.count);
@@ -2910,7 +2910,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     if (ip.section == 1) {
         NSArray *ms = [WXRepAIService models];
         if (!ms.count) { WXRepToast(@"请先新增一条配置"); return; }
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:(ip.row == 0 ? @"切换当前启用配置" : @"选择备用配置")
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:(ip.row == 0 ? @"切换当前启用配置" : @"选择备用配置")
             message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         for (NSInteger i = 0; i < (NSInteger)ms.count; i++) {
             NSString *nm = WXRepVCStr(WXRepVCDict(ms[i])[@"name"]);
@@ -3199,7 +3199,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 
 - (void)onAddPersona {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"新增自定义人设"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"新增自定义人设"
         message:@"先给这套人设起个名字，下一步填写说话风格与忌讳词"
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -3293,7 +3293,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         NSDictionary *p = custom[ip.row];
         NSString *name = WXRepVCStr(p[@"name"]);
         NSString *focus = WXRepVCStr(p[@"focus"]);
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         [sheet addAction:[UIAlertAction actionWithTitle:@"设为当前使用人设" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             [self activatePersonaName:name focus:focus];
         }]];
@@ -3334,7 +3334,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     NSDictionary *p = [self builtinPersonas][ip.row];
     NSString *name = WXRepVCStr(p[@"name"]);
     NSString *focus = WXRepVCStr(p[@"focus"]);
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     [sheet addAction:[UIAlertAction actionWithTitle:@"启用这套人设" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [self activatePersonaName:name focus:focus];
     }]];
@@ -3471,7 +3471,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         NSDictionary *site = sites[indexPath.row];
         NSString *name = WXRepVCStr(site[@"name"]);
         NSString *urlStr = WXRepVCStr(site[@"url"]);
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:name
+        UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:name
             message:urlStr preferredStyle:UIAlertControllerStyleActionSheet];
         [sheet addAction:[UIAlertAction actionWithTitle:@"设为默认 AI 网页" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             [WXRepCommon setDefaultAiWebSiteIndex:indexPath.row];
@@ -3559,7 +3559,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 - (void)editSiteAtIndex:(NSInteger)index {
     NSArray<NSDictionary *> *sites = [WXRepCommon aiWebSites];
     NSDictionary *existing = (index >= 0 && index < (NSInteger)sites.count) ? sites[index] : nil;
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:existing ? @"编辑 AI 网页" : @"添加自定义 AI 网页"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:existing ? @"编辑 AI 网页" : @"添加自定义 AI 网页"
         message:@"请输入名称和完整网址（以 https:// 开头）" preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.placeholder = @"名称（如：通义千问 / Claude）";
@@ -3662,7 +3662,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     if (!self.wxids.count || indexPath.row >= (NSInteger)self.wxids.count) return;
     NSString *wxid = self.wxids[indexPath.row];
     NSString *name = [WXRepCommon nameForHistoryWxid:wxid];
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"恢复跟进提醒"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"恢复跟进提醒"
         message:[NSString stringWithFormat:@"要取消「%@」的免打扰/延后设置吗？", name.length ? name : wxid]
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"立即恢复" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -3853,7 +3853,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     ];
     NSDictionary *store = [WXRepCommon readOwnStore];
     NSString *activeName = store[@"draftRole"] ?: roles[0][0];
-    UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"我的 AI 说话人设"
+    UIAlertController *picker = [WXMemberUI alertControllerWithTitle:@"我的 AI 说话人设"
         message:@"人设只决定“你是谁、怎么说话”；新客/临近/沉睡等阶段策略由系统自动匹配。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSArray *role in roles) {
@@ -4210,7 +4210,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         case 8: cur = [WXRepCommon sleepCooldownDays]; minVal = 3; maxVal = 60; isInt = YES; break;
         case 9: cur = [WXRepCommon redeemHintPoints]; minVal = 0; maxVal = 100000; isInt = YES; break;
     }
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:titles[ip.row]
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:titles[ip.row]
                                                                 message:notes[ip.row]
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -4241,7 +4241,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
 - (void)chooseSimpleAIService:(UITableView *)table {
     NSArray *models = [WXRepAIService models];
-    UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"AI 服务"
+    UIAlertController *choice = [WXMemberUI alertControllerWithTitle:@"AI 服务"
         message:@"支持标准 OpenAI 兼容协议（免费与付费大模型通用），可保存多套配置一键切换。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     [choice addAction:[UIAlertAction actionWithTitle:@"仅本地话术（不联网）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -4285,7 +4285,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         }
         NSString *savedURL = [WXRepAIService aiBackupBaseURL];
         NSString *savedKey = [WXRepAIService aiBackupKey];
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"备用转链接（地址 + Key）"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"备用转链接（地址 + Key）"
             message:@"主配置失败或 429 限流时使用。更换服务商时请重新填写 API Key。"
             preferredStyle:UIAlertControllerStyleAlert];
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -4320,7 +4320,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
     // section2（v1.4.0）：1=通道 2=口吻 3=预设；地址/Key/模型已并入「模型管理」页
     if (row == 1) {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"AI 通道"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"AI 通道"
             message:@"没配模型时选哪个都只会用本地话术，不影响记账"
             preferredStyle:UIAlertControllerStyleActionSheet];
         NSArray *names = @[@"仅本地模板（不联网）", @"OpenAI 兼容 API（免费 / 付费通用）"];
@@ -4338,7 +4338,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         return;
     }
     if (row == 2) {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"表达口吻"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"表达口吻"
             message:@"只影响生成话术的语气，也写进 AI 提示词"
             preferredStyle:UIAlertControllerStyleActionSheet];
         NSArray *tones = @[@"热情", @"稳重", @"简短"];
@@ -4351,7 +4351,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         return;
     }
     if (row == 3) {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"服务商预设"
+        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"服务商预设"
             message:@"选中后新建/更新主用模型的地址与模型名，Key 到模型管理里填"
             preferredStyle:UIAlertControllerStyleActionSheet];
         NSArray *names = [WXRepAIService presets];
@@ -4386,7 +4386,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         } else if (row == 3) {
             NSUInteger cnt = [WXRepCommon followHistory].count;
             if (cnt == 0) { WXRepToast(@"当前没有跟进记录"); return; }
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"清空全部跟进记录？"
+            UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"清空全部跟进记录？"
                 message:[NSString stringWithFormat:@"将删除全部 %lu 条本机跟进记录，操作不可撤销（不会影响客户账本、米数与积分）。", (unsigned long)cnt]
                 preferredStyle:UIAlertControllerStyleAlert];
             [ac addAction:[UIAlertAction actionWithTitle:@"确认清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
@@ -4402,7 +4402,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:ac animated:YES completion:nil];
         } else if (row == 4) {
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"悬浮球状态"
+            UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"悬浮球状态"
                                                                        message:[WXRepurchaseBall debugStatus]
                                                                 preferredStyle:UIAlertControllerStyleAlert];
             [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
@@ -4815,12 +4815,12 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     if (!name.length) name = [WXRepCommon nameForHistoryWxid:wxid];
     NSString *curResult = WXRepVCStr(record[@"result"]);
     NSString *curNote = WXRepVCStr(record[@"note"]);
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:
+    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:
         [NSString stringWithFormat:@"%@ · %@", name, WXRepHistoryStampText(stamp)]
         message:@"可修改本次跟进结果与备注，或删除误记记录"
         preferredStyle:UIAlertControllerStyleActionSheet];
     [sheet addAction:[UIAlertAction actionWithTitle:@"修改结果与备注" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        UIAlertController *ed = [UIAlertController alertControllerWithTitle:@"修改跟进记录"
+        UIAlertController *ed = [WXMemberUI alertControllerWithTitle:@"修改跟进记录"
             message:nil preferredStyle:UIAlertControllerStyleAlert];
         [ed addTextFieldWithConfigurationHandler:^(UITextField *tf) {
             tf.placeholder = @"跟进结果（如：已发消息 / 约下周补货）";

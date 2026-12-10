@@ -685,12 +685,6 @@ static NSString *WXNoticeCalendarDate(NSDate *exclusiveEnd) {
         }];
         [lines insertObject:@"伙伴推荐：{累计推荐人数} 人 [握手]" atIndex:position == NSNotFound ? lines.count : position + 1];
     }
-    NSUInteger afterReferral = [lines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
-        return [line containsString:@"{累计推荐人数}"];
-    }];
-    NSUInteger freightPosition = afterReferral == NSNotFound ? lines.count : afterReferral + 1;
-    if (![text containsString:@"{运费补贴余额}"]) [lines insertObject:@"运费补贴：{运费补贴余额} 元" atIndex:freightPosition++];
-    if (![text containsString:@"{运费有效期限}"]) [lines insertObject:@"有效期限：{运费有效期限}" atIndex:freightPosition];
     return [lines componentsJoinedByString:@"\n"];
 }
 
@@ -1151,6 +1145,21 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
         }];
         if (insert == NSNotFound) insert = sourceLines.count;
         [sourceLines insertObject:@"伙伴推荐：{累计推荐人数} 人 [握手]" atIndex:insert];
+    }
+    if (isAdd && (self.showFreightBalanceInNotice || self.showFreightExpiryInNotice)) {
+        NSUInteger anchor = [sourceLines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
+            return [line containsString:@"{累计推荐人数}"];
+        }];
+        if (anchor == NSNotFound) anchor = [sourceLines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
+            return [line containsString:@"{当前积分}"];
+        }];
+        NSUInteger index = anchor == NSNotFound ? sourceLines.count : anchor + 1;
+        if (self.showFreightBalanceInNotice && ![template containsString:@"{运费补贴余额}"]) {
+            [sourceLines insertObject:@"运费补贴：{运费补贴余额} 元" atIndex:index++];
+        }
+        if (self.showFreightExpiryInNotice && ![template containsString:@"{运费有效期限}"]) {
+            [sourceLines insertObject:@"有效期限：{运费有效期限}" atIndex:index];
+        }
     }
     for (NSString *line in sourceLines) {
         if (([line containsString:@"{运费补贴余额}"] && (!self.showFreightBalanceInNotice || !freight.count)) ||

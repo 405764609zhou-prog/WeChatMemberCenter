@@ -9,13 +9,15 @@ mkdir -p "$bundle"
 
 device="$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
-devices = [d for runtime, group in json.load(sys.stdin)["devices"].items()
+devices = [(runtime, d) for runtime, group in json.load(sys.stdin)["devices"].items()
            if "SimRuntime.iOS-" in runtime
            for d in group if d["name"].startswith("iPhone")]
-devices.sort(key=lambda d: ("iPhone SE" not in d["name"], d["state"] != "Booted"))
+devices.sort(key=lambda entry: ("iPhone SE" not in entry[1]["name"], entry[1]["state"] != "Booted"))
 if not devices:
     raise SystemExit("No available iPhone simulator")
-print(devices[0]["udid"])
+runtime, selected = devices[0]
+print(runtime.rsplit(".", 1)[-1], selected["name"], file=sys.stderr)
+print(selected["udid"])
 ')"
 xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log" 2>&1 &
 boot_pid=$!
@@ -71,6 +73,7 @@ for attempt in {1..25}; do
         cp "$container/Documents/"{09-follow-up-two-drafts,10-member-level-editor}.png "$RUNNER_TEMP/member-center-ui-preview/"
         cp "$container/Documents/"{11-shipping-import,12-repurchase-customer-list}.png "$RUNNER_TEMP/member-center-ui-preview/"
         cp "$container/Documents/13-notice-placeholder-copy.png" "$RUNNER_TEMP/member-center-ui-preview/"
+        cp "$container/Documents/"{14-workbench,15-member-ledger-dark,16-customer-list,17-freight-settings,18-notice-settings,19-member-levels}.png "$RUNNER_TEMP/member-center-ui-preview/"
         cat "$container/Documents/07-audit-results.txt"
         exit
     fi

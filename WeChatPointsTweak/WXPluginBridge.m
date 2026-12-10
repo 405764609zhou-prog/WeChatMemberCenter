@@ -5,6 +5,7 @@
 //  v0.14.0：插件扩展对接层实现。纯本地、只读快照，不碰记账内核。
 //
 
+#import "WXMemberUI.h"
 #import "WXPluginBridge.h"
 #import "WXPointsStore.h"
 #import "WXSettings.h"
@@ -213,7 +214,7 @@ static NSString *gBridgeLastBroadcast = nil;
                      info[@"detail"] ?: @"",
                      info[@"id"] ?: @"",
                      [self extensionsDirectory]];
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"扩展插件"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"扩展插件"
                                                                message:msg
                                                         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];

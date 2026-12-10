@@ -381,7 +381,7 @@ static void WXWorkbenchPlaceStack(UIStackView *stack, UIView *parent) {
     if (generation != self.previewGeneration) return;
     if (!self.viewIfLoaded.window || self.navigationController.topViewController != self) return;
     if (path.length == 0) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"无法导出"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"无法导出"
             message:error.localizedDescription ?: @"未生成商城榜单文件" preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -576,7 +576,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     if (!self.viewIfLoaded.window || self.navigationController.topViewController != self) return;
     NSUInteger count = [notification.userInfo[@"count"] unsignedIntegerValue];
     NSString *path = notification.userInfo[@"path"];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"同步积压已归档"
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"同步积压已归档"
         message:[NSString stringWithFormat:@"%lu 条超过 30 天未发出的旧同步记录已先归档到本地文件（数据未丢失）：\n%@",
                  (unsigned long)count, path.length ? path : @"归档文件未生成"]
         preferredStyle:UIAlertControllerStyleAlert];
@@ -755,7 +755,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 }
 
 - (void)syncScheduleMenuTapped {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"自动同步与全量校对"
+    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"自动同步与全量校对"
         message:@"开启后微信前台运行或切回前台时自动静默完成双向同步与全量校对，不影响聊天操作。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
@@ -780,7 +780,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 }
 
 - (void)pickAutoSyncInterval {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"自动双向同步频率"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"自动双向同步频率"
         message:@"微信前台时按此间隔静默上传记账并拉取商城兑换/调账。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray<NSNumber *> *opts = @[@0, @1, @5, @15, @30, @60];
@@ -803,7 +803,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 }
 
 - (void)pickAutoResyncInterval {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"定时全量校对周期"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"定时全量校对周期"
         message:@"定期把本地全部有效记账与云端校对一次，后端按记录去重，防止漏单。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray<NSNumber *> *opts = @[@0, @12, @24, @72, @168];
@@ -879,7 +879,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
         if (overLimitDropped > 0) {
             [parts addObject:[NSString stringWithFormat:@"另有 %lu 笔超限未同步，请分两笔记。", (unsigned long)overLimitDropped]];
         }
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:title
             message:[parts componentsJoinedByString:@"\n"] preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -890,7 +890,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 /// 全量重推：二次确认后把本地全部账本记录按 100 条一批重新推一遍
 ///（后端按 (record_id, kind) 去重；认领码与专链不走这条重推，各有补推通道）。
 - (void)resyncTapped {
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"全量重推"
+    UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"全量重推"
         message:@"把本地全部账本记录重新推给后端一遍（按 100 条一批，后端按记录去重，不会重复记账）。\n\n先推掉待补发的认领码 / 专链 / 积压事件，再重推全部记录。确定要重推吗？"
         preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -922,7 +922,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
                 NSString *title = error ? @"全量重推未完成" : @"全量重推完成";
                 NSString *message = [NSString stringWithFormat:@"共 %lu 条记录，成功 %lu 条，失败 %lu 条。失败的记录仍在本地账本里，可稍后再次重推。",
                     (unsigned long)total, (unsigned long)pushed, (unsigned long)failed];
-                UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                UIAlertController *alert = [WXMemberUI alertControllerWithTitle:title
                     message:message preferredStyle:UIAlertControllerStyleAlert];
                 [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
                 [self presentViewController:alert animated:YES completion:nil];
@@ -936,7 +936,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 - (void)pendingClaimTapped {
     NSArray *pending = [[WXPointsStore sharedStore] pendingClaimCodeWxids];
     if (pending.count == 0) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"待补发认领码"
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"待补发认领码"
             message:@"暂无待补发的认领码。入会弹窗超时未弹出的客户会出现在这里。"
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
@@ -944,7 +944,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
         return;
     }
     WXPointsStore *store = [WXPointsStore sharedStore];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"待补发认领码"
+    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"待补发认领码"
         message:@"选择一位客户，重新生成并显示认领码（与首次流程同一弹窗）。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSString *wxid in pending) {
@@ -971,7 +971,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 }
 
 - (void)promptForRepKeyThenSync:(BOOL)syncAfterSave {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置同步密钥"
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"设置同步密钥"
         message:@"请输入商城后端给本机分配的同步密钥，只保存在本机钥匙串中，不会上传或记录。"
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {

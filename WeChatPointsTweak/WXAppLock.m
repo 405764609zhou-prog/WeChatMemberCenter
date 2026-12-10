@@ -5,6 +5,7 @@
 //  自带 SHA256 实现，避免依赖 CommonCrypto 头文件（Linux 交叉编译更稳）。
 //
 
+#import "WXMemberUI.h"
 #import "WXAppLock.h"
 #import "WXConfig.h"
 #import "WXUIHelper.h"
@@ -323,7 +324,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
     UIViewController *host = [WXUIHelper topViewController];
     if (!host) { if (completion) completion(NO); return; }
 
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"管理密码"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"管理密码"
                                                                 message:@"请输入会员插件管理密码"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -343,7 +344,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
             if (completion) completion(YES);
         } else {
             // 密码错误：留在原地重试，提供取消入口
-            UIAlertController *err = [UIAlertController alertControllerWithTitle:@"密码错误"
+            UIAlertController *err = [WXMemberUI alertControllerWithTitle:@"密码错误"
                                                                         message:@"请重新输入"
                                                                  preferredStyle:UIAlertControllerStyleAlert];
             [err addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) {
@@ -371,7 +372,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
         });
         return;
     }
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"找回管理密码"
+    UIAlertController *menu = [WXMemberUI alertControllerWithTitle:@"找回管理密码"
                                                                   message:[NSString stringWithFormat:@"密码提示：%@", [self passwordHint]]
                                                            preferredStyle:UIAlertControllerStyleAlert];
     if (self.hasSecurityQuestion) {
@@ -385,7 +386,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
         }]];
     }
     [menu addAction:[UIAlertAction actionWithTitle:@"查看兜底方法" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        UIAlertController *tip = [UIAlertController alertControllerWithTitle:@"兜底方法"
+        UIAlertController *tip = [WXMemberUI alertControllerWithTitle:@"兜底方法"
                                                                     message:@"若密保和备用码都忘了，可在文件管理器中定位微信容器的 Library/WeChatPoints 目录，删除其中的 wxlock.plist 文件即可重置密码。\n\n（只清密码，积分数据不受影响）"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [tip addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
@@ -409,7 +410,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
         return;
     }
     if (!authorized) {
-        UIAlertController *err = [UIAlertController alertControllerWithTitle:@"验证失败"
+        UIAlertController *err = [WXMemberUI alertControllerWithTitle:@"验证失败"
                                                                     message:@"答案或备用码不正确"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [err addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
@@ -418,7 +419,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
         dispatch_async(dispatch_get_main_queue(), ^{ [host presentViewController:err animated:YES completion:nil]; });
         return;
     }
-    UIAlertController *set = [UIAlertController alertControllerWithTitle:@"设置新密码"
+    UIAlertController *set = [WXMemberUI alertControllerWithTitle:@"设置新密码"
                                                                  message:@"验证通过，请设置新密码（至少 4 位）"
                                                           preferredStyle:UIAlertControllerStyleAlert];
     [set addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.secureTextEntry = YES; tf.placeholder = @"新密码"; }];
@@ -431,7 +432,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
         NSString *p2 = set.textFields[1].text ?: @"";
         if (p1.length < 4 || ![p1 isEqualToString:p2]) {
             NSString *errMsg = p1.length < 4 ? @"新密码至少需要 4 位" : @"两次输入的新密码不一致";
-            UIAlertController *err = [UIAlertController alertControllerWithTitle:@"设置失败"
+            UIAlertController *err = [WXMemberUI alertControllerWithTitle:@"设置失败"
                                                                         message:errMsg
                                                                  preferredStyle:UIAlertControllerStyleAlert];
             [err addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) {
@@ -456,7 +457,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
         });
         return;
     }
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"密保验证"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"密保验证"
                                                                 message:[self securityQuestion]
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"密保答案"; }];
@@ -477,7 +478,7 @@ static NSString *WXNormalizeSecret(NSString *s) {
         });
         return;
     }
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"备用码验证"
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"备用码验证"
                                                                 message:@"请输入你保存的备用码"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"XXXX-XXXX-XXXX"; }];

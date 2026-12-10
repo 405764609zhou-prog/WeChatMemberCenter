@@ -3,6 +3,7 @@
 //  WeChatPoints
 //
 
+#import "WXMemberUI.h"
 #import "WXUIHelper.h"
 #import "WXConfig.h"
 #import "WXPointsStore.h"
@@ -12,7 +13,7 @@
 
 + (UIAlertController *)copyAlertWithTitle:(NSString *)title message:(NSString *)message
     copyText:(NSString *)copyText copyButtonTitle:(NSString *)copyButtonTitle {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:title message:message
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:copyButtonTitle ?: @"复制"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -71,7 +72,7 @@
                      [store pointsForWxid:customer] != 0 ||
                      [store provinceForWxid:customer].length > 0);
     if (!hasBasic) {
-        UIAlertController *warn = [UIAlertController alertControllerWithTitle:@"请先下单建档"
+        UIAlertController *warn = [WXMemberUI alertControllerWithTitle:@"请先下单建档"
             message:@"该客户暂无会员基本信息或下单记录，请先发送 #下单 指令完成建档后再生成会员专链。"
             preferredStyle:UIAlertControllerStyleAlert];
         [warn addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
@@ -92,7 +93,7 @@
         completion:^(NSString *link, NSError *error) {
         UIViewController *top = [self topViewController] ?: presenter;
         if (!link.length) {
-            UIAlertController *failure = [UIAlertController alertControllerWithTitle:@"专链获取失败"
+            UIAlertController *failure = [WXMemberUI alertControllerWithTitle:@"专链获取失败"
                 message:[NSString stringWithFormat:@"未能取到该客户的会员专链，请检查同步密钥与网络后重试。(%@)",
                          error.localizedDescription ?: @"未知错误"]
                 preferredStyle:UIAlertControllerStyleAlert];
@@ -112,7 +113,7 @@
 }
 
 + (UIAlertController *)queryResultAlertWithTitle:(NSString *)title message:(NSString *)message copyText:(NSString *)copyText {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
+    UIAlertController *alert = [WXMemberUI alertControllerWithTitle:title message:message
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"复制查询结果" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":copyText ?: @""}]
