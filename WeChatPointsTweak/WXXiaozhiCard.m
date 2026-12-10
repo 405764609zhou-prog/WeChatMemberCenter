@@ -60,6 +60,7 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 @property (nonatomic, strong) UILabel *heardLabel;
 @property (nonatomic, strong) UILabel *planLabel;
 @property (nonatomic, strong) UIButton *toggle;
+@property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *microphone;
 @property (nonatomic, strong) UIButton *confirm;
 @property (nonatomic, strong) UIStackView *body;
@@ -103,7 +104,7 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     self.layer.cornerRadius = 19;
     self.accessibilityIdentifier = @"xiaozhi.card";
 
-    UIColor *accent = UIColor.systemGreenColor;
+    UIColor *accent = [UIColor colorWithRed:0.14 green:0.52 blue:0.39 alpha:1];
     UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"waveform"]];
     icon.tintColor = accent;
     icon.contentMode = UIViewContentModeCenter;
@@ -114,9 +115,16 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     self.headerName = [self label:UIFontTextStyleHeadline color:UIColor.labelColor];
     self.headerName.text = [self assistantName];
     self.headerName.accessibilityTraits = UIAccessibilityTraitHeader;
+    [self.headerName setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     self.toggle = [self button:@"展开" image:@"chevron.down" action:@selector(toggleTapped)];
     self.toggle.accessibilityIdentifier = @"xiaozhi.toggle";
-    UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[icon, self.headerName, self.toggle]];
+    self.settingsButton = [self button:@"" image:@"gearshape" action:@selector(openSettings)];
+    self.settingsButton.accessibilityLabel = @"小智设置";
+    self.settingsButton.hidden = YES;
+    [self.settingsButton.widthAnchor constraintEqualToConstant:44].active = YES;
+    [self.toggle setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.toggle setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[icon, self.headerName, self.settingsButton, self.toggle]];
     top.spacing = 8;
     top.alignment = UIStackViewAlignmentCenter;
 
@@ -136,30 +144,30 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
     self.microphone.backgroundColor = [UIColor colorWithRed:0.08 green:0.36 blue:0.27 alpha:1];
     self.microphone.layer.cornerRadius = 11;
     self.microphone.contentEdgeInsets = UIEdgeInsetsMake(6, 13, 6, 13);
-    UIButton *settings = [self button:@"设置" image:@"gearshape" action:@selector(openSettings)];
-    UIStackView *bottom = [[UIStackView alloc] initWithArrangedSubviews:@[self.microphone, settings]];
     self.wakeButton = [self button:@"语音唤醒" image:@"waveform" action:@selector(wakeTapped)];
-    bottom.spacing = 7;
-    bottom.alignment = UIStackViewAlignmentCenter;
-    bottom.distribution = UIStackViewDistributionFillEqually;
+    [self.wakeButton setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    self.wakeButton.contentEdgeInsets = UIEdgeInsetsMake(4, 8, 4, 0);
+    UIStackView *bottom = [[UIStackView alloc] initWithArrangedSubviews:@[self.microphone, self.wakeButton]];
+    bottom.spacing = 10;
+    bottom.alignment = UIStackViewAlignmentFill;
     self.confirm = [self button:@"查看待确认安排" image:@"calendar" action:@selector(confirmSchedule)];
     self.confirm.hidden = YES;
     self.body = [[UIStackView alloc] initWithArrangedSubviews:@[self.status, self.heardLabel, self.replyLabel,
-        self.planLabel, self.confirm, bottom, self.wakeButton]];
+        self.planLabel, self.confirm, bottom]];
     self.body.axis = UILayoutConstraintAxisVertical;
     self.body.spacing = 8;
     self.body.hidden = YES;
     self.body.accessibilityIdentifier = @"xiaozhi.body";
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[top, self.body]];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 8;
+    stack.spacing = 10;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:13],
-        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-13],
-        [stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:7],
-        [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-7]
+        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
+        [stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:9],
+        [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-9]
     ]];
     self.session = [WXXiaozhiSession new];
     __weak typeof(self) weakSelf = self;
@@ -224,6 +232,7 @@ static BOOL WXSaveVoiceToken(NSString *address, NSString *token) {
 
 - (void)setExpanded:(BOOL)expanded {
     self.body.hidden = !expanded;
+    self.settingsButton.hidden = !expanded;
     [self.toggle setTitle:expanded ? @"收起" : @"展开" forState:UIControlStateNormal];
     [self.toggle setImage:[UIImage systemImageNamed:expanded ? @"chevron.up" : @"chevron.down"] forState:UIControlStateNormal];
     self.toggle.accessibilityLabel = [NSString stringWithFormat:@"%@%@", expanded ? @"收起" : @"展开", [self assistantName]];
