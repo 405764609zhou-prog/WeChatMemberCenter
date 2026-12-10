@@ -111,6 +111,17 @@
 + (UIViewController *)editorForTitle:(NSString *)title sections:(NSArray<NSString *> *)sections;
 @end
 
+static NSIndexPath *SmokeRowWithTitle(UITableView *table, NSString *title) {
+    for (NSInteger section = 0; section < table.numberOfSections; section++) {
+        for (NSInteger row = 0; row < [table numberOfRowsInSection:section]; row++) {
+            NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:section];
+            UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:path];
+            if ([cell.textLabel.text isEqualToString:title]) return path;
+        }
+    }
+    return nil;
+}
+
 static UIControl *FollowUpControlInView(UIView *view) {
     if ([view isKindOfClass:[UIControl class]] && [view.accessibilityLabel isEqualToString:@"今日跟进"]) {
         return (UIControl *)view;
@@ -407,7 +418,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         [[[freight summaryForCustomer:customer at:expiry] objectForKey:@"balance"] integerValue] == 800 &&
         [[[freight summaryForCustomer:second at:expiry] objectForKey:@"balance"] integerValue] == 500
         message:@"Batch grant did not deduplicate customers or preserve balances after retry"];
-    UITableViewController *management = [[NSClassFromString(@"WXFreightSettingsVC") alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    UITableViewController *management = [(UITableViewController *)[NSClassFromString(@"WXFreightSettingsVC") alloc]
+        initWithStyle:UITableViewStyleInsetGrouped];
     [management loadViewIfNeeded];
     UITableViewCell *all = [management.tableView.dataSource tableView:management.tableView
         cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
@@ -936,13 +948,16 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                     destination.title ?: @"missing", opened ? @"opened" : @"failed"];
                 if ([destination.title isEqualToString:@"客户通知"]) {
                     [UIView performWithoutAnimation:^{
-                        NSIndexPath *queryIndex = [NSIndexPath indexPathForRow:10 inSection:0];
-                        UITableViewCell *queryCell = [childTable.dataSource tableView:childTable cellForRowAtIndexPath:queryIndex];
+                        NSIndexPath *queryIndex = SmokeRowWithTitle(childTable, @"客户查询回复");
+                        UITableViewCell *queryCell = queryIndex
+                            ? [childTable.dataSource tableView:childTable cellForRowAtIndexPath:queryIndex] : nil;
                         [self check:[queryCell.textLabel.text isEqualToString:@"客户查询回复"] &&
                             [queryCell.detailTextLabel.text containsString:@"自动发送已暂停"] &&
                             !queryCell.accessoryView
                             message:@"Customer notifications still exposed the paused automatic sending"];
-                        NSIndexPath *salutationIndex = [NSIndexPath indexPathForRow:3 inSection:0];
+                        NSIndexPath *salutationIndex = SmokeRowWithTitle(childTable, @"客户称呼方式");
+                        [self check:salutationIndex != nil message:@"The salutation settings entry was missing"];
+                        if (!salutationIndex) return;
                         [childTable.delegate tableView:childTable didSelectRowAtIndexPath:salutationIndex];
                         UITableViewController *salutation = (UITableViewController *)navigation.topViewController;
                         [salutation loadViewIfNeeded];
@@ -958,14 +973,10 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                         [settings save];
                         [navigation popViewControllerAnimated:NO];
 
-                        NSIndexPath *copyIndex = nil;
-                        for (NSInteger index = 0; index < [childTable numberOfRowsInSection:0]; index++) {
-                            NSIndexPath *candidate = [NSIndexPath indexPathForRow:index inSection:0];
-                            UITableViewCell *cell = [childTable.dataSource tableView:childTable cellForRowAtIndexPath:candidate];
-                            if ([cell.textLabel.text isEqualToString:@"占位符文案"]) { copyIndex = candidate; break; }
-                        }
+                        NSIndexPath *copyIndex = SmokeRowWithTitle(childTable, @"占位符文案");
                         [self check:copyIndex != nil message:@"The placeholder editor entry was missing"];
-                        if (copyIndex) [childTable.delegate tableView:childTable didSelectRowAtIndexPath:copyIndex];
+                        if (!copyIndex) return;
+                        [childTable.delegate tableView:childTable didSelectRowAtIndexPath:copyIndex];
                         UITableViewController *copySettings = (UITableViewController *)navigation.topViewController;
                         [copySettings loadViewIfNeeded];
                         [self check:[copySettings.title isEqualToString:@"占位符文案"] &&
@@ -1684,7 +1695,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
         [self verifyR2PassWindowFocusExclusion:navigation completion:^{
             [self verifyR2MessageHookGuardsWithStore:store navigation:navigation completion:^{
                 [self verifyRepurchaseLedgerRoster:store navigation:navigation completion:^{
-                    UITableViewController *freight = [[NSClassFromString(@"WXFreightSettingsVC") alloc]
+                    UITableViewController *freight = [(UITableViewController *)[NSClassFromString(@"WXFreightSettingsVC") alloc]
                         initWithStyle:UITableViewStyleInsetGrouped];
                     NSArray *pages = @[
                         [WXSettingsVC managementPageForCustomers:YES],
