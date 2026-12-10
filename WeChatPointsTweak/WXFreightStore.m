@@ -123,6 +123,63 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     return changed;
 }
 
+- (NSDictionary *)recordGrant:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer
+                      account:(NSMutableDictionary *)account expiresAt:(NSDate *)expiresAt source:(NSString *)source
+                         note:(NSString *)note operation:(NSString *)operation batch:(NSString *)batch at:(NSDate *)date {
+    NSMutableDictionary *entry = [[self entry:kind cents:cents customer:customer before:[self balance:account]
+        date:date source:source note:note operation:operation batch:batch validUntil:expiresAt] mutableCopy];
+    NSMutableDictionary *lot = [@{@"id":operation, @"remaining":@(cents), @"grantedAt":date} mutableCopy];
+    if (expiresAt) lot[@"expiresAt"] = expiresAt;
+    entry[@"grantedAt"] = date;
+    [account[@"lots"] addObject:lot];
+    [account[@"ledger"] addObject:entry];
+    return entry;
+}
+
+- (NSDictionary *)grantBatch:(NSString *)batch customers:(NSArray<NSString *> *)customers
+                       cents:(NSInteger)cents expiresAt:(NSDate *)expiresAt note:(NSString *)note at:(NSDate *)date {
+    NSArray *unique = [NSOrderedSet orderedSetWithArray:customers].array;
+    if (!batch.length || !unique.count || cents <= 0 || unique.count > (NSUInteger)(NSIntegerMax / cents)) {
+        return @{@"error":@"没有可发放的客户，或金额无效。"};
+    }
+    NSDictionary *summary;
+    @synchronized (self) {
+        NSMutableDictionary *state = [self readState];
+        if (!state) return @{@"error":@"无法读取本机运费账户。"};
+        NSMutableDictionary *batches = state[@"batches"];
+        if (!batches) state[@"batches"] = batches = [NSMutableDictionary dictionary];
+        NSDictionary *prior = batches[batch];
+        if (prior) {
+            if (![prior[@"customers"] isEqual:unique] || ![prior[@"perCustomer"] isEqual:@(cents)] ||
+                ![(prior[@"expiresAt"] ?: NSNull.null) isEqual:(expiresAt ?: NSNull.null)] ||
+                ![prior[@"note"] isEqual:(note ?: @"")]) return @{@"error":@"这个批次已用于另一项发放。"};
+            return prior;
+        }
+        if (expiresAt && [expiresAt compare:date] != NSOrderedDescending) return @{@"error":@"所选有效期已经结束。"};
+        NSMutableDictionary *operations = state[@"operations"];
+        for (NSString *customer in unique) {
+            if (!customer.length) return @{@"error":@"存在无效客户编号，本批未入账。"};
+            NSString *operation = [NSString stringWithFormat:@"batch:%@:%@", batch, customer];
+            if (operations[operation]) return @{@"error":@"发现重复的流水编号，本批未入账。"};
+            NSMutableDictionary *account = [self accountForCustomer:customer state:state];
+            [self expireForCustomer:customer account:account at:date];
+            if ([self balance:account] > NSIntegerMax - cents) return @{@"error":@"有客户余额超出上限，本批未入账。"};
+            operations[operation] = [self recordGrant:@"grant" cents:cents customer:customer account:account expiresAt:expiresAt
+                source:@"batch_grant" note:note operation:operation batch:batch at:date];
+        }
+        NSMutableDictionary *record = [@{@"customers":unique, @"perCustomer":@(cents), @"total":@(cents * (NSInteger)unique.count),
+            @"success":@(unique.count), @"skipped":@(customers.count - unique.count), @"failed":@0, @"note":note ?: @""} mutableCopy];
+        if (expiresAt) record[@"expiresAt"] = expiresAt;
+        batches[batch] = record;
+        if (![self saveState:state]) return @{@"error":@"保存失败，本批未入账。"};
+        summary = record;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:nil];
+    });
+    return summary;
+}
+
 - (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date {
     if (!customer.length) return @{};
     @synchronized (self) {
@@ -176,18 +233,18 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
         NSMutableDictionary *account = [self accountForCustomer:customer state:state];
         BOOL expired = [self expireForCustomer:customer account:account at:date];
         NSInteger before = [self balance:account];
+        if (adds && before > NSIntegerMax - cents) return @{@"error":@"补贴余额超出上限。"};
         if (!adds && before < cents) {
             if (expired && ![self saveState:state]) return @{@"error":@"无法保存到期流水。"};
             return @{@"error":@"运费补贴余额不足。"};
         }
-        NSMutableDictionary *entry = [[self entry:kind cents:cents customer:customer before:before date:date source:source
-            note:note operation:operation batch:batch validUntil:adds ? expiresAt : nil] mutableCopy];
+        NSDictionary *entry;
         if (adds) {
-            NSMutableDictionary *lot = [@{@"id":operation, @"remaining":@(cents), @"grantedAt":date} mutableCopy];
-            if (expiresAt) lot[@"expiresAt"] = expiresAt;
-            entry[@"grantedAt"] = date;
-            [account[@"lots"] addObject:lot];
+            entry = [self recordGrant:kind cents:cents customer:customer account:account expiresAt:expiresAt
+                source:source note:note operation:operation batch:batch at:date];
         } else {
+            NSMutableDictionary *debit = [[self entry:kind cents:cents customer:customer before:before date:date source:source
+                note:note operation:operation batch:batch validUntil:nil] mutableCopy];
             NSArray *ordered = [account[@"lots"] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
                 NSDate *aEnd = a[@"expiresAt"] ?: NSDate.distantFuture;
                 NSDate *bEnd = b[@"expiresAt"] ?: NSDate.distantFuture;
@@ -207,9 +264,10 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
                 left -= used;
                 if (!left) break;
             }
-            entry[@"allocations"] = allocations;
+            debit[@"allocations"] = allocations;
+            [account[@"ledger"] addObject:debit];
+            entry = debit;
         }
-        [account[@"ledger"] addObject:entry];
         state[@"operations"][operation] = entry;
         if (![self saveState:state]) return @{@"error":@"保存失败，操作未入账。"};
         result = @{@"entry":entry, @"duplicate":@NO};

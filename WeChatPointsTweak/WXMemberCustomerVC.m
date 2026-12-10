@@ -534,7 +534,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
 - (void)updateHeaderWithLevel:(NSString *)level points:(NSInteger)points meters:(NSInteger)meters
                   redemptions:(NSUInteger)redemptions referrals:(NSUInteger)referrals
-                     customer:(WXRepCustomer *)repCustomer {
+                     customer:(WXRepCustomer *)repCustomer freight:(NSDictionary *)freight {
     UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(320, self.view.bounds.size.width), 286)];
     UIView *card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
@@ -702,7 +702,26 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     progBox.axis = UILayoutConstraintAxisVertical;
     progBox.spacing = 5;
 
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, row1, row2, progBox]];
+    UILabel *freightTitle = [UILabel new];
+    freightTitle.text = @"运费补贴余额";
+    freightTitle.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    freightTitle.adjustsFontForContentSizeCategory = YES;
+    freightTitle.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.84];
+    UILabel *freightAmount = [UILabel new];
+    freightAmount.accessibilityIdentifier = @"customer-header-freight-balance";
+    freightAmount.text = freight.count
+        ? [NSString stringWithFormat:@"%@ 元", [WXFreightStore amountFromCents:[freight[@"balance"] integerValue]]]
+        : @"暂不可读";
+    freightAmount.textColor = UIColor.whiteColor;
+    freightAmount.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    freightAmount.adjustsFontForContentSizeCategory = YES;
+    freightAmount.textAlignment = NSTextAlignmentRight;
+    [freightAmount setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    freightTitle.numberOfLines = 0;
+    UIStackView *freightRow = [[UIStackView alloc] initWithArrangedSubviews:@[freightTitle, freightAmount]];
+    freightRow.alignment = UIStackViewAlignmentCenter;
+    freightRow.spacing = 12;
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, row1, row2, freightRow, progBox]];
     content.translatesAutoresizingMaskIntoConstraints = NO;
     content.axis = UILayoutConstraintAxisVertical;
     content.spacing = 12;
@@ -734,6 +753,11 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         [quickBar.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:12],
         [quickBar.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-6],
     ]];
+    CGRect frame = wrapper.frame;
+    CGSize fit = [wrapper systemLayoutSizeFittingSize:CGSizeMake(CGRectGetWidth(frame), UILayoutFittingCompressedSize.height)
+        withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    frame.size.height = MAX(frame.size.height, ceil(fit.height));
+    wrapper.frame = frame;
     self.tableView.tableHeaderView = wrapper;
 }
 
@@ -796,7 +820,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     NSString *level = [[WXSettings shared] levelForMeters:meters][@"name"] ?: @"未分级";
     NSUInteger redemptions = [store redemptionCountForWxid:self.wxid];
     NSUInteger referrals = [store referralCountForWxid:self.wxid];
-    [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions referrals:referrals customer:customer];
+    NSDictionary *freight = [[WXFreightStore shared] summaryForCustomer:self.wxid at:NSDate.date];
+    [self updateHeaderWithLevel:level points:points meters:meters redemptions:redemptions referrals:referrals customer:customer freight:freight];
 
     // 会员账本与流水：权限 + 推荐 + 默认折叠的「客户积分流水」入口（点击展开/收起）
     NSMutableArray *ledger = [NSMutableArray array];
@@ -875,7 +900,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         @[@"customer-tags", @"常拿面料 / 偏好标签",
             tags.length ? tags : @"点击记录常拿品名或偏好（自动带入 AI 提示词）"]
     ];
-    self.sections = @[delivery, ledger, history, [self freightRows]];
+    self.sections = @[delivery, ledger, history, [self freightRowsForAccount:freight]];
     [self.tableView reloadData];
     [self refreshCloudMonthRank];
 }
@@ -886,8 +911,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     return @[@"收货与偏好", @"会员账本与流水", @"跟进历史（点击可编辑）", @"运费补贴账户"][section];
 }
 
-- (NSArray *)freightRows {
-    NSDictionary *account = [[WXFreightStore shared] summaryForCustomer:self.wxid at:NSDate.date];
+- (NSArray *)freightRowsForAccount:(NSDictionary *)account {
     if (!account.count) return @[@[@"", @"暂时无法读取运费账户", @"返回后重新打开可重试"]];
     NSString *(^yuan)(NSString *) = ^NSString *(NSString *key) {
         return [WXFreightStore amountFromCents:[account[key] integerValue]];

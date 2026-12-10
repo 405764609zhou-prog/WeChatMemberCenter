@@ -363,6 +363,22 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     [self check:[afterExpiry[@"balance"] integerValue] == 300 && [afterExpiry[@"expired"] integerValue] == 300 &&
         [afterExpiry[@"ledger"] count] == 4 && [again[@"ledger"] count] == 4
         message:@"Freight expiration is missing or repeated"];
+    NSString *second = NSUUID.UUID.UUIDString;
+    NSString *batch = NSUUID.UUID.UUIDString;
+    NSArray *customers = @[customer, second, customer];
+    NSDictionary *firstGrant = [freight grantBatch:batch customers:customers cents:500 expiresAt:nil note:@"测试批次" at:expiry];
+    NSDictionary *retried = [freight grantBatch:batch customers:customers cents:500 expiresAt:nil note:@"测试批次" at:expiry];
+    [self check:[firstGrant[@"success"] integerValue] == 2 && [firstGrant[@"skipped"] integerValue] == 1 &&
+        [firstGrant[@"total"] integerValue] == 1000 && [firstGrant isEqual:retried] &&
+        [[[freight summaryForCustomer:customer at:expiry] objectForKey:@"balance"] integerValue] == 800 &&
+        [[[freight summaryForCustomer:second at:expiry] objectForKey:@"balance"] integerValue] == 500
+        message:@"Batch grant did not deduplicate customers or preserve balances after retry"];
+    UITableViewController *management = [[NSClassFromString(@"WXFreightSettingsVC") alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    [management loadViewIfNeeded];
+    UITableViewCell *all = [management.tableView.dataSource tableView:management.tableView
+        cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    [self check:[all.accessibilityIdentifier isEqualToString:@"freight-grant-all"]
+        message:@"The bulk grant entry was missing from freight management"];
 }
 
 - (void)verifyReturnWeekWithSettings:(WXSettings *)settings store:(WXPointsStore *)store {
@@ -537,13 +553,17 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                 message:@"Customer detail did not display the local zero freight balance"];
             NSMutableArray<UILabel *> *customerLabels = [NSMutableArray array];
             CollectLabelsInView(detail.tableView.tableHeaderView, customerLabels);
-            BOOL hasCloudRank = NO, hasLocalTotalRank = NO;
+            BOOL hasCloudRank = NO, hasLocalTotalRank = NO, hasFreightBalance = NO;
             for (UILabel *label in customerLabels) {
                 if ([label.accessibilityIdentifier isEqualToString:@"customer-cloud-month-rank"]) hasCloudRank = YES;
                 if ([label.text hasPrefix:@"总榜第"]) hasLocalTotalRank = YES;
+                if ([label.accessibilityIdentifier isEqualToString:@"customer-header-freight-balance"]) {
+                    hasFreightBalance = [label.text isEqualToString:@"0.00 元"];
+                }
             }
             [self check:hasCloudRank && !hasLocalTotalRank
                 message:@"Customer detail must use the cloud month rank badge without falling back to the local lifetime rank"];
+            [self check:hasFreightBalance message:@"The green customer card did not display the freight balance"];
             [self savePreview:@"05-member-ledger"];
             UIPasteboard.generalPasteboard.string = @"拿货 #加10";
             [UIView performWithoutAnimation:^{

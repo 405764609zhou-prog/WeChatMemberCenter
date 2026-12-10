@@ -1303,21 +1303,28 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     self.title = @"运费补贴管理";
 }
 
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 2; }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    if (indexPath.row == 0) {
+        cell.accessibilityIdentifier = @"freight-grant-all";
+        cell.textLabel.text = @"批量发放给全部客户";
+        cell.detailTextLabel.text = @"核对人数和总金额后确认";
+        return cell;
+    }
     cell.textLabel.text = @"默认有效期";
     NSDate *expiry = [WXFreightStore defaultExpirationFromDate:NSDate.date];
     cell.detailTextLabel.text = expiry
         ? [NSString stringWithFormat:@"%@ 到期", [WXRepCommon formatDate:[expiry dateByAddingTimeInterval:-1]]]
         : @"永久有效";
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.row == 0) { [self enterBatchGrant]; return; }
     UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"默认有效期"
         message:@"用于新发放和手动退回的补贴。" preferredStyle:UIAlertControllerStyleAlert];
     NSArray *labels = @[@"永久有效", @"本月底到期", @"下月底到期", @"自定义到期日期"];
@@ -1335,6 +1342,73 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     }
     [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:choice animated:YES completion:nil];
+}
+
+- (void)showFreightMessage:(NSString *)message title:(NSString *)title {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)enterBatchGrant {
+    if ([WXSettings shared].testMode) {
+        [self showFreightMessage:@"当前处于测试模式，真实运费账户未写入。" title:@"暂不能批量发放"];
+        return;
+    }
+    NSArray *customers = [WXPointsStore.sharedStore allWxidsSortedByPoints];
+    if (!customers.count) {
+        [self showFreightMessage:@"本机账本暂无客户。" title:@"没有可发放的客户"];
+        return;
+    }
+    UIAlertController *input = [UIAlertController alertControllerWithTitle:@"批量发放运费补贴"
+        message:[NSString stringWithFormat:@"全部本机客户 · %lu 人", (unsigned long)customers.count]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"每位客户补贴（元）";
+        field.keyboardType = UIKeyboardTypeDecimalPad;
+    }];
+    [input addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = @"备注（选填）"; }];
+    [input addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [input addAction:[UIAlertAction actionWithTitle:@"核对本批" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSInteger cents = [WXFreightStore centsFromAmount:input.textFields.firstObject.text];
+        NSString *note = input.textFields.lastObject.text ?: @"";
+        dispatch_async(dispatch_get_main_queue(), ^{ [self confirmBatchFor:customers cents:cents note:note]; });
+    }]];
+    [self presentViewController:input animated:YES completion:nil];
+}
+
+- (void)confirmBatchFor:(NSArray<NSString *> *)customers cents:(NSInteger)cents note:(NSString *)note {
+    if (cents <= 0 || customers.count > (NSUInteger)(NSIntegerMax / cents)) {
+        [self showFreightMessage:@"请输入大于零的金额，最多两位小数。" title:@"金额无效"];
+        return;
+    }
+    NSDate *expiry = [WXFreightStore defaultExpirationFromDate:NSDate.date];
+    NSString *time = expiry ? [WXRepCommon formatDate:[expiry dateByAddingTimeInterval:-1]] : @"永久有效";
+    NSString *total = [WXFreightStore amountFromCents:cents * (NSInteger)customers.count];
+    NSString *message = [NSString stringWithFormat:@"发放范围：全部本机客户\n客户人数：%lu\n每人金额：%@ 元\n预计总额：%@ 元\n有效期限：%@%@%@",
+        (unsigned long)customers.count, [WXFreightStore amountFromCents:cents], total, time, note.length ? @"\n备注：" : @"", note];
+    NSString *batch = NSUUID.UUID.UUIDString;
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"确认批量发放"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"确认发放" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if ([WXSettings shared].testMode ||
+            ![[NSSet setWithArray:customers] isEqualToSet:[NSSet setWithArray:[WXPointsStore.sharedStore allWxidsSortedByPoints]]]) {
+            [self showFreightMessage:@"客户范围或记账模式有变化，请重新核对。" title:@"本批未入账"];
+            return;
+        }
+        NSDictionary *result = [[WXFreightStore shared] grantBatch:batch customers:customers cents:cents
+            expiresAt:expiry note:note at:NSDate.date];
+        if (result[@"error"]) {
+            [self showFreightMessage:result[@"error"] title:@"发放未完成"];
+            return;
+        }
+        NSString *summary = [NSString stringWithFormat:@"成功 %@ 人 · 失败 %@ 人 · 跳过 %@ 人\n实际发放 %@ 元",
+            result[@"success"], result[@"failed"], result[@"skipped"],
+            [WXFreightStore amountFromCents:[result[@"total"] integerValue]]];
+        [self showFreightMessage:summary title:@"批量发放完成"];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)editExpirationDay {
