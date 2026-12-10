@@ -11,6 +11,8 @@ static NSString *WXNoticeLineWithCustomTitle(NSString *line, NSDictionary *value
 #import "WXConfig.h"
 #import "WXPointsStore.h"
 #import "WXContactHelper.h"
+#import "../Repurchase/WXRepurchaseCommon.h"
+#import "../Repurchase/WXRepurchaseEngine.h"
 
 static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLevels";
 
@@ -23,7 +25,10 @@ static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLe
 + (instancetype)shared {
     static WXSettings *inst;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ inst = [[self alloc] init]; });
+    dispatch_once(&once, ^{
+        inst = [[self alloc] init];
+        [WXRepCommon setLevelsReader:^NSArray *{ return [inst.levels copy]; }];
+    });
     return inst;
 }
 
@@ -569,6 +574,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     if ([self save]) {
         [NSUserDefaults.standardUserDefaults setObject:sorted forKey:WXMemberLevelsBackupKey];
         [self.lock unlock];
+        [WXRepurchaseEngine invalidate];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"WXMemberLevelsDidChange" object:nil];
         return YES;
     }

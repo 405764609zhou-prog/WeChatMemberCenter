@@ -7,6 +7,7 @@ FOUNDATION_EXPORT NSString * const WXFreightDidChangeNotification;
 + (NSInteger)centsFromAmount:(NSString *)amount;
 + (NSString *)amountFromCents:(NSInteger)cents;
 + (NSDate *)expirationFromDate:(NSDate *)date preset:(NSString *)preset customDay:(NSDate *)customDay;
++ (NSDate *)defaultExpirationFromDate:(NSDate *)date;
 - (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date;
 - (NSDictionary *)apply:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer
                expiresAt:(NSDate *)expiresAt source:(NSString *)source note:(NSString *)note

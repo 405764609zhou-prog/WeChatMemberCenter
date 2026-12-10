@@ -75,6 +75,8 @@ typedef NS_ENUM(NSInteger, WXRepScene) {
 
 /// 集成版读取会员账本的不可变快照，独立运行时读取已落盘的账本。
 + (void)setLedgerReader:(NSDictionary *(^)(void))reader version:(NSUInteger (^)(void))version;
++ (void)setLevelsReader:(NSArray *(^)(void))reader;
++ (NSArray *)readMemberLevels;
 + (NSDictionary *)readMainDatabase;
 + (NSUInteger)mainDataVersion;
 + (NSUInteger)ownDataVersion;

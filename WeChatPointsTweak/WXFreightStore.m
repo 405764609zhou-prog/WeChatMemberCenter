@@ -36,10 +36,22 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     if ([preset isEqualToString:@"custom"] && customDay) {
         return [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:customDay] options:0];
     }
-    NSDateInterval *month = [calendar dateIntervalOfUnit:NSCalendarUnitMonth forDate:date];
-    if ([preset isEqualToString:@"month"]) return month.endDate;
-    if ([preset isEqualToString:@"nextMonth"]) return [calendar dateByAddingUnit:NSCalendarUnitMonth value:1 toDate:month.endDate options:0];
+    NSDate *monthStart;
+    if (![calendar rangeOfUnit:NSCalendarUnitMonth startDate:&monthStart interval:NULL forDate:date]) return nil;
+    if ([preset isEqualToString:@"month"]) {
+        return [calendar dateByAddingUnit:NSCalendarUnitMonth value:1 toDate:monthStart options:0];
+    }
+    if ([preset isEqualToString:@"nextMonth"]) {
+        return [calendar dateByAddingUnit:NSCalendarUnitMonth value:2 toDate:monthStart options:0];
+    }
     return nil;
+}
+
++ (NSDate *)defaultExpirationFromDate:(NSDate *)date {
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    NSString *preset = [settings stringForKey:@"WXFreightDefaultExpiration"] ?: @"permanent";
+    id stored = [settings objectForKey:@"WXFreightDefaultCustomDay"];
+    return [self expirationFromDate:date preset:preset customDay:[stored isKindOfClass:NSDate.class] ? stored : nil];
 }
 
 - (NSMutableDictionary *)readState {

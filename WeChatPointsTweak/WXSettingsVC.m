@@ -8,6 +8,7 @@
 #import "WXMemberCommand.h"
 #import "WXPointsStore.h"
 #import "WXAppLock.h"
+#import "WXFreightStore.h"
 #import "WXPluginRegister.h"
 #import "WXConfig.h"
 #import "WXSyncService.h"
@@ -1291,6 +1292,80 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 + (UIViewController *)editorForTitle:(NSString *)title sections:(NSArray<NSString *> *)sections;
 @end
 
+@interface WXFreightSettingsVC : UITableViewController
+@end
+
+@implementation WXFreightSettingsVC
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"运费补贴管理";
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 1; }
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.text = @"默认有效期";
+    NSDate *expiry = [WXFreightStore defaultExpirationFromDate:NSDate.date];
+    cell.detailTextLabel.text = expiry
+        ? [NSString stringWithFormat:@"%@ 到期", [WXRepCommon formatDate:[expiry dateByAddingTimeInterval:-1]]]
+        : @"永久有效";
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"默认有效期"
+        message:@"用于新发放和手动退回的补贴。" preferredStyle:UIAlertControllerStyleAlert];
+    NSArray *labels = @[@"永久有效", @"本月底到期", @"下月底到期", @"自定义到期日期"];
+    NSArray *presets = @[@"permanent", @"month", @"nextMonth", @"custom"];
+    for (NSUInteger index = 0; index < presets.count; index++) {
+        NSString *preset = presets[index];
+        [choice addAction:[UIAlertAction actionWithTitle:labels[index] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            if ([preset isEqualToString:@"custom"]) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self editExpirationDay]; });
+                return;
+            }
+            [NSUserDefaults.standardUserDefaults setObject:preset forKey:@"WXFreightDefaultExpiration"];
+            [self.tableView reloadData];
+        }]];
+    }
+    [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:choice animated:YES completion:nil];
+}
+
+- (void)editExpirationDay {
+    UIAlertController *input = [UIAlertController alertControllerWithTitle:@"自定义到期日期"
+        message:@"填写年-月-日，例如 2027-01-31。" preferredStyle:UIAlertControllerStyleAlert];
+    [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"年-月-日";
+        field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+    }];
+    [input addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [input addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *text = input.textFields.firstObject.text;
+        NSString *key = [text stringByReplacingOccurrencesOfString:@"-" withString:@""];
+        NSDate *day = key.length == 8 && text.length == 10 ? [WXRepCommon dateFromDayKey:key] : nil;
+        NSDate *expiry = [WXFreightStore expirationFromDate:NSDate.date preset:@"custom" customDay:day];
+        if (!expiry || [expiry compare:NSDate.date] != NSOrderedDescending) {
+            UIAlertController *error = [UIAlertController alertControllerWithTitle:@"日期无效"
+                message:@"请填写今天或之后的到期日期。" preferredStyle:UIAlertControllerStyleAlert];
+            [error addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:error animated:YES completion:nil];
+            return;
+        }
+        NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+        [settings setObject:day forKey:@"WXFreightDefaultCustomDay"];
+        [settings setObject:@"custom" forKey:@"WXFreightDefaultExpiration"];
+        [self.tableView reloadData];
+    }]];
+    [self presentViewController:input animated:YES completion:nil];
+}
+
+@end
+
 @implementation WXSettingsVC
 
 + (void)presentFrom:(UIViewController *)vc {
@@ -1310,6 +1385,9 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             }],
             [WXSettingsHubItem item:@"会员等级" detail:@"晋级门槛、等级分布和会员权益" icon:@"star.circle" open:^{
                 return [self editorForTitle:@"会员等级" sections:@[@"会员等级", @"数据概览"]];
+            }],
+            [WXSettingsHubItem item:@"运费补贴管理" detail:@"设置本机补贴的默认有效期" icon:@"truck.box" open:^{
+                return [[WXFreightSettingsVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
             }],
             [WXSettingsHubItem item:@"记账指令" detail:@"指令前缀、重复确认和回执" icon:@"list.bullet.rectangle" open:^{
                 return [self editorForTitle:@"记账指令" sections:@[@"指令设置", @"行为开关"]];

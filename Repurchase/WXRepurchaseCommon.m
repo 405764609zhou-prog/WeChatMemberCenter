@@ -24,6 +24,7 @@ static NSString *WXRepMainDataPath(void) {
 static NSDictionary *sMainDB = nil;
 static NSDictionary *(^sLedgerReader)(void);
 static NSUInteger (^sLedgerVersion)(void);
+static NSArray *(^sLevelsReader)(void);
 static NSString     *sMainStamp = nil;
 static NSMutableDictionary *sOwnStore = nil;
 static NSUInteger sOwnVersion = 0;
@@ -183,6 +184,20 @@ static NSString * const kWXRepDateLock = @"WXRepDateLock";
         sLedgerReader = [reader copy];
         sLedgerVersion = [version copy];
     }
+}
+
++ (void)setLevelsReader:(NSArray *(^)(void))reader {
+    @synchronized (self) { sLevelsReader = [reader copy]; }
+}
+
++ (NSArray *)readMemberLevels {
+    NSArray *(^reader)(void);
+    @synchronized (self) { reader = sLevelsReader; }
+    if (reader) return reader();
+    NSString *path = [[WXRepMainDataPath() stringByDeletingLastPathComponent]
+        stringByAppendingPathComponent:@"wxpoints_settings.plist"];
+    id levels = [NSDictionary dictionaryWithContentsOfFile:path][@"levels"];
+    return [levels isKindOfClass:NSArray.class] ? levels : nil;
 }
 
 + (NSUInteger)mainDataVersion {

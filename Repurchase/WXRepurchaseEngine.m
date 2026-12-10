@@ -205,10 +205,7 @@ static BOOL sSnapNamesHydrated = NO;
     NSInteger coolSleep   = [WXRepCommon sleepCooldownDays];
     NSInteger redeemHint  = [WXRepCommon redeemHintPoints];
 
-    // 只读读取主设置里的会员等级门槛，用于计算「临门一脚 · 冲级提醒」（零耦合，不 import 主插件头文件）
-    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSDictionary *mainCfg = docs.length ? [NSDictionary dictionaryWithContentsOfFile:[docs stringByAppendingPathComponent:@"wxpoints_settings.plist"]] : nil;
-    NSArray<NSDictionary *> *levels = [mainCfg[@"levels"] isKindOfClass:[NSArray class]] ? mainCfg[@"levels"] : @[
+    NSArray<NSDictionary *> *levels = [WXRepCommon readMemberLevels] ?: @[
         @{@"name": @"普通会员", @"min": @0},
         @{@"name": @"银牌会员", @"min": @500},
         @{@"name": @"金牌会员", @"min": @2000},

@@ -19,6 +19,7 @@
 #import "WXSettings.h"
 #import "WXPointsStore.h"
 #import "WXFreightStore.h"
+#import "../Repurchase/WXRepurchaseCommon.h"
 #import "WXMemberCommand.h"
 #import "WXSettingsVC.h"
 #import "WXInputHelper.h"
@@ -524,8 +525,7 @@ static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxi
         [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [confirm addAction:[UIAlertAction actionWithTitle:@"确认记账" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             NSDate *now = NSDate.date;
-            NSString *preset = [NSUserDefaults.standardUserDefaults stringForKey:@"WXFreightDefaultExpiration"] ?: @"permanent";
-            NSDate *until = [WXFreightStore expirationFromDate:now preset:preset customDay:nil];
+            NSDate *until = [WXFreightStore defaultExpirationFromDate:now];
             NSString *currentCustomer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
             if (![currentCustomer isEqualToString:customer]) { WXShowText(@"运费补贴", @"客户档案已变化，请重新操作。"); return; }
             NSDictionary *result = [freight apply:kind cents:cents customer:customer expiresAt:until source:@"command"

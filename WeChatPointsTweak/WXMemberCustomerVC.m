@@ -941,8 +941,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         if (!self || ![customer isEqual:self.wxid]) return;
         NSInteger cents = [WXFreightStore centsFromAmount:input.textFields.firstObject.text];
         NSDate *now = NSDate.date;
-        NSString *preset = [NSUserDefaults.standardUserDefaults stringForKey:@"WXFreightDefaultExpiration"] ?: @"permanent";
-        NSDate *until = [WXFreightStore expirationFromDate:now preset:preset customDay:nil];
+        NSDate *until = [WXFreightStore defaultExpirationFromDate:now];
         NSDictionary *result = [[WXFreightStore shared] apply:kind cents:cents customer:customer expiresAt:until
             source:@"manual" note:input.textFields.lastObject.text operation:operation batch:nil at:now];
         if (!result[@"error"]) { [self reloadCustomer]; return; }
