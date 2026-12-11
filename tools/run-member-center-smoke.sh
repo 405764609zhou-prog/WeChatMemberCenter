@@ -29,7 +29,7 @@ cat >> "$work/smoke.mk" <<'MAKEFILE'
 .PHONY: smoke-app
 smoke-app:
 	xcrun --sdk iphonesimulator clang -target "$(shell uname -m)-apple-ios14.0-simulator" \
-		-isysroot "$(SIMULATOR_SDK)" $(WeChatMemberCenter_CFLAGS) \
+		-isysroot "$(SIMULATOR_SDK)" $(WeChatMemberCenter_CFLAGS) -O0 \
 		$(WeChatMemberCenter_FILES) ../tools/MemberCenterSmoke.m \
 		$(foreach framework,$(WeChatMemberCenter_FRAMEWORKS),-framework $(framework)) \
 		-o "$(SIMULATOR_EXE)"
@@ -69,6 +69,7 @@ for attempt in {1..40}; do
         if ! grep -qx PASS "$report"; then
             mkdir -p "$RUNNER_TEMP/member-center-smoke-diagnostics"
             cp "$report" "$RUNNER_TEMP/member-center-smoke-diagnostics/"
+            find "$container/Documents" -maxdepth 1 -name '*.png' -exec cp {} "$RUNNER_TEMP/member-center-smoke-diagnostics/" \;
             exit 1
         fi
         mkdir -p "$RUNNER_TEMP/member-center-ui-preview"

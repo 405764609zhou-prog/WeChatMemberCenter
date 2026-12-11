@@ -668,13 +668,18 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             [self savePreview:@"11-shipping-import"];
             [navigation popViewControllerAnimated:NO];
             NSInteger collapsedLedgerRows = [detail.tableView numberOfRowsInSection:1];
-            NSIndexPath *toggleLedger = [NSIndexPath indexPathForRow:2 inSection:1];
-            [detail tableView:detail.tableView didSelectRowAtIndexPath:toggleLedger];
+            NSIndexPath *toggleLedger = nil;
+            for (NSInteger row = 0; row < collapsedLedgerRows; row++) {
+                NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:1];
+                UITableViewCell *cell = [detail.tableView.dataSource tableView:detail.tableView cellForRowAtIndexPath:path];
+                if ([cell.accessibilityIdentifier isEqualToString:@"customer-toggle-ledger"]) { toggleLedger = path; break; }
+            }
+            if (toggleLedger) [detail tableView:detail.tableView didSelectRowAtIndexPath:toggleLedger];
             NSInteger expandedLedgerRows = [detail.tableView numberOfRowsInSection:1];
-            [self check:collapsedLedgerRows == 3 && expandedLedgerRows > collapsedLedgerRows
+            [self check:toggleLedger && expandedLedgerRows > collapsedLedgerRows
                 message:[NSString stringWithFormat:@"Collapsible customer ledger did not expand (before=%ld after=%ld)",
                     (long)collapsedLedgerRows, (long)expandedLedgerRows]];
-            [detail tableView:detail.tableView didSelectRowAtIndexPath:toggleLedger];
+            if (toggleLedger) [detail tableView:detail.tableView didSelectRowAtIndexPath:toggleLedger];
             [self check:[detail.tableView numberOfRowsInSection:1] == collapsedLedgerRows
                 message:@"Collapsible customer ledger did not collapse back"];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -725,10 +730,8 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     UINavigationController *navigation = (UINavigationController *)self.window.rootViewController;
     UIViewController *page = navigation.topViewController;
     UIViewController *fakeChat = [UIViewController new];
-    [page addChildViewController:fakeChat];
-    fakeChat.view.frame = page.view.bounds;
-    [page.view addSubview:fakeChat.view];
-    [fakeChat didMoveToParentViewController:page];
+    self.window.rootViewController = fakeChat;
+    [self.window layoutIfNeeded];
     UITextView *input = [[UITextView alloc] initWithFrame:CGRectMake(12, 100, 220, 56)];
     [fakeChat.view addSubview:input];
     NSString *command = @"#下单100米";
@@ -744,11 +747,10 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self check:![context replaceWithText:@"通知" inController:page allowEmpty:YES] && !input.text.length
         message:@"Notice was applied outside the captured chat controller"];
     [input resignFirstResponder];
-    [fakeChat willMoveToParentViewController:nil];
-    [fakeChat.view removeFromSuperview];
-    [fakeChat removeFromParentViewController];
+    self.window.rootViewController = navigation;
 
-    [self previewSettingsPages:@[[WXSettingsVC managementPageForCustomers:NO], [WXRepurchaseSettingsVC settingsHome]]
+    [self previewSettingsPages:@[(UITableViewController *)[WXSettingsVC managementPageForCustomers:NO],
+        (UITableViewController *)[WXRepurchaseSettingsVC settingsHome]]
         index:0 restoring:navigation customer:customer];
 }
 
@@ -1778,7 +1780,8 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             UITableViewController *account = (UITableViewController *)navigation.topViewController;
             UITableViewCell *entry = [account.tableView.dataSource tableView:account.tableView
                 cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-            [self check:[entry.textLabel.text containsString:@"50.00"] message:@"Freight usage filter did not show the actual debit"];
+            [self check:[entry.textLabel.text containsString:@"50.00"]
+                message:[NSString stringWithFormat:@"Freight usage filter did not show the actual debit: %@", entry.textLabel.text]];
             [account.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
                 atScrollPosition:UITableViewScrollPositionBottom animated:NO];
             return @"23-freight-ledger";
@@ -1807,7 +1810,8 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             amount.text = @"50";
             [amount sendActionsForControlEvents:UIControlEventEditingChanged];
             UILabel *estimate = (UILabel *)ViewWithIdentifier(navigation.topViewController.view, @"freight-batch-estimate");
-            [self check:[estimate.text containsString:@"预计发放"] message:@"Batch amount did not update the preview"];
+            [self check:[estimate.text containsString:@"预计发放"]
+                message:[NSString stringWithFormat:@"Batch amount did not update the preview: %@", navigation.topViewController.title]];
             return @"27-freight-batch";
         },
         ^NSString *{
@@ -1856,8 +1860,9 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 - (void)runDesignPreviewSteps:(NSArray *)steps index:(NSUInteger)index completion:(dispatch_block_t)done {
     if (index >= steps.count) { done(); return; }
     NSString *(^open)(void) = steps[index];
-    NSString *name = open();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.24 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    __block NSString *name;
+    [UIView performWithoutAnimation:^{ name = open(); }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.44 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self.window layoutIfNeeded];
         [self savePreview:name];
         [self runDesignPreviewSteps:steps index:index + 1 completion:done];
