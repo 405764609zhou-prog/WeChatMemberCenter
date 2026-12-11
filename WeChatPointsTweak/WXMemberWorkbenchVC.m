@@ -431,6 +431,7 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 @property (nonatomic, assign) BOOL reloadLedgerPending;
 @property (nonatomic, assign) BOOL loadingFollowUp;
 @property (nonatomic, assign) BOOL reloadFollowUpPending;
+@property (nonatomic, assign) BOOL displayedMonthly;
 @end
 
 @implementation WXMemberWorkbenchVC
@@ -482,9 +483,9 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     [self.periodSwitch setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1], NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]} forState:UIControlStateSelected];
     [self.periodSwitch addTarget:self action:@selector(refreshLedger) forControlEvents:UIControlEventValueChanged];
 
-    self.customerCount = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
-    self.purchaseTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
-    self.pointsTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.customerCount = WXWorkbenchLabel(@"—", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.purchaseTotal = WXWorkbenchLabel(@"—", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.pointsTotal = WXWorkbenchLabel(@"—", UIFontTextStyleTitle2, [UIColor whiteColor]);
     self.customerCount.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
     self.purchaseTotal.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
     self.pointsTotal.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
@@ -657,15 +658,21 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 }
 
 - (void)refreshLedger {
+    BOOL monthly = self.periodSwitch.selectedSegmentIndex == 1;
+    if (monthly != self.displayedMonthly) {
+        self.displayedMonthly = monthly;
+        self.customerCount.text = @"—";
+        self.purchaseTotal.text = @"—";
+        self.pointsTotal.text = @"—";
+        self.customerCaption.text = monthly ? @"本月活跃客户" : @"会员人数";
+        self.purchaseCaption.text = monthly ? @"本月净采购（米）" : @"累计采购（米）";
+        self.pointsCaption.text = monthly ? @"本月积分净增" : @"当前总积分";
+    }
     if (self.loadingLedger) {
         self.reloadLedgerPending = YES;
         return;
     }
     self.loadingLedger = YES;
-    BOOL monthly = self.periodSwitch.selectedSegmentIndex == 1;
-    self.customerCaption.text = monthly ? @"本月活跃客户" : @"会员人数";
-    self.purchaseCaption.text = monthly ? @"本月净采购（米）" : @"累计采购（米）";
-    self.pointsCaption.text = monthly ? @"本月积分净增" : @"当前总积分";
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         WXPointsStore *store = WXPointsStore.sharedStore;

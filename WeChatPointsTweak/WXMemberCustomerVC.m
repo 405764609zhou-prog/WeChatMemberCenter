@@ -792,9 +792,9 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     leftTop.spacing = 8;
 
     BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
-    UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[leftTop, [UIView new], rankPill]];
-    topRow.axis = UILayoutConstraintAxisHorizontal;
-    topRow.alignment = UIStackViewAlignmentCenter;
+    UIStackView *topRow = WXUIStack(largeText ? @[leftTop, rankPill] : @[leftTop, [UIView new], rankPill],
+        largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal, 6);
+    topRow.alignment = largeText ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
 
     NSInteger redeemHint = [WXRepCommon redeemHintPoints];
     NSString *pointsStr = (redeemHint > 0 && points >= redeemHint)
@@ -809,7 +809,6 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         [self headerMetricWithValue:[NSString stringWithFormat:@"%ld 米", (long)meters] title:@"累计采购" valueColor:[UIColor whiteColor] fontSize:19],
         monthMetric
     ]];
-    BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
     row1.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     row1.distribution = largeText ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
     row1.spacing = 8;

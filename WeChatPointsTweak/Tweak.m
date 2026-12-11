@@ -513,33 +513,33 @@ static NSInteger WXFreightCommandCents(NSString *text, NSString *kind, WXSetting
 static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxid, WXSettings *settings,
                                    WXNoticeComposerContext *typedComposer) {
     dispatch_async(dispatch_get_main_queue(), ^{
-    UIViewController *presenter = [WXUIHelper topViewController];
-    if (!presenter.viewIfLoaded.window || [presenter isKindOfClass:UIAlertController.class] ||
-        presenter.presentedViewController) return;
-    if (![WXDetectChatTargetWxid(nil) isEqualToString:wxid]) {
-        if (!typedComposer) WXShowText(@"运费指令未执行", @"请在对应客户的单聊窗口重新操作。");
-        return;
-    }
-    WXNoticeComposerContext *composer = typedComposer ?: [WXNoticeComposerContext captureInController:presenter
-        command:text allowEmpty:NO];
-    WXFreightStore *freight = WXFreightStore.shared;
-    if ([kind isEqualToString:@"query"]) {
-        [composer replaceWithText:@"" inController:presenter allowEmpty:NO];
-        NSString *customer = [WXPointsStore.sharedStore resolvedWxidForWxid:wxid] ?: wxid;
-        NSDictionary *account = [freight summaryForCustomer:customer at:NSDate.date];
-        if (!account.count) { WXShowText(@"运费补贴", @"暂时无法读取本机运费账户。"); return; }
-        NSString *balance = [WXFreightStore amountFromCents:[account[@"balance"] integerValue]];
-        NSMutableString *message = [NSMutableString stringWithFormat:@"本机余额 %@ 元", balance];
-        [message appendFormat:@"\n有效期限：%@", [WXFreightStore expirationSummaryForAccount:account]];
-        WXShowText(@"运费补贴", message);
-        return;
-    }
-    NSInteger cents = WXFreightCommandCents(text, kind, settings);
-    if (!cents) { WXShowText(@"运费补贴", @"请输入大于零的金额，最多两位小数。"); return; }
-    BOOL cleared = [composer replaceWithText:@"" inController:presenter allowEmpty:NO];
-    if (typedComposer && !cleared) return;
-    if (settings.testMode) { WXShowText(@"测试预览（未写入）", text); return; }
-    NSString *operation = NSUUID.UUID.UUIDString;
+        UIViewController *presenter = [WXUIHelper topViewController];
+        if (!presenter.viewIfLoaded.window || [presenter isKindOfClass:UIAlertController.class] ||
+            presenter.presentedViewController) return;
+        if (![WXDetectChatTargetWxid(nil) isEqualToString:wxid]) {
+            if (!typedComposer) WXShowText(@"运费指令未执行", @"请在对应客户的单聊窗口重新操作。");
+            return;
+        }
+        WXNoticeComposerContext *composer = typedComposer ?: [WXNoticeComposerContext captureInController:presenter
+            command:text allowEmpty:NO];
+        WXFreightStore *freight = WXFreightStore.shared;
+        if ([kind isEqualToString:@"query"]) {
+            [composer replaceWithText:@"" inController:presenter allowEmpty:NO];
+            NSString *customer = [WXPointsStore.sharedStore resolvedWxidForWxid:wxid] ?: wxid;
+            NSDictionary *account = [freight summaryForCustomer:customer at:NSDate.date];
+            if (!account.count) { WXShowText(@"运费补贴", @"暂时无法读取本机运费账户。"); return; }
+            NSString *balance = [WXFreightStore amountFromCents:[account[@"balance"] integerValue]];
+            NSMutableString *message = [NSMutableString stringWithFormat:@"本机余额 %@ 元", balance];
+            [message appendFormat:@"\n有效期限：%@", [WXFreightStore expirationSummaryForAccount:account]];
+            WXShowText(@"运费补贴", message);
+            return;
+        }
+        NSInteger cents = WXFreightCommandCents(text, kind, settings);
+        if (!cents) { WXShowText(@"运费补贴", @"请输入大于零的金额，最多两位小数。"); return; }
+        BOOL cleared = [composer replaceWithText:@"" inController:presenter allowEmpty:NO];
+        if (typedComposer && !cleared) return;
+        if (settings.testMode) { WXShowText(@"测试预览（未写入）", text); return; }
+        NSString *operation = NSUUID.UUID.UUIDString;
         WXPointsStore *ledger = WXPointsStore.sharedStore;
         NSString *customer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
         NSString *detail = [NSString stringWithFormat:@"%@\n%@", [ledger aliasForWxid:customer], text];
