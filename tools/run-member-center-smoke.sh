@@ -68,7 +68,7 @@ collect_failure() {
     fi
     if [[ -n "$app_pid" ]]; then
         run_bounded 10 sample "$app_pid" 3 -file "$diagnostics/thread-sample.txt" || true
-        run_bounded 12 xcrun simctl spawn "$device" log show --last 2m \
+        run_bounded 20 xcrun simctl spawn "$device" log show --last 2m \
             --predicate 'process == "MemberCenterSmoke"' > "$diagnostics/app.log" 2>&1 || true
     fi
     printf 'Smoke diagnostics saved to %s\n' "$diagnostics" >&2
@@ -95,6 +95,12 @@ runtime, selected = devices[0]
 print(runtime.rsplit(".", 1)[-1], selected["name"], file=sys.stderr)
 print(selected["udid"])
 ' < "$work/simctl-devices.json")"
+stage "Resolve iPhoneSimulator SDK path"
+if [[ -n "${DEVELOPER_DIR:-}" && -d "$DEVELOPER_DIR/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk" ]]; then
+    simulator_sdk="$DEVELOPER_DIR/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk"
+else
+    simulator_sdk="$(run_bounded 90 xcrun --sdk iphonesimulator --show-sdk-path)"
+fi
 stage "Boot iPhone simulator in parallel with the test build"
 run_bounded 180 xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log" 2>&1 &
 boot_pid=$!
@@ -112,7 +118,6 @@ smoke-app:
 		-o "$(SIMULATOR_EXE)"
 MAKEFILE
 stage "Compile the simulator test app"
-simulator_sdk="$(run_bounded 20 xcrun --sdk iphonesimulator --show-sdk-path)"
 run_bounded 330 make --no-print-directory -f "$work/smoke.mk" smoke-app \
     "SIMULATOR_SDK=$simulator_sdk" \
     "SIMULATOR_EXE=$bundle/MemberCenterSmoke"
@@ -138,13 +143,13 @@ PLIST
 
 wait "$boot_pid" || { cat "$work/simulator-boot.log"; exit 1; }
 stage "Install the test app"
-run_bounded 20 xcrun simctl uninstall "$device" "$bundle_id" 2>/dev/null || true
-run_bounded 40 xcrun simctl install "$device" "$bundle"
-container="$(run_bounded 20 xcrun simctl get_app_container "$device" "$bundle_id" data)"
+run_bounded 60 xcrun simctl uninstall "$device" "$bundle_id" 2>/dev/null || true
+run_bounded 90 xcrun simctl install "$device" "$bundle"
+container="$(run_bounded 60 xcrun simctl get_app_container "$device" "$bundle_id" data)"
 stage "Launch functional checks with ${#capture_names[@]} screenshots"
 started=$SECONDS
 export SIMCTL_CHILD_MEMBER_CENTER_SMOKE_PREVIEWS="${capture_names[*]}"
-launch_result="$(run_bounded 30 xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN)"
+launch_result="$(run_bounded 90 xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN)"
 printf '%s\n' "$launch_result"
 if [[ "$launch_result" =~ :[[:space:]]+([0-9]+)$ ]]; then app_pid="${BASH_REMATCH[1]}"; fi
 
