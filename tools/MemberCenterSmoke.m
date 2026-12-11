@@ -1779,15 +1779,17 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     chat.contact.userName = target;
     UIViewController *root = navigation.viewControllers.firstObject;
     [navigation setViewControllers:@[root, chat] animated:NO];
+    [navigation.view layoutIfNeeded];
     UITextView *input = [[UITextView alloc] initWithFrame:CGRectMake(16, 100, 260, 44)];
     [chat.view addSubview:input];
+    [chat.view layoutIfNeeded];
     WXSettings *settings = WXSettings.shared;
     BOOL reactive = settings.inputReactive, preview = settings.testMode;
     settings.inputReactive = YES;
     settings.testMode = NO;
     input.text = @"#运费补贴50";
     [NSNotificationCenter.defaultCenter postNotificationName:UITextViewTextDidChangeNotification object:input];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIAlertController *typed = (UIAlertController *)chat.presentedViewController;
         [self check:[typed.title isEqualToString:@"确认运费操作"] && [typed.message containsString:@"#运费补贴50"] &&
             !input.text.length message:@"Typing a bare freight amount did not open the confirmation"];

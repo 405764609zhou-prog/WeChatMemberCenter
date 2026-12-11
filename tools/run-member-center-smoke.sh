@@ -57,8 +57,8 @@ collect_failure() {
     for f in simulator-boot.log simctl-devices.stderr.log simctl-devices.json launch.out launch.err; do
         cp "$work/$f" "$diagnostics/" 2>/dev/null || true
     done
-    [[ ! -s "$work/launch.out" ]] || { printf '--- launch.out ---\n' >&2; cat "$work/launch.out" >&2; }
-    [[ ! -s "$work/launch.err" ]] || { printf '--- launch.err ---\n' >&2; cat "$work/launch.err" >&2; }
+    [[ ! -s "$work/launch.out" ]] || { printf -- '--- launch.out ---\n' >&2; cat "$work/launch.out" >&2; }
+    [[ ! -s "$work/launch.err" ]] || { printf -- '--- launch.err ---\n' >&2; cat "$work/launch.err" >&2; }
     if [[ -z "$container" && -n "$device" ]]; then
         container="$(xcrun simctl get_app_container "$device" "$bundle_id" data 2>/dev/null || true)"
     fi
