@@ -66,7 +66,11 @@ report="$container/Documents/member-center-smoke.txt"
 for attempt in {1..40}; do
     if [[ -f "$report" ]]; then
         cat "$report"
-        grep -qx PASS "$report"
+        if ! grep -qx PASS "$report"; then
+            mkdir -p "$RUNNER_TEMP/member-center-smoke-diagnostics"
+            cp "$report" "$RUNNER_TEMP/member-center-smoke-diagnostics/"
+            exit 1
+        fi
         mkdir -p "$RUNNER_TEMP/member-center-ui-preview"
         cp "$container/Documents/"{01-member-settings,02-repurchase-settings,03-follow-up,04-repurchase-queue,05-member-ledger}.png "$RUNNER_TEMP/member-center-ui-preview/"
         cp "$container/Documents/"{06-weekly-ranking,07-role-editor,08-weekly-large-type}.png "$RUNNER_TEMP/member-center-ui-preview/"
@@ -76,6 +80,7 @@ for attempt in {1..40}; do
         cp "$container/Documents/"{14-workbench,15-member-ledger-dark,16-customer-list,17-freight-settings,18-notice-settings,19-member-levels}.png "$RUNNER_TEMP/member-center-ui-preview/"
         cp "$container/Documents/"{20-purchase-history,21-points-account,22-customer-freight,23-freight-ledger,24-freight-grant,25-freight-debit,26-freight-restore,27-freight-batch,28-freight-confirm,29-notice-template-editor,30-notice-preview}.png "$RUNNER_TEMP/member-center-ui-preview/"
         cp "$container/Documents/"{31-freight-custom-expiry,32-customer-level-groups}.png "$RUNNER_TEMP/member-center-ui-preview/"
+        cp "$report" "$container/Documents/07-audit-results.txt" "$RUNNER_TEMP/member-center-ui-preview/"
         cat "$container/Documents/07-audit-results.txt"
         exit
     fi

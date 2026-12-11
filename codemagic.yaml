@@ -1,0 +1,29 @@
+workflows:
+  member-center-ios-preview:
+    name: Member Center iOS preview
+    instance_type: mac_mini_m2
+    max_build_duration: 15
+    environment:
+      xcode: '16.4'
+    scripts:
+      - name: Check sources and ranking
+        script: |
+          set -e
+          python3 tools/selfcheck.py
+          node tools/test-weekly-ranking.js
+      - name: Build and verify the iOS ARM64 plugin
+        script: RUNNER_TEMP="$CM_BUILD_OUTPUT_DIR" bash tools/build-member-center-arm64.sh
+      - name: Run the iPhone simulator and capture each page
+        script: RUNNER_TEMP="$CM_BUILD_OUTPUT_DIR" bash tools/run-member-center-smoke.sh
+      - name: Package simulator review
+        script: |
+          set -e
+          cd "$CM_BUILD_OUTPUT_DIR"
+          git -C "$CM_BUILD_DIR" rev-parse HEAD > commit.txt
+          shasum -a 256 ios-arm64-unsigned/WeChatMemberCenter.dylib > SHA256.txt
+          ditto -c -k --keepParent member-center-ui-preview member-center-ui-preview.zip
+          zip -j member-center-ios-arm64-test.zip ios-arm64-unsigned/WeChatMemberCenter.dylib commit.txt SHA256.txt
+    artifacts:
+      - $CM_BUILD_OUTPUT_DIR/member-center-ios-arm64-test.zip
+      - $CM_BUILD_OUTPUT_DIR/member-center-ui-preview.zip
+      - $CM_BUILD_OUTPUT_DIR/member-center-smoke-diagnostics/**
