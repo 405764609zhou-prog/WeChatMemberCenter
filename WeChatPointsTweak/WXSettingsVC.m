@@ -676,6 +676,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
 @property (nonatomic, copy) NSArray<NSDictionary *> *levels;
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSArray<NSString *> *> *groups;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *expandedSections;
+@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *freightBalances;
 @end
 
 @implementation WXLevelCustomersVC
@@ -714,6 +715,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
         [groups[threshold] addObject:wxid];
     }
     self.groups = groups;
+    self.freightBalances = [WXFreightStore.shared balancesAt:NSDate.date];
     [self.tableView reloadData];
     [self.tableView layoutIfNeeded];
 }
@@ -771,8 +773,10 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     WXPointsStore *store = [WXPointsStore sharedStore];
     cell.imageView.image = WXSettingsRowIcon(@"person.fill", tierColor);
     cell.textLabel.text = [store aliasForWxid:wxid];
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"累计采购 %ld 米 · %ld 积分",
-        (long)[store metersForWxid:wxid], (long)[store pointsForWxid:wxid]];
+    NSString *freight = self.freightBalances ? [NSString stringWithFormat:@"%@ 元",
+        [WXFreightStore amountFromCents:[self.freightBalances[wxid] integerValue]]] : @"暂不可读";
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"累计采购 %ld 米 · %ld 积分\n运费补贴 %@",
+        (long)[store metersForWxid:wxid], (long)[store pointsForWxid:wxid], freight];
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
@@ -1510,31 +1514,13 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 }
 
 - (void)editExpirationDay {
-    UIAlertController *input = [WXMemberUI alertControllerWithTitle:@"自定义到期日期"
-        message:@"填写年-月-日，例如 2027-01-31。" preferredStyle:UIAlertControllerStyleAlert];
-    [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"年-月-日";
-        field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-    }];
-    [input addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [input addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSString *text = input.textFields.firstObject.text;
-        NSString *key = [text stringByReplacingOccurrencesOfString:@"-" withString:@""];
-        NSDate *day = key.length == 8 && text.length == 10 ? [WXRepCommon dateFromDayKey:key] : nil;
-        NSDate *expiry = [WXFreightStore expirationFromDate:NSDate.date preset:@"custom" customDay:day];
-        if (!expiry || [expiry compare:NSDate.date] != NSOrderedDescending) {
-            UIAlertController *error = [WXMemberUI alertControllerWithTitle:@"日期无效"
-                message:@"请填写今天或之后的到期日期。" preferredStyle:UIAlertControllerStyleAlert];
-            [error addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:error animated:YES completion:nil];
-            return;
-        }
+    WXFreightExpiryVC *page = [WXFreightExpiryVC new];
+    page.saveDay = ^(NSDate *day) {
         NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
         [settings setObject:day forKey:@"WXFreightDefaultCustomDay"];
         [settings setObject:@"custom" forKey:@"WXFreightDefaultExpiration"];
-        [self.tableView reloadData];
-    }]];
-    [self presentViewController:input animated:YES completion:nil];
+    };
+    [self.navigationController pushViewController:page animated:YES];
 }
 
 @end

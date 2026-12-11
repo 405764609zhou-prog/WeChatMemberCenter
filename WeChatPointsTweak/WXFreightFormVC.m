@@ -8,6 +8,50 @@
 @property (nonatomic, strong) UILabel *estimate;
 @end
 
+@interface WXFreightExpiryVC ()
+@property (nonatomic, strong) UIDatePicker *picker;
+@end
+
+@implementation WXFreightExpiryVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    WXUIStylePage(self);
+    self.title = @"自定义到期日期";
+    self.picker = [UIDatePicker new];
+    self.picker.datePickerMode = UIDatePickerModeDate;
+    self.picker.preferredDatePickerStyle = UIDatePickerStyleInline;
+    self.picker.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    self.picker.calendar = calendar;
+    self.picker.timeZone = calendar.timeZone;
+    NSDate *today = [calendar startOfDayForDate:NSDate.date];
+    self.picker.minimumDate = today;
+    id existing = [NSUserDefaults.standardUserDefaults objectForKey:@"WXFreightDefaultCustomDay"];
+    if ([existing isKindOfClass:NSDate.class] && [existing compare:today] != NSOrderedAscending) self.picker.date = existing;
+    UIButton *save = WXUIAction(@"保存到期日期", @"checkmark", YES);
+    [save addTarget:self action:@selector(save) forControlEvents:UIControlEventTouchUpInside];
+    UILabel *tip = WXUILabel(@"所选日期当天可用，到期设置用于新发放和手动退回的补贴。",
+        UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
+    WXUIInstallForm(self, WXUIStack(@[WXUICardWithContent(self.picker, nil, 8), tip, save],
+        UILayoutConstraintAxisVertical, 12));
+}
+
+- (void)save {
+    NSDate *now = NSDate.date;
+    NSDate *end = [WXFreightStore expirationFromDate:now preset:@"custom" customDay:self.picker.date];
+    if (!end || [end compare:now] != NSOrderedDescending) {
+        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"日期无效"
+            message:@"请选择今天或之后的日期。" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"返回" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    if (self.saveDay) self.saveDay(self.picker.date);
+    [self.navigationController popViewControllerAnimated:YES];
+}
+@end
+
 @implementation WXFreightFormVC
 - (void)viewDidLoad {
     [super viewDidLoad];

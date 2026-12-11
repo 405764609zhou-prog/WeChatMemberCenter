@@ -343,6 +343,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 @property (nonatomic, copy) void (^adjustment)(NSString *kind, UIViewController *presenter);
 @property (nonatomic, copy) NSArray<NSDictionary *> *entries;
 @property (nonatomic, copy) NSArray<NSDictionary *> *visibleEntries;
+@property (nonatomic, assign) NSInteger filterIndex;
 @end
 
 @implementation WXCustomerFreightVC
@@ -391,7 +392,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     UIStackView *operations = WXUIStack(@[grant, debit], axis, 8);
     operations.distribution = large ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
     UISegmentedControl *filter = [[UISegmentedControl alloc] initWithItems:@[@"全部", @"获得", @"使用", @"过期"]];
-    filter.selectedSegmentIndex = 0;
+    filter.selectedSegmentIndex = self.filterIndex;
     filter.accessibilityIdentifier = @"freight-ledger-filter";
     [filter.heightAnchor constraintGreaterThanOrEqualToConstant:WXUIMinimumTarget].active = YES;
     [filter addTarget:self action:@selector(filterEntries:) forControlEvents:UIControlEventValueChanged];
@@ -407,7 +408,8 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
 - (void)filterEntries:(UISegmentedControl *)filter {
     NSArray *groups = @[@[@"grant", @"restore", @"debit", @"expire"], @[@"grant", @"restore"], @[@"debit"], @[@"expire"]];
-    NSArray *kinds = groups[MAX(0, filter.selectedSegmentIndex)];
+    self.filterIndex = MAX(0, filter.selectedSegmentIndex);
+    NSArray *kinds = groups[self.filterIndex];
     self.visibleEntries = [self.entries filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:
         ^BOOL(NSDictionary *entry, NSDictionary *bindings) { return [kinds containsObject:entry[@"kind"]]; }]];
     [self.tableView reloadData];

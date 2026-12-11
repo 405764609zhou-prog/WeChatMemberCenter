@@ -112,6 +112,10 @@
 - (void)editPurchaseNoticeInNavigation:(UINavigationController *)navigation;
 @end
 
+@interface NSObject (MemberCenterSmokeFreightSettings)
+- (void)editExpirationDay;
+@end
+
 static NSIndexPath *SmokeRowWithTitle(UITableView *table, NSString *title) {
     for (NSInteger section = 0; section < table.numberOfSections; section++) {
         for (NSInteger row = 0; row < [table numberOfRowsInSection:section]; row++) {
@@ -1827,6 +1831,18 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
                     segment.selectedSegmentIndex = 1;
                     [segment sendActionsForControlEvents:UIControlEventValueChanged];
                     return @"30-notice-preview";
+                },
+                ^NSString *{
+                    [navigation setViewControllers:@[root, freightPage] animated:NO];
+                    [freightPage editExpirationDay];
+                    return @"31-freight-custom-expiry";
+                },
+                ^NSString *{
+                    WXSettingsVC *customers = (WXSettingsVC *)[WXSettingsVC managementPageForCustomers:YES];
+                    [navigation setViewControllers:@[root, customers] animated:NO];
+                    UIBarButtonItem *groups = customers.navigationItem.rightBarButtonItem;
+                    [UIApplication.sharedApplication sendAction:groups.action to:groups.target from:groups forEvent:nil];
+                    return @"32-customer-level-groups";
                 }
             ];
             [self runDesignPreviewSteps:noticeSteps index:0 completion:^{

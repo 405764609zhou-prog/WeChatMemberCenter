@@ -9,3 +9,7 @@
 @property (nonatomic, copy) void (^submit)(WXFreightFormVC *form, NSInteger cents, NSString *note);
 - (void)showMessage:(NSString *)title detail:(NSString *)detail;
 @end
+
+@interface WXFreightExpiryVC : UIViewController
+@property (nonatomic, copy) void (^saveDay)(NSDate *day);
+@end
