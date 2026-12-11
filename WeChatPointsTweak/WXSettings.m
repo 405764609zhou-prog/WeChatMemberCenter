@@ -1109,12 +1109,7 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
 
     NSDictionary *upgrade = [self upgradeNoticeVariablesForMeters:meters];
     NSInteger balance = [freight[@"balance"] integerValue];
-    NSDate *expires = freight[@"nextExpiration"];
-    NSString *expiration = @"";
-    if (expires && balance > 0) {
-        expiration = [NSString stringWithFormat:@"%@ 到期 %@ 元", WXNoticeCalendarDate(expires),
-            [WXFreightStore amountFromCents:[freight[@"expiring"] integerValue]]];
-    } else if (balance > 0) expiration = @"永久有效";
+    NSString *expiration = freight.count ? [WXFreightStore expirationSummaryForAccount:freight] : @"";
     NSDictionary *vars = @{
         @"{客户名}":   name.length > 0 ? name : self.salutationFallback,
         @"{称呼}":     name.length > 0 ? name : self.salutationFallback,

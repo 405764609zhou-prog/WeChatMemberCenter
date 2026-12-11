@@ -699,7 +699,11 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     UIStackView *freightRow = [[UIStackView alloc] initWithArrangedSubviews:@[freightTitle, freightAmount]];
     freightRow.alignment = UIStackViewAlignmentCenter;
     freightRow.spacing = 12;
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, row1, row2, freightRow, progBox]];
+    UILabel *freightExpiry = WXUILabel([@"有效期限：" stringByAppendingString:
+        [WXFreightStore expirationSummaryForAccount:freight]], UIFontTextStyleCaption1,
+        [UIColor.whiteColor colorWithAlphaComponent:0.84]);
+    freightExpiry.accessibilityIdentifier = @"customer-header-freight-expiry";
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, row1, row2, freightRow, freightExpiry, progBox]];
     content.translatesAutoresizingMaskIntoConstraints = NO;
     content.axis = UILayoutConstraintAxisVertical;
     content.spacing = 12;
@@ -897,11 +901,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     NSString *balance = [NSString stringWithFormat:@"%@ 元", yuan(@"balance")];
     NSString *totals = [NSString stringWithFormat:@"累计获得 %@ 元 · 使用 %@ 元 · 过期 %@ 元",
         yuan(@"granted"), yuan(@"used"), yuan(@"expired")];
-    NSDate *expires = account[@"nextExpiration"];
-    if (expires) {
-        NSDate *lastValid = [expires dateByAddingTimeInterval:-1];
-        totals = [totals stringByAppendingFormat:@"\n%@ 到期 %@ 元", [WXRepCommon shortDate:lastValid], yuan(@"expiring")];
-    }
+    totals = [totals stringByAppendingFormat:@"\n有效期限：%@", [WXFreightStore expirationSummaryForAccount:account]];
     NSMutableArray *rows = [@[
         @[@"", [@"运费补贴余额 " stringByAppendingString:balance], totals],
         @[@"freight-grant", @"增加运费补贴", @"本机客户账户"],

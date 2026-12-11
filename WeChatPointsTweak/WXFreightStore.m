@@ -30,6 +30,20 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     return [NSString stringWithFormat:@"%ld.%02ld", (long)(cents / 100), (long)(cents % 100)];
 }
 
++ (NSString *)expirationSummaryForAccount:(NSDictionary *)account {
+    if (!account.count) return @"暂无法读取";
+    if ([account[@"balance"] integerValue] <= 0) return @"暂无可用补贴";
+    NSDate *end = account[@"nextExpiration"];
+    if (!end) return @"永久有效";
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    formatter.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    formatter.dateFormat = @"yyyy-MM-dd";
+    return [NSString stringWithFormat:@"%@ 到期 %@ 元",
+        [formatter stringFromDate:[end dateByAddingTimeInterval:-1]],
+        [self amountFromCents:[account[@"expiring"] integerValue]]];
+}
+
 + (NSDate *)expirationFromDate:(NSDate *)date preset:(NSString *)preset customDay:(NSDate *)customDay {
     NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];

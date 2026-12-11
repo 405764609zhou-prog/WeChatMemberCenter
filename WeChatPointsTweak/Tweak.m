@@ -483,11 +483,18 @@ static void WXAskDuplicateThen(NSString *wxid, NSInteger delta, NSInteger meters
     });
 }
 
-/// 返回 YES 表示这是管理指令（应当拦下，不发给客户）
+static BOOL WXHasFreightAmountPrefix(NSString *text, NSString *prefix) {
+    if (![text hasPrefix:prefix]) return NO;
+    if (text.length == prefix.length) return YES;
+    unichar next = [text characterAtIndex:prefix.length];
+    return (next >= '0' && next <= '9') || next == '+' || next == '-' || next == '.' ||
+        [NSCharacterSet.whitespaceCharacterSet characterIsMember:next];
+}
+
 static NSString *WXFreightCommandKind(NSString *text, WXSettings *settings) {
     if ([text isEqualToString:[settings fullCommand:@"运费查询"]]) return @"query";
-    if ([text hasPrefix:[settings fullCommand:@"运费补贴+"]]) return @"grant";
-    if ([text hasPrefix:[settings fullCommand:@"运费扣除+"]]) return @"debit";
+    if (WXHasFreightAmountPrefix(text, [settings fullCommand:@"运费补贴"])) return @"grant";
+    if (WXHasFreightAmountPrefix(text, [settings fullCommand:@"运费扣除"])) return @"debit";
     if ([text hasPrefix:[settings fullCommand:@"退回补贴"]]) return @"restore";
     return nil;
 }
@@ -500,16 +507,14 @@ static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxi
         if (!account.count) { WXShowText(@"运费补贴", @"暂时无法读取本机运费账户。"); return; }
         NSString *balance = [WXFreightStore amountFromCents:[account[@"balance"] integerValue]];
         NSMutableString *message = [NSMutableString stringWithFormat:@"本机余额 %@ 元", balance];
-        NSDate *next = account[@"nextExpiration"];
-        if (next) {
-            [message appendFormat:@"\n%@ 到期 %@ 元", [WXRepCommon shortDate:[next dateByAddingTimeInterval:-1]],
-                [WXFreightStore amountFromCents:[account[@"expiring"] integerValue]]];
-        }
+        [message appendFormat:@"\n有效期限：%@", [WXFreightStore expirationSummaryForAccount:account]];
         WXShowText(@"运费补贴", message);
         return;
     }
-    NSDictionary *prefixes = @{@"grant":@"运费补贴+", @"debit":@"运费扣除+", @"restore":@"退回补贴"};
+    NSDictionary *prefixes = @{@"grant":@"运费补贴", @"debit":@"运费扣除", @"restore":@"退回补贴"};
     NSString *amount = [text substringFromIndex:[settings fullCommand:prefixes[kind]].length];
+    amount = [amount stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if ([amount hasPrefix:@"+"]) amount = [amount substringFromIndex:1];
     if ([amount hasSuffix:@"元"]) amount = [amount substringToIndex:amount.length - 1];
     NSInteger cents = [WXFreightStore centsFromAmount:amount];
     if (!cents) { WXShowText(@"运费补贴", @"请输入大于零的金额，最多两位小数。"); return; }
@@ -1399,7 +1404,7 @@ __attribute__((constructor)) static void WXInit(void) {
                 @"积分 ｜ %@积分100分 · %@扣积分20分\n"
                 @"推荐 ｜ %@推荐2\n"
                 @"兑换 ｜ %@兑换200\n"
-                @"运费 ｜ %@运费补贴+50 · %@运费查询",
+                @"运费 ｜ %@运费补贴50 · %@运费查询",
                 pfx, pfx, pfx, pfx, pfx, pfx, pfx];
             UIAlertController *ac = [WXMemberUI alertControllerWithTitle:[NSString stringWithFormat:@"给「%@」快捷记账", name]
                                                                         message:guide

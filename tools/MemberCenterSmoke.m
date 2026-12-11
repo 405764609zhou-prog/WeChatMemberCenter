@@ -400,6 +400,8 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     NSDictionary *account = [freight summaryForCustomer:customer at:now];
     [self check:[account[@"balance"] integerValue] == 600 && [account[@"expiring"] integerValue] == 300
         message:@"Freight debit did not consume the expiring lot first"];
+    [self check:[[WXFreightStore expirationSummaryForAccount:account] hasSuffix:@"到期 3.00 元"]
+        message:@"Freight expiry must show the amount of the expiring lot, not the full balance"];
     NSDictionary *failure = [freight apply:@"debit" cents:601 customer:customer expiresAt:nil source:@"test"
         note:nil operation:NSUUID.UUID.UUIDString batch:nil at:now];
     [self check:failure[@"error"] != nil message:@"Freight allowed overspending"];
@@ -599,17 +601,21 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
                 message:@"Customer detail did not display the local zero freight balance"];
             NSMutableArray<UILabel *> *customerLabels = [NSMutableArray array];
             CollectLabelsInView(detail.tableView.tableHeaderView, customerLabels);
-            BOOL hasCloudRank = NO, hasLocalTotalRank = NO, hasFreightBalance = NO;
+            BOOL hasCloudRank = NO, hasLocalTotalRank = NO, hasFreightBalance = NO, hasFreightExpiry = NO;
             for (UILabel *label in customerLabels) {
                 if ([label.accessibilityIdentifier isEqualToString:@"customer-cloud-month-rank"]) hasCloudRank = YES;
                 if ([label.text hasPrefix:@"总榜第"]) hasLocalTotalRank = YES;
                 if ([label.accessibilityIdentifier isEqualToString:@"customer-header-freight-balance"]) {
                     hasFreightBalance = [label.text isEqualToString:@"0.00 元"];
                 }
+                if ([label.accessibilityIdentifier isEqualToString:@"customer-header-freight-expiry"]) {
+                    hasFreightExpiry = [label.text isEqualToString:@"有效期限：暂无可用补贴"];
+                }
             }
             [self check:hasCloudRank && !hasLocalTotalRank
                 message:@"Customer detail must use the cloud month rank badge without falling back to the local lifetime rank"];
             [self check:hasFreightBalance message:@"The green customer card did not display the freight balance"];
+            [self check:hasFreightExpiry message:@"The green customer card did not display the freight expiry"];
             [self savePreview:@"05-member-ledger"];
             self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
             [self.window layoutIfNeeded];

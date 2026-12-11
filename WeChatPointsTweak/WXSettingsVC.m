@@ -1704,7 +1704,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
           @[@"补录退货", command(@"退货50米 2026-12-01")]],
         @[@[@"奖励积分", command(@"积分100分")], @[@"扣回奖励积分", command(@"扣积分100分")],
           @[@"登记推荐", command(@"推荐2")], @[@"兑换扣积分", command(@"兑换200")]],
-        @[@[@"发放补贴", command(@"运费补贴+50")], @[@"扣除补贴", command(@"运费扣除+20")],
+        @[@[@"发放补贴", command(@"运费补贴50")], @[@"扣除补贴", command(@"运费扣除20")],
           @[@"手动补回", command(@"退回补贴5元")], @[@"查本机运费账户", command(@"运费查询")]],
         @[@[@"查账", command(@"查询")], @[@"打开会员专链", command(@"会员")],
           @[@"客户备注", [NSString stringWithFormat:@"%@ 张老板", command(settings.aliasCommand)]],
