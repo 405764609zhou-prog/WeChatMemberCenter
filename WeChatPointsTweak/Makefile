@@ -17,7 +17,7 @@ LIBRARY_NAME = WeChatMemberCenter
 WeChatMemberCenter_FILES = Tweak.m WXPointsStore.m WXSyncService.m WXMemberCommand.m WXSettings.m WXSettingsVC.m WXSettingsHubVC.m WXMemberWorkbenchVC.m WXMemberCustomerVC.m WXContactHelper.m WXInputHelper.m WXAppLock.m WXUIHelper.m WXPluginRegister.m WXPluginBridge.m \
     ../Repurchase/RepurchaseTweak.m ../Repurchase/WXRepurchaseCommon.m ../Repurchase/WXRepTheme.m ../Repurchase/WXRepContactName.m \
     ../Repurchase/WXRepurchaseEngine.m ../Repurchase/WXRepurchaseBall.m ../Repurchase/WXRepAI.m ../Repurchase/WXRepurchaseVC.m
-WeChatMemberCenter_FILES += WXFreightStore.m WXMemberUI.m
+WeChatMemberCenter_FILES += WXFreightStore.m WXFreightFormVC.m WXMemberUI.m
 WeChatMemberCenter_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore Security
 
 # 体积优化：按函数/数据分段 + 链接期死代码消除 + 剥离本地符号

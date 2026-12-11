@@ -4,6 +4,7 @@
 //
 
 #import "WXMemberUI.h"
+#import "WXFreightFormVC.h"
 #import "WXSettingsVC.h"
 #import "WXSettings.h"
 #import "WXMemberCommand.h"
@@ -102,10 +103,12 @@ static void WXPopOrDismiss(UIViewController *vc) {
 @property (nonatomic, copy) BOOL (^saveValidatedText)(NSString *text);
 @property (nonatomic, strong) UITextView *textView;
 @property (nonatomic, strong) UIMenu *editorMenu;
+@property (nonatomic, copy) NSString *(^renderPreview)(NSString *);
 @end
 
 @interface WXTextEditorVC ()
 @property (nonatomic, strong) NSLayoutConstraint *bottomConstraint;
+@property (nonatomic, strong) UITextView *previewText;
 @end
 
 @implementation WXTextEditorVC
@@ -114,7 +117,6 @@ static void WXPopOrDismiss(UIViewController *vc) {
     [super viewDidLoad];
     WXUIStylePage(self);
     self.title = self.editorTitle ?: @"编辑";
-    self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"取消" style:UIBarButtonItemStylePlain
                                         target:self action:@selector(cancel)];
@@ -129,6 +131,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
     }
 
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    UIView *toolbar = nil;
     UILabel *tipsLabel = nil;
     if (self.tips.length > 0) {
         tipsLabel = [UILabel new];
@@ -138,11 +141,23 @@ static void WXPopOrDismiss(UIViewController *vc) {
         tipsLabel.textColor = [UIColor secondaryLabelColor];
         tipsLabel.numberOfLines = 0;
         tipsLabel.text = self.tips;
-        [self.view addSubview:tipsLabel];
+        toolbar = WXUICardWithContent(tipsLabel, WXUIAccentSurface(), 10);
+    }
+    if (self.renderPreview) {
+        UISegmentedControl *switcher = [[UISegmentedControl alloc] initWithItems:@[@"模板编辑", @"微信预览"]];
+        switcher.selectedSegmentIndex = 0;
+        switcher.accessibilityIdentifier = @"notice-preview-switch";
+        [switcher addTarget:self action:@selector(switchPreview:) forControlEvents:UIControlEventValueChanged];
+        [switcher.heightAnchor constraintGreaterThanOrEqualToConstant:WXUIMinimumTarget].active = YES;
+        toolbar = WXUIStack(toolbar ? @[switcher, toolbar] : @[switcher], UILayoutConstraintAxisVertical, 8);
+    }
+    if (toolbar) {
+        toolbar.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:toolbar];
         [NSLayoutConstraint activateConstraints:@[
-            [tipsLabel.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
-            [tipsLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-            [tipsLabel.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+            [toolbar.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
+            [toolbar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+            [toolbar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16]
         ]];
     }
 
@@ -152,15 +167,15 @@ static void WXPopOrDismiss(UIViewController *vc) {
     self.textView.adjustsFontForContentSizeCategory = YES;
     self.textView.text = self.initialText ?: @"";
     self.textView.textColor = [UIColor labelColor];
-    self.textView.backgroundColor = [UIColor secondarySystemBackgroundColor];
+    self.textView.backgroundColor = WXUISurface();
     self.textView.layer.cornerRadius = 12;
     self.textView.textContainerInset = UIEdgeInsetsMake(12, 10, 12, 10);
     [self.view addSubview:self.textView];
 
-    NSLayoutYAxisAnchor *topAnchor = tipsLabel ? tipsLabel.bottomAnchor : safe.topAnchor;
+    NSLayoutYAxisAnchor *topAnchor = toolbar ? toolbar.bottomAnchor : safe.topAnchor;
     self.bottomConstraint = [self.textView.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16];
     [NSLayoutConstraint activateConstraints:@[
-        [self.textView.topAnchor constraintEqualToAnchor:topAnchor constant:(tipsLabel ? 10 : 16)],
+        [self.textView.topAnchor constraintEqualToAnchor:topAnchor constant:(toolbar ? 10 : 16)],
         [self.textView.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
         [self.textView.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
         self.bottomConstraint,
@@ -172,6 +187,36 @@ static void WXPopOrDismiss(UIViewController *vc) {
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardMoved:)
             name:UIKeyboardWillChangeFrameNotification object:nil];
     }
+    if (self.renderPreview) {
+        self.previewText = [UITextView new];
+        self.previewText.translatesAutoresizingMaskIntoConstraints = NO;
+        self.previewText.backgroundColor = WXUIAccentSurface();
+        self.previewText.textColor = UIColor.labelColor;
+        self.previewText.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        self.previewText.adjustsFontForContentSizeCategory = YES;
+        self.previewText.textContainerInset = UIEdgeInsetsMake(14, 12, 14, 12);
+        self.previewText.layer.cornerRadius = WXUIControlRadius;
+        self.previewText.editable = NO;
+        self.previewText.hidden = YES;
+        [self.view addSubview:self.previewText];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.previewText.topAnchor constraintEqualToAnchor:self.textView.topAnchor],
+            [self.previewText.leadingAnchor constraintEqualToAnchor:self.textView.leadingAnchor],
+            [self.previewText.trailingAnchor constraintEqualToAnchor:self.textView.trailingAnchor],
+            [self.previewText.bottomAnchor constraintEqualToAnchor:self.textView.bottomAnchor]
+        ]];
+    }
+}
+
+- (void)switchPreview:(UISegmentedControl *)switcher {
+    BOOL preview = switcher.selectedSegmentIndex == 1;
+    if (preview) {
+        [self.view endEditing:YES];
+        self.previewText.text = self.renderPreview(self.textView.text);
+        self.previewText.contentOffset = CGPointZero;
+    }
+    self.previewText.hidden = !preview;
+    self.textView.hidden = preview;
 }
 
 - (void)dealloc {
@@ -809,13 +854,21 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     hint.textColor = UIColor.secondaryLabelColor;
     hint.numberOfLines = 0;
     hint.text = @"升级预告留空时，沿用当前会员福利。调整门槛后，现有会员会按新门槛重新判级。";
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self label:@"等级名称"], self.name, [self label:@"升级门槛（米）"], self.threshold,
-        [self label:@"当前会员福利"], self.benefit, [self label:@"升级后可享文案"], self.upgrade, hint
-    ]];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 8;
-    for (UIView *field in @[self.name,self.threshold,self.benefit]) [stack setCustomSpacing:18 afterView:field];
+    UILabel *levelName = WXUILabel(self.level[@"name"] ?: @"新会员等级", UIFontTextStyleTitle3, UIColor.whiteColor);
+    UILabel *rule = WXUILabel(@"累计采购米数决定会员等级", UIFontTextStyleFootnote, UIColor.whiteColor);
+    UIImageView *icon = [[UIImageView alloc] initWithImage:WXUISymbol(@"crown", 26, UIImageSymbolWeightMedium)];
+    icon.tintColor = [UIColor colorWithRed:0.98 green:0.87 blue:0.62 alpha:1.0];
+    icon.contentMode = UIViewContentModeLeft;
+    UIView *hero = WXUICardWithContent(WXUIStack(@[icon, levelName, rule], UILayoutConstraintAxisVertical, 6),
+        WXUIDeepGreen(), 16);
+    UIView *basics = WXUICardWithContent(WXUIStack(@[[self label:@"等级名称"], self.name,
+        [self label:@"升级门槛（米）"], self.threshold], UILayoutConstraintAxisVertical, 8), nil, 14);
+    UIView *benefits = WXUICardWithContent(WXUIStack(@[[self label:@"当前会员福利"], self.benefit,
+        [self label:@"升级后可享文案"], self.upgrade], UILayoutConstraintAxisVertical, 8), nil, 14);
+    UIButton *save = WXUIAction(@"保存等级", @"checkmark", YES);
+    [save addTarget:self action:@selector(save) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = WXUIStack(@[hero, [self label:@"基础设置"], basics, [self label:@"会员福利"],
+        benefits, WXUICardWithContent(hint, WXUIAccentSurface(), 12), save], UILayoutConstraintAxisVertical, 12);
     if (self.deleteLevel) {
         UIButton *delete = [UIButton buttonWithType:UIButtonTypeSystem];
         [delete setTitle:@"删除此等级" forState:UIControlStateNormal];
@@ -824,39 +877,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
         [delete addTarget:self action:@selector(confirmDelete) forControlEvents:UIControlEventTouchUpInside];
         [stack addArrangedSubview:delete];
     }
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.form = [UIScrollView new];
-    self.form.translatesAutoresizingMaskIntoConstraints = NO;
-    self.form.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
-    [self.view addSubview:self.form];
-    [self.form addSubview:stack];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide, *content = self.form.contentLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [self.form.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [self.form.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [self.form.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [content.widthAnchor constraintEqualToAnchor:self.form.frameLayoutGuide.widthAnchor],
-        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:16],
-        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
-        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16],
-        [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20]
-    ]];
-    if (@available(iOS 15.0, *)) {
-        [self.form.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor].active = YES;
-    } else {
-        [self.form.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor].active = YES;
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardMoved:)
-            name:UIKeyboardWillChangeFrameNotification object:nil];
-    }
-}
-- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
-- (void)keyboardMoved:(NSNotification *)notification {
-    if (!self.view.window) return;
-    CGRect frame = [self.view convertRect:[notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue]
-        fromCoordinateSpace:self.view.window.screen.coordinateSpace];
-    UIEdgeInsets insets = UIEdgeInsetsMake(0, 0, MAX(0, CGRectGetMaxY(self.form.frame) - CGRectGetMinY(frame)), 0);
-    self.form.contentInset = insets;
-    self.form.scrollIndicatorInsets = insets;
+    self.form = WXUIInstallForm(self, stack);
 }
 - (UILabel *)label:(NSString *)text {
     UILabel *label = [UILabel new];
@@ -973,7 +994,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 @property (nonatomic, strong) UIView *tierBar;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *detailLabel;
-@property (nonatomic, strong) UILabel *accountLabel;
+@property (nonatomic, strong) UIStackView *accounts;
 @property (nonatomic, strong) UIButton *manageButton;
 @end
 
@@ -998,11 +1019,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         _detailLabel.textColor = [UIColor secondaryLabelColor];
         _detailLabel.numberOfLines = 0;
 
-        _accountLabel = WXUILabel(nil, UIFontTextStyleFootnote, WXUIAccent());
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _detailLabel, _accountLabel]];
+        _accounts = WXUIStack(@[], UILayoutConstraintAxisHorizontal, 6);
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _detailLabel, _accounts]];
         stack.translatesAutoresizingMaskIntoConstraints = NO;
         stack.axis = UILayoutConstraintAxisVertical;
-        stack.spacing = 4;
+        stack.spacing = 6;
         [self.contentView addSubview:stack];
 
         _manageButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1325,24 +1346,61 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 @implementation WXFreightSettingsVC
 
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    WXUIFitTableHeader(self.tableView);
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     WXUIStylePage(self);
     self.title = @"运费补贴管理";
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 54;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refreshOverview];
+    [self.tableView reloadData];
+}
+
+- (void)refreshOverview {
+    NSDictionary *overview = [WXFreightStore.shared overviewAt:NSDate.date];
+    NSString *(^money)(NSString *) = ^NSString *(NSString *key) {
+        return overview ? [@"¥" stringByAppendingString:[WXFreightStore amountFromCents:[overview[key] integerValue]]] : @"—";
+    };
+    UIView *hero = WXUICardWithContent(WXUIStack(@[
+        WXUILabel(@"运费补贴总余额", UIFontTextStyleHeadline, UIColor.whiteColor),
+        WXUILabel(overview ? money(@"balance") : @"暂无法读取", UIFontTextStyleLargeTitle, UIColor.whiteColor),
+        WXUILabel(overview ? [NSString stringWithFormat:@"%@ 位客户有余额", overview[@"customers"]] : @"稍后返回重试",
+            UIFontTextStyleFootnote, UIColor.whiteColor)
+    ], UILayoutConstraintAxisVertical, 6), WXUIDeepGreen(), 16);
+    BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    UIStackView *totals = WXUIStack(@[WXUIStat(@"本月发放", money(@"granted"), @"plus.circle"),
+        WXUIStat(@"本月扣除", money(@"used"), @"minus.circle"),
+        WXUIStat(@"本月过期", money(@"expired"), @"hourglass")],
+        large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal, 8);
+    totals.distribution = large ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
+    WXUISetTableHeader(self.tableView, WXUIStack(@[hero, WXUICardWithContent(totals, nil, 12)],
+        UILayoutConstraintAxisVertical, 8));
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 2; }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    WXUIStyleCell(cell);
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     if (indexPath.row == 0) {
         cell.accessibilityIdentifier = @"freight-grant-all";
         cell.textLabel.text = @"批量发放给全部客户";
         cell.detailTextLabel.text = @"核对人数和总金额后确认";
+        cell.imageView.image = WXUIIconBadge(@"person.2", nil);
         return cell;
     }
     cell.textLabel.text = @"默认有效期";
+    cell.imageView.image = WXUIIconBadge(@"calendar", nil);
     NSDate *expiry = [WXFreightStore defaultExpirationFromDate:NSDate.date];
     cell.detailTextLabel.text = expiry
         ? [NSString stringWithFormat:@"%@ 到期", [WXRepCommon formatDate:[expiry dateByAddingTimeInterval:-1]]]
@@ -1388,30 +1446,25 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [self showFreightMessage:@"本机账本暂无客户。" title:@"没有可发放的客户"];
         return;
     }
-    UIAlertController *input = [WXMemberUI alertControllerWithTitle:@"批量发放运费补贴"
-        message:[NSString stringWithFormat:@"全部本机客户 · %lu 人", (unsigned long)customers.count]
-        preferredStyle:UIAlertControllerStyleAlert];
-    [input addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"每位客户补贴（元）";
-        field.keyboardType = UIKeyboardTypeDecimalPad;
-    }];
-    [input addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = @"备注（选填）"; }];
-    [input addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [input addAction:[UIAlertAction actionWithTitle:@"核对本批" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSInteger cents = [WXFreightStore centsFromAmount:input.textFields.firstObject.text];
-        NSString *note = input.textFields.lastObject.text ?: @"";
-        dispatch_async(dispatch_get_main_queue(), ^{ [self confirmBatchFor:customers cents:cents note:note]; });
-    }]];
-    [self presentViewController:input animated:YES completion:nil];
+    WXFreightFormVC *form = [WXFreightFormVC new];
+    form.title = @"批量运费补贴";
+    form.scopeText = @"发放给全部本机客户";
+    form.balanceText = [NSString stringWithFormat:@"%lu 人", (unsigned long)customers.count];
+    form.batchCount = customers.count;
+    form.actionTitle = @"核对本批";
+    NSDate *expiry = [WXFreightStore defaultExpirationFromDate:NSDate.date];
+    form.expiryText = [WXFreightStore labelForExpiration:expiry];
+    __weak typeof(self) weakSelf = self;
+    form.submit = ^(WXFreightFormVC *page, NSInteger cents, NSString *note) {
+        [weakSelf confirmBatchFrom:page customers:customers cents:cents note:note expiry:expiry];
+    };
+    [self.navigationController pushViewController:form animated:YES];
 }
 
-- (void)confirmBatchFor:(NSArray<NSString *> *)customers cents:(NSInteger)cents note:(NSString *)note {
-    if (cents <= 0 || customers.count > (NSUInteger)(NSIntegerMax / cents)) {
-        [self showFreightMessage:@"请输入大于零的金额，最多两位小数。" title:@"金额无效"];
-        return;
-    }
-    NSDate *expiry = [WXFreightStore defaultExpirationFromDate:NSDate.date];
-    NSString *time = expiry ? [WXRepCommon formatDate:[expiry dateByAddingTimeInterval:-1]] : @"永久有效";
+- (void)confirmBatchFrom:(WXFreightFormVC *)page customers:(NSArray<NSString *> *)customers
+                   cents:(NSInteger)cents note:(NSString *)note expiry:(NSDate *)expiry {
+    if (page.presentedViewController) return;
+    NSString *time = [WXFreightStore labelForExpiration:expiry];
     NSString *total = [WXFreightStore amountFromCents:cents * (NSInteger)customers.count];
     NSString *message = [NSString stringWithFormat:@"发放范围：全部本机客户\n客户人数：%lu\n每人金额：%@ 元\n预计总额：%@ 元\n有效期限：%@%@%@",
         (unsigned long)customers.count, [WXFreightStore amountFromCents:cents], total, time, note.length ? @"\n备注：" : @"", note];
@@ -1419,16 +1472,19 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"确认批量发放"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak WXFreightFormVC *weakPage = page;
     [confirm addAction:[UIAlertAction actionWithTitle:@"确认发放" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        WXFreightFormVC *form = weakPage;
+        if (!form) return;
         if ([WXSettings shared].testMode ||
             ![[NSSet setWithArray:customers] isEqualToSet:[NSSet setWithArray:[WXPointsStore.sharedStore allWxidsSortedByPoints]]]) {
-            [self showFreightMessage:@"客户范围或记账模式有变化，请重新核对。" title:@"本批未入账"];
+            dispatch_async(dispatch_get_main_queue(), ^{ [form showMessage:@"本批未入账" detail:@"客户范围或记账模式有变化，请返回后重新核对。"]; });
             return;
         }
         NSDictionary *result = [[WXFreightStore shared] grantBatch:batch customers:customers cents:cents
             expiresAt:expiry note:note at:NSDate.date];
         if (result[@"error"]) {
-            [self showFreightMessage:result[@"error"] title:@"发放未完成"];
+            dispatch_async(dispatch_get_main_queue(), ^{ [form showMessage:@"发放未完成" detail:result[@"error"]]; });
             return;
         }
         NSString *summary = [NSString stringWithFormat:@"成功 %@ 人 · 失败 %@ 人 · 跳过 %@ 人\n实际发放 %@ 元",
@@ -1440,12 +1496,17 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             WXFreightBatchNoticesVC *notices = [[WXFreightBatchNoticesVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
             notices.batch = batch;
             notices.customers = result[@"customers"];
-            [self.navigationController pushViewController:notices animated:YES];
+            NSMutableArray *path = [form.navigationController.viewControllers mutableCopy];
+            [path removeLastObject];
+            [path addObject:notices];
+            [form.navigationController setViewControllers:path animated:YES];
         }]];
-        [done addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
-        [self presentViewController:done animated:YES completion:nil];
+        [done addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+            [form.navigationController popViewControllerAnimated:YES];
+        }]];
+        dispatch_async(dispatch_get_main_queue(), ^{ [form presentViewController:done animated:YES completion:nil]; });
     }]];
-    [self presentViewController:confirm animated:YES completion:nil];
+    [page presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)editExpirationDay {
@@ -1519,6 +1580,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 @end
 
 @implementation WXSettingsVC
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (self.customersOnly || [self.settingsTitle isEqualToString:@"会员等级"]) WXUIFitTableHeader(self.tableView);
+}
 
 - (void)reloadFreightBalances {
     self.listFreightBalances = [[WXFreightStore shared] balancesAt:NSDate.date];
@@ -1911,8 +1977,39 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     if ([self.displayOrder containsObject:@"客户管理"]) {
         [self reloadCustomers];
         [self reloadFreightBalances];
+        if (self.customersOnly) [self updateCustomerOverview];
     }
+    if ([self.settingsTitle isEqualToString:@"会员等级"]) [self updateLevelOverview];
     [self.tableView reloadData];
+}
+
+- (void)updateCustomerOverview {
+    NSUInteger count = [WXPointsStore.sharedStore totalCount];
+    NSDictionary *month = [WXPointsStore.sharedStore ledgerSummaryForMonth:NSDate.date];
+    NSUInteger balances = 0;
+    for (NSNumber *amount in self.listFreightBalances.allValues) if (amount.integerValue > 0) balances++;
+    UILabel *title = WXUILabel(@"全部客户", UIFontTextStyleSubheadline, UIColor.whiteColor);
+    UILabel *value = WXUILabel([NSString stringWithFormat:@"%lu 人", (unsigned long)count],
+        UIFontTextStyleLargeTitle, UIColor.whiteColor);
+    UILabel *detail = WXUILabel([NSString stringWithFormat:@"本月有采购 %@ 人 · 有运费余额 %@",
+        month[@"monthlyActiveCustomers"] ?: @0,
+        self.listFreightBalances ? [NSString stringWithFormat:@"%lu 人", (unsigned long)balances] : @"暂不可读"],
+        UIFontTextStyleFootnote, [UIColor.whiteColor colorWithAlphaComponent:0.84]);
+    WXUISetTableHeader(self.tableView, WXUICardWithContent(
+        WXUIStack(@[title, value, detail], UILayoutConstraintAxisVertical, 4), WXUIDeepGreen(), 14));
+}
+
+- (void)updateLevelOverview {
+    NSArray *levels = self.cfg.levels;
+    NSInteger highest = 0;
+    for (NSDictionary *level in levels) highest = MAX(highest, [level[@"min"] integerValue]);
+    UILabel *title = WXUILabel(@"会员等级体系", UIFontTextStyleTitle3, UIColor.whiteColor);
+    UILabel *summary = WXUILabel([NSString stringWithFormat:@"%lu 个等级 · 最高门槛 %ld 米",
+        (unsigned long)levels.count, (long)highest], UIFontTextStyleSubheadline,
+        [UIColor.whiteColor colorWithAlphaComponent:0.84]);
+    UILabel *rule = WXUILabel(@"按累计采购米数判级", UIFontTextStyleCaption1, UIColor.whiteColor);
+    WXUISetTableHeader(self.tableView, WXUICardWithContent(
+        WXUIStack(@[title, summary, rule], UILayoutConstraintAxisVertical, 6), WXUIDeepGreen(), 14));
 }
 
 - (NSArray<NSString *> *)customerList {
@@ -2575,9 +2672,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
             [self setDetail:@"读取剪贴板中的等级配置口令并覆盖本机" forCell:cell];
         } else {
             NSDictionary *lv = self.cfg.levels[row];
-            cell.textLabel.text = [NSString stringWithFormat:@"%@（满 %@ 米）", lv[@"name"], lv[@"min"]];
-            cell.imageView.image = WXSettingsRowIcon(@"star.fill", WXTierColorForLevelName(lv[@"name"]));
-            [self setDetail:lv[@"benefit"] forCell:cell];
+            cell.textLabel.text = lv[@"name"];
+            cell.imageView.image = WXSettingsRowIcon(row == 0 ? @"crown" : @"rosette", WXUIHonor());
+            NSString *benefit = lv[@"benefit"];
+            NSString *threshold = [NSString stringWithFormat:@"累计采购 ≥ %@ 米", lv[@"min"]];
+            [self setDetail:benefit.length ? [NSString stringWithFormat:@"%@\n%@", threshold, benefit] : threshold forCell:cell];
         }
     }
     else if (sec == 6) {
@@ -2745,8 +2844,13 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         NSString *freight = self.listFreightBalances
             ? [NSString stringWithFormat:@"%@ 元", [WXFreightStore amountFromCents:[self.listFreightBalances[wxid] integerValue]]]
             : @"暂不可读";
-        cCell.accountLabel.text = [NSString stringWithFormat:@"采购 %ld 米 · 积分 %ld 分 · 运费 %@",
-            (long)meters, (long)points, freight];
+        for (UIView *metric in cCell.accounts.arrangedSubviews) [metric removeFromSuperview];
+        BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(cCell.traitCollection.preferredContentSizeCategory);
+        cCell.accounts.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+        cCell.accounts.distribution = largeText ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
+        [cCell.accounts addArrangedSubview:WXUIStat(@"累计采购", [NSString stringWithFormat:@"%ld 米", (long)meters], @"shippingbox")];
+        [cCell.accounts addArrangedSubview:WXUIStat(@"可用积分", [NSString stringWithFormat:@"%ld 分", (long)points], @"cylinder")];
+        [cCell.accounts addArrangedSubview:WXUIStat(@"运费补贴", freight, @"truck.box")];
         if (self.customersOnly) {
             cCell.manageButton.accessibilityLabel = [NSString stringWithFormat:@"管理%@", name];
             cCell.manageButton.tag = row;
@@ -3904,9 +4008,10 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     WXTextEditorVC *editor = [WXTextEditorVC new];
     editor.editorTitle = @"拿货通知";
     editor.initialText = [self.cfg purchaseNoticeTemplate];
-    editor.tips = @"使用右上角菜单预览或调整显示顺序。换行直接按回车。";
+    editor.tips = @"字段内容在预览中替换。可通过右上角调整显示顺序。";
     __weak WXTextEditorVC *weakEditor = editor;
     __weak typeof(self) weakSelf = self;
+    editor.renderPreview = ^NSString *(NSString *text) { return [weakSelf.cfg previewPurchaseNoticeTemplate:text]; };
     editor.saveValidatedText = ^BOOL(NSString *value) {
         return [weakSelf.cfg savePurchaseNoticeTemplate:value];
     };

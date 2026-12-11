@@ -109,6 +109,7 @@
 
 @interface WXSettingsVC (MemberCenterSmokeDesign)
 + (UIViewController *)editorForTitle:(NSString *)title sections:(NSArray<NSString *> *)sections;
+- (void)editPurchaseNoticeInNavigation:(UINavigationController *)navigation;
 @end
 
 static NSIndexPath *SmokeRowWithTitle(UITableView *table, NSString *title) {
@@ -164,6 +165,15 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     for (UIView *child in view.subviews) {
         UIButton *found = FindButtonContaining(child, needle);
         if (found) return found;
+    }
+    return nil;
+}
+
+static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
+    if ([view.accessibilityIdentifier isEqualToString:identifier]) return view;
+    for (UIView *child in view.subviews) {
+        UIView *match = ViewWithIdentifier(child, identifier);
+        if (match) return match;
     }
     return nil;
 }
@@ -1718,7 +1728,7 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
 
 - (void)saveRedesignPreviews:(NSArray<UIViewController *> *)pages index:(NSUInteger)index
                  navigation:(UINavigationController *)navigation {
-    if (index == pages.count) { [self writeReport]; return; }
+    if (index == pages.count) { [self verifyRedesignedSubpages:navigation]; return; }
     NSArray *names = @[@"16-customer-list", @"17-freight-settings", @"18-notice-settings", @"19-member-levels"];
     [navigation setViewControllers:@[navigation.viewControllers.firstObject, pages[index]] animated:NO];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -1728,6 +1738,115 @@ static UIButton *FindButtonContaining(UIView *view, NSString *needle) {
     });
 }
 
+- (void)verifyRedesignedSubpages:(UINavigationController *)navigation {
+    NSString *customer = @"fixture-member-center";
+    WXFreightStore *freight = WXFreightStore.shared;
+    NSDate *now = NSDate.date;
+    NSDate *expiry = [WXFreightStore expirationFromDate:now preset:@"nextMonth" customDay:nil];
+    [freight apply:@"grant" cents:20000 customer:customer expiresAt:expiry source:@"test"
+        note:@"本机模拟测试" operation:@"fixture-design-grant" batch:nil at:now];
+    [freight apply:@"debit" cents:5000 customer:customer expiresAt:nil source:@"test"
+        note:@"运费抵扣测试" operation:@"fixture-design-debit" batch:nil at:now];
+    NSDictionary *overview = [freight overviewAt:now];
+    [self check:[overview[@"balance"] integerValue] >= 15000 && [overview[@"granted"] integerValue] >= 20000 &&
+        [overview[@"used"] integerValue] >= 5000 message:@"Freight overview omitted real balance or monthly adjustments"];
+    BOOL testMode = WXSettings.shared.testMode;
+    WXSettings.shared.testMode = NO;
+    UIViewController *root = navigation.viewControllers.firstObject;
+    WXMemberCustomerVC *detail = [[WXMemberCustomerVC alloc] initWithWxid:customer];
+    UITableViewController *freightPage = (UITableViewController *)[WXSettingsVC freightManagementPage];
+    WXSettingsVC *notice = (WXSettingsVC *)[WXSettingsVC customerNoticePage];
+    [navigation setViewControllers:@[root, detail] animated:NO];
+    void (^select)(UITableViewController *, NSInteger, NSInteger) = ^(UITableViewController *page, NSInteger section, NSInteger row) {
+        [page.tableView.delegate tableView:page.tableView didSelectRowAtIndexPath:
+            [NSIndexPath indexPathForRow:row inSection:section]];
+    };
+    void (^pop)(void) = ^{ [navigation popViewControllerAnimated:NO]; };
+    NSArray *steps = @[
+        ^NSString *{ select(detail, 1, 2); return @"20-purchase-history"; },
+        ^NSString *{ pop(); select(detail, 1, 3); return @"21-points-account"; },
+        ^NSString *{ pop(); select(detail, 3, 1); return @"22-customer-freight"; },
+        ^NSString *{
+            UISegmentedControl *filter = (UISegmentedControl *)ViewWithIdentifier(navigation.topViewController.view, @"freight-ledger-filter");
+            [self check:filter.numberOfSegments == 4 message:@"Freight history filter did not open"];
+            filter.selectedSegmentIndex = 2;
+            [filter sendActionsForControlEvents:UIControlEventValueChanged];
+            UITableViewController *account = (UITableViewController *)navigation.topViewController;
+            UITableViewCell *entry = [account.tableView.dataSource tableView:account.tableView
+                cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+            [self check:[entry.textLabel.text containsString:@"50.00"] message:@"Freight usage filter did not show the actual debit"];
+            [account.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
+                atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+            return @"23-freight-ledger";
+        },
+        ^NSString *{
+            [(UIButton *)ViewWithIdentifier(navigation.topViewController.view, @"freight-account-grant")
+                sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return @"24-freight-grant";
+        },
+        ^NSString *{
+            pop();
+            [(UIButton *)ViewWithIdentifier(navigation.topViewController.view, @"freight-account-debit")
+                sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return @"25-freight-debit";
+        },
+        ^NSString *{
+            pop();
+            [(UIButton *)ViewWithIdentifier(navigation.topViewController.view, @"freight-account-restore")
+                sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return @"26-freight-restore";
+        },
+        ^NSString *{
+            [navigation setViewControllers:@[root, freightPage] animated:NO];
+            select(freightPage, 0, 0);
+            UITextField *amount = (UITextField *)ViewWithIdentifier(navigation.topViewController.view, @"freight-form-amount");
+            amount.text = @"50";
+            [amount sendActionsForControlEvents:UIControlEventEditingChanged];
+            UILabel *estimate = (UILabel *)ViewWithIdentifier(navigation.topViewController.view, @"freight-batch-estimate");
+            [self check:[estimate.text containsString:@"预计发放"] message:@"Batch amount did not update the preview"];
+            return @"27-freight-batch";
+        },
+        ^NSString *{
+            [(UIButton *)ViewWithIdentifier(navigation.topViewController.view, @"freight-form-submit")
+                sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return @"28-freight-confirm";
+        }
+    ];
+    [self runDesignPreviewSteps:steps index:0 completion:^{
+        UIViewController *batch = navigation.topViewController;
+        [self check:[batch.presentedViewController.title isEqualToString:@"确认批量发放"]
+            message:@"Batch did not require a second confirmation"];
+        [batch dismissViewControllerAnimated:NO completion:^{
+            [navigation setViewControllers:@[root, notice] animated:NO];
+            [notice editPurchaseNoticeInNavigation:navigation];
+            NSArray *noticeSteps = @[
+                ^NSString *{ return @"29-notice-template-editor"; },
+                ^NSString *{
+                    UISegmentedControl *segment = (UISegmentedControl *)ViewWithIdentifier(navigation.topViewController.view, @"notice-preview-switch");
+                    [self check:segment.numberOfSegments == 2 message:@"The template editor lost its preview switch"];
+                    segment.selectedSegmentIndex = 1;
+                    [segment sendActionsForControlEvents:UIControlEventValueChanged];
+                    return @"30-notice-preview";
+                }
+            ];
+            [self runDesignPreviewSteps:noticeSteps index:0 completion:^{
+                WXSettings.shared.testMode = testMode;
+                [self writeReport];
+            }];
+        }];
+    }];
+}
+
+- (void)runDesignPreviewSteps:(NSArray *)steps index:(NSUInteger)index completion:(dispatch_block_t)done {
+    if (index >= steps.count) { done(); return; }
+    NSString *(^open)(void) = steps[index];
+    NSString *name = open();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.24 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self.window layoutIfNeeded];
+        [self savePreview:name];
+        [self runDesignPreviewSteps:steps index:index + 1 completion:done];
+    });
+}
 - (void)verifyRepurchaseLedgerRoster:(WXPointsStore *)store navigation:(UINavigationController *)navigation
                           completion:(void (^)(void))done {
     NSString *wxid = @"fixture-repurchase-ledger-roster";

@@ -93,6 +93,130 @@ void WXUIStyleCard(UIView *card, UIColor *color) {
     card.layer.cornerRadius = WXUICardRadius;
 }
 
+UIStackView *WXUIStack(NSArray<UIView *> *views, UILayoutConstraintAxis axis, CGFloat spacing) {
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:views];
+    stack.axis = axis;
+    stack.spacing = spacing;
+    return stack;
+}
+
+UIView *WXUICardWithContent(UIView *content, UIColor *color, CGFloat inset) {
+    UIView *card = [UIView new];
+    WXUIStyleCard(card, color);
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:content];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:inset],
+        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-inset],
+        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:inset],
+        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-inset]
+    ]];
+    return card;
+}
+
+UIView *WXUIStat(NSString *title, NSString *value, NSString *symbol) {
+    UILabel *caption = WXUILabel(title, UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
+    UILabel *number = WXUILabel(value, UIFontTextStyleHeadline, UIColor.labelColor);
+    number.lineBreakMode = NSLineBreakByCharWrapping;
+    UIImageView *icon = [[UIImageView alloc] initWithImage:WXUISymbol(symbol, 17, UIImageSymbolWeightMedium)];
+    icon.tintColor = WXUIAccent();
+    icon.contentMode = UIViewContentModeLeft;
+    return WXUIStack(@[icon, caption, number], UILayoutConstraintAxisVertical, 4);
+}
+
+UIButton *WXUIAction(NSString *title, NSString *symbol, BOOL primary) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setTitle:title forState:UIControlStateNormal];
+    if (symbol.length) [button setImage:WXUISymbol(symbol, 15, UIImageSymbolWeightSemibold) forState:UIControlStateNormal];
+    button.tintColor = primary ? UIColor.whiteColor : WXUIAccent();
+    button.backgroundColor = primary ? WXUIDeepGreen() : WXUIAccentSurface();
+    button.layer.cornerRadius = WXUIControlRadius;
+    button.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    button.titleLabel.adjustsFontForContentSizeCategory = YES;
+    button.titleLabel.numberOfLines = 0;
+    button.titleLabel.textAlignment = NSTextAlignmentCenter;
+    button.contentEdgeInsets = UIEdgeInsetsMake(10, 12, 10, 12);
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:WXUIMinimumTarget].active = YES;
+    return button;
+}
+
+void WXUISetTableHeader(UITableView *table, UIView *content) {
+    CGFloat width = CGRectGetWidth(table.bounds);
+    if (width <= 0) width = CGRectGetWidth(UIScreen.mainScreen.bounds);
+    UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 1)];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [wrapper addSubview:content];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:WXUIPageInset],
+        [content.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-WXUIPageInset],
+        [content.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:8],
+        [content.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-8]
+    ]];
+    table.tableHeaderView = wrapper;
+    WXUIFitTableHeader(table);
+}
+
+void WXUIFitTableHeader(UITableView *table) {
+    UIView *header = table.tableHeaderView;
+    CGFloat width = CGRectGetWidth(table.bounds);
+    if (!header || width <= 0) return;
+    CGSize fit = [header systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
+        withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    CGRect frame = CGRectMake(0, 0, width, ceil(fit.height));
+    if (CGRectEqualToRect(frame, header.frame)) return;
+    header.frame = frame;
+    table.tableHeaderView = header;
+}
+
+@interface WXUIFormScrollView : UIScrollView
+@property (nonatomic, strong) id keyboardObserver;
+@end
+
+@implementation WXUIFormScrollView
+- (void)dealloc {
+    if (_keyboardObserver) [NSNotificationCenter.defaultCenter removeObserver:_keyboardObserver];
+}
+@end
+
+UIScrollView *WXUIInstallForm(UIViewController *controller, UIView *content) {
+    UIView *view = controller.view;
+    WXUIFormScrollView *scroll = [WXUIFormScrollView new];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    [view addSubview:scroll];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:content];
+    UILayoutGuide *safe = view.safeAreaLayoutGuide;
+    UILayoutGuide *area = scroll.contentLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [area.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
+        [content.leadingAnchor constraintEqualToAnchor:area.leadingAnchor constant:WXUIPageInset],
+        [content.trailingAnchor constraintEqualToAnchor:area.trailingAnchor constant:-WXUIPageInset],
+        [content.topAnchor constraintEqualToAnchor:area.topAnchor constant:12],
+        [content.bottomAnchor constraintEqualToAnchor:area.bottomAnchor constant:-20]
+    ]];
+    if (@available(iOS 15.0, *)) {
+        [scroll.bottomAnchor constraintEqualToAnchor:view.keyboardLayoutGuide.topAnchor].active = YES;
+    } else {
+        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor].active = YES;
+        __weak UIScrollView *weakScroll = scroll;
+        scroll.keyboardObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillChangeFrameNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+                UIScrollView *form = weakScroll;
+                if (!form.window) return;
+                CGRect keyboard = [form convertRect:[notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue]
+                    fromCoordinateSpace:form.window.screen.coordinateSpace];
+                UIEdgeInsets inset = UIEdgeInsetsMake(0, 0, MAX(0, CGRectGetMaxY(form.bounds) - CGRectGetMinY(keyboard)), 0);
+                form.contentInset = inset;
+                form.scrollIndicatorInsets = inset;
+            }];
+    }
+    return scroll;
+}
+
 void WXUIStylePage(UIViewController *page) {
     page.view.backgroundColor = WXUIBackground();
     page.view.tintColor = WXUIAccent();

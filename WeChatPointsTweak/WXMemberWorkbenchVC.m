@@ -501,7 +501,7 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *sym
     self.pointsCaption = WXWorkbenchLabel(@"当前总积分", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
     UILabel *freightCaption = WXWorkbenchLabel(@"运费总余额", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
     UIView *purchase = WXWorkbenchMetric(self.purchaseCaption, self.purchaseTotal, @"cart");
-    UIView *points = WXWorkbenchMetric(self.pointsCaption, self.pointsTotal, @"circle.stack");
+    UIView *points = WXWorkbenchMetric(self.pointsCaption, self.pointsTotal, @"cylinder");
     UIView *freight = WXWorkbenchMetric(freightCaption, self.freightTotal, @"truck.box");
     self.overviewMetrics = WXWorkbenchStack(@[purchase, points, freight], UILayoutConstraintAxisHorizontal, 8);
     UIStackView *members = WXWorkbenchStack(@[self.customerCaption, self.customerCount], UILayoutConstraintAxisVertical, 4);

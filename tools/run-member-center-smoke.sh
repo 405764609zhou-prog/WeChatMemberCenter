@@ -63,7 +63,7 @@ xcrun simctl install "$device" "$bundle"
 xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
 container="$(xcrun simctl get_app_container "$device" "$bundle_id" data)"
 report="$container/Documents/member-center-smoke.txt"
-for attempt in {1..25}; do
+for attempt in {1..40}; do
     if [[ -f "$report" ]]; then
         cat "$report"
         grep -qx PASS "$report"
@@ -74,6 +74,7 @@ for attempt in {1..25}; do
         cp "$container/Documents/"{11-shipping-import,12-repurchase-customer-list}.png "$RUNNER_TEMP/member-center-ui-preview/"
         cp "$container/Documents/13-notice-placeholder-copy.png" "$RUNNER_TEMP/member-center-ui-preview/"
         cp "$container/Documents/"{14-workbench,15-member-ledger-dark,16-customer-list,17-freight-settings,18-notice-settings,19-member-levels}.png "$RUNNER_TEMP/member-center-ui-preview/"
+        cp "$container/Documents/"{20-purchase-history,21-points-account,22-customer-freight,23-freight-ledger,24-freight-grant,25-freight-debit,26-freight-restore,27-freight-batch,28-freight-confirm,29-notice-template-editor,30-notice-preview}.png "$RUNNER_TEMP/member-center-ui-preview/"
         cat "$container/Documents/07-audit-results.txt"
         exit
     fi

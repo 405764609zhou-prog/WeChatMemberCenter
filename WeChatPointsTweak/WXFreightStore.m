@@ -35,13 +35,17 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     if ([account[@"balance"] integerValue] <= 0) return @"暂无可用补贴";
     NSDate *end = account[@"nextExpiration"];
     if (!end) return @"永久有效";
+    return [NSString stringWithFormat:@"%@ 到期 %@ 元", [self labelForExpiration:end],
+        [self amountFromCents:[account[@"expiring"] integerValue]]];
+}
+
++ (NSString *)labelForExpiration:(NSDate *)end {
+    if (!end) return @"永久有效";
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
     formatter.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
     formatter.dateFormat = @"yyyy-MM-dd";
-    return [NSString stringWithFormat:@"%@ 到期 %@ 元",
-        [formatter stringFromDate:[end dateByAddingTimeInterval:-1]],
-        [self amountFromCents:[account[@"expiring"] integerValue]]];
+    return [formatter stringFromDate:[end dateByAddingTimeInterval:-1]];
 }
 
 + (NSDate *)expirationFromDate:(NSDate *)date preset:(NSString *)preset customDay:(NSDate *)customDay {
@@ -246,6 +250,39 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
         }
         if (expired && ![self saveState:state]) return nil;
         return [balances copy];
+    }
+}
+
+- (NSDictionary *)overviewAt:(NSDate *)date {
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    NSDateInterval *month = [calendar dateIntervalOfUnit:NSCalendarUnitMonth forDate:date];
+    @synchronized (self) {
+        NSMutableDictionary *state = [self readState];
+        if (!state) return nil;
+        NSInteger total = 0, customers = 0, granted = 0, used = 0, expired = 0;
+        BOOL changed = NO;
+        NSDictionary *accounts = state[@"accounts"];
+        for (NSString *customer in accounts) {
+            NSMutableDictionary *account = accounts[customer];
+            changed = [self expireForCustomer:customer account:account at:date] || changed;
+            NSInteger balance = [self balance:account];
+            total += balance;
+            customers += balance > 0;
+            for (NSDictionary *entry in account[@"ledger"]) {
+                NSDate *time = entry[@"date"];
+                if (![time isKindOfClass:NSDate.class] || [time compare:month.startDate] == NSOrderedAscending ||
+                    [time compare:date] == NSOrderedDescending) continue;
+                NSInteger cents = [entry[@"cents"] integerValue];
+                NSString *kind = entry[@"kind"];
+                if ([kind isEqualToString:@"grant"]) granted += cents;
+                else if ([kind isEqualToString:@"debit"]) used += cents;
+                else if ([kind isEqualToString:@"expire"]) expired += cents;
+            }
+        }
+        if (changed && ![self saveState:state]) return nil;
+        return @{@"balance":@(total), @"customers":@(customers), @"granted":@(granted),
+            @"used":@(used), @"expired":@(expired)};
     }
 }
 
