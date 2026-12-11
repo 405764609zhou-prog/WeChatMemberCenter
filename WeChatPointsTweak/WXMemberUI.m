@@ -220,6 +220,7 @@ UIScrollView *WXUIInstallForm(UIViewController *controller, UIView *content) {
 void WXUIStylePage(UIViewController *page) {
     page.view.backgroundColor = WXUIBackground();
     page.view.tintColor = WXUIAccent();
+    page.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
     UINavigationBarAppearance *appearance = [UINavigationBarAppearance new];
     [appearance configureWithDefaultBackground];
     appearance.backgroundColor = WXUIBackground();

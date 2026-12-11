@@ -1806,6 +1806,9 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         ^NSString *{
             [navigation setViewControllers:@[root, freightPage] animated:NO];
             select(freightPage, 0, 0);
+            return nil;
+        },
+        ^NSString *{
             UITextField *amount = (UITextField *)ViewWithIdentifier(navigation.topViewController.view, @"freight-form-amount");
             amount.text = @"50";
             [amount sendActionsForControlEvents:UIControlEventEditingChanged];
@@ -1864,7 +1867,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [UIView performWithoutAnimation:^{ name = open(); }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.44 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self.window layoutIfNeeded];
-        [self savePreview:name];
+        if (name.length) [self savePreview:name];
         [self runDesignPreviewSteps:steps index:index + 1 completion:done];
     });
 }
