@@ -58,7 +58,6 @@ jobs:
         run: bash tools/run-member-center-smoke.sh
 
       - name: Store iPhone settings and follow-up previews
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: member-center-ui-preview

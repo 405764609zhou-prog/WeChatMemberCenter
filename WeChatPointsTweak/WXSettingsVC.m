@@ -1031,6 +1031,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [self.contentView addSubview:stack];
 
         _manageButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _manageButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        _manageButton.titleLabel.adjustsFontForContentSizeCategory = YES;
         _manageButton.frame = CGRectMake(0, 0, 48, 44);
         [_manageButton setTitle:@"管理" forState:UIControlStateNormal];
 
@@ -2840,6 +2842,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         if (self.customersOnly) {
             cCell.manageButton.accessibilityLabel = [NSString stringWithFormat:@"管理%@", name];
             cCell.manageButton.tag = row;
+            [cCell.manageButton sizeToFit];
+            CGRect mf = cCell.manageButton.frame;
+            mf.size.width = MAX(48.0, ceil(mf.size.width) + 8.0);
+            mf.size.height = MAX(44.0, ceil(mf.size.height));
+            cCell.manageButton.frame = mf;
             [cCell.manageButton removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
             [cCell.manageButton addTarget:self action:@selector(manageCustomer:) forControlEvents:UIControlEventTouchUpInside];
             cCell.accessoryType = UITableViewCellAccessoryNone;

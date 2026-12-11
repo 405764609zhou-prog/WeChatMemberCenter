@@ -5,9 +5,76 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 bundle="$work/MemberCenterSmoke.app"
 bundle_id=local.membercentersmoke
+diagnostics="${RUNNER_TEMP:-$work}/member-center-smoke-diagnostics"
+previews="${RUNNER_TEMP:-$work}/member-center-ui-preview"
+container=""
+app_pid=""
+capture_names=(05-member-ledger 14-workbench 16-customer-list 19-member-levels 22-customer-freight 27-freight-batch 28-freight-confirm)
+case "${1:-core}" in
+    core) ;;
+    full)
+        capture_names=(01-member-settings 02-repurchase-settings 03-follow-up 04-repurchase-queue
+            05-member-ledger 06-weekly-ranking 07-role-editor 08-weekly-large-type 09-follow-up-two-drafts
+            10-member-level-editor 11-shipping-import 12-repurchase-customer-list 13-notice-placeholder-copy
+            14-workbench 15-member-ledger-dark 16-customer-list 17-freight-settings 18-notice-settings
+            19-member-levels 20-purchase-history 21-points-account 22-customer-freight 23-freight-ledger
+            24-freight-grant 25-freight-debit 26-freight-restore 27-freight-batch 28-freight-confirm
+            29-notice-template-editor 30-notice-preview 31-freight-custom-expiry 32-customer-level-groups)
+        ;;
+    *) printf 'Usage: %s [core|full]\n' "$0" >&2; exit 2 ;;
+esac
 mkdir -p "$bundle"
 
-device="$(xcrun simctl list devices available -j | python3 -c '
+stage() {
+    printf '[smoke +%ss] %s\n' "$SECONDS" "$*" >&2
+}
+
+run_bounded() {
+    python3 -c '
+import os, signal, subprocess, sys
+
+limit, *command = sys.argv[1:]
+process = subprocess.Popen(command, start_new_session=True)
+try:
+    status = process.wait(timeout=int(limit))
+except subprocess.TimeoutExpired:
+    print(f"Timed out after {limit}s: {command[0]}", file=sys.stderr)
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+    status = 124
+sys.exit(status if status >= 0 else 128 - status)
+' "$@"
+}
+
+collect_failure() {
+    local result=$?
+    if (( result == 0 )); then return; fi
+    mkdir -p "$diagnostics"
+    cp "$work/simulator-boot.log" "$diagnostics/" 2>/dev/null || true
+    if [[ -n "$container" ]]; then
+        local documents="$container/Documents"
+        for name in member-center-progress.txt member-center-smoke.txt 07-audit-results.txt; do
+            [[ ! -f "$documents/$name" ]] || cp "$documents/$name" "$diagnostics/"
+        done
+        if [[ -d "$documents" ]]; then
+            find "$documents" -maxdepth 1 -name '*.png' -exec cp {} "$diagnostics/" \;
+        fi
+        [[ ! -s "$documents/member-center-progress.txt" ]] || cat "$documents/member-center-progress.txt"
+    fi
+    if [[ -n "$app_pid" ]]; then
+        run_bounded 10 sample "$app_pid" 3 -file "$diagnostics/thread-sample.txt" || true
+        run_bounded 12 xcrun simctl spawn "$device" log show --last 2m \
+            --predicate 'process == "MemberCenterSmoke"' > "$diagnostics/app.log" 2>&1 || true
+    fi
+    printf 'Smoke diagnostics saved to %s\n' "$diagnostics" >&2
+}
+trap collect_failure EXIT
+
+stage "Find iPhone simulator (runner architecture: $(uname -m))"
+device="$(run_bounded 30 xcrun simctl list devices available -j | python3 -c '
 import json, sys
 devices = [(runtime, d) for runtime, group in json.load(sys.stdin)["devices"].items()
            if "SimRuntime.iOS-" in runtime
@@ -19,7 +86,8 @@ runtime, selected = devices[0]
 print(runtime.rsplit(".", 1)[-1], selected["name"], file=sys.stderr)
 print(selected["udid"])
 ')"
-xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log" 2>&1 &
+stage "Boot iPhone simulator in parallel with the test build"
+run_bounded 180 xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log" 2>&1 &
 boot_pid=$!
 
 cd "$repo_root/WeChatPointsTweak"
@@ -34,8 +102,10 @@ smoke-app:
 		$(foreach framework,$(WeChatMemberCenter_FRAMEWORKS),-framework $(framework)) \
 		-o "$(SIMULATOR_EXE)"
 MAKEFILE
-make --no-print-directory -f "$work/smoke.mk" smoke-app \
-    "SIMULATOR_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+stage "Compile the simulator test app"
+simulator_sdk="$(run_bounded 20 xcrun --sdk iphonesimulator --show-sdk-path)"
+run_bounded 330 make --no-print-directory -f "$work/smoke.mk" smoke-app \
+    "SIMULATOR_SDK=$simulator_sdk" \
     "SIMULATOR_EXE=$bundle/MemberCenterSmoke"
 
 cat > "$bundle/Info.plist" <<'PLIST'
@@ -58,51 +128,58 @@ cat > "$bundle/Info.plist" <<'PLIST'
 PLIST
 
 wait "$boot_pid" || { cat "$work/simulator-boot.log"; exit 1; }
-xcrun simctl uninstall "$device" "$bundle_id" 2>/dev/null || true
-xcrun simctl install "$device" "$bundle"
-xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-container="$(xcrun simctl get_app_container "$device" "$bundle_id" data)"
-report="$container/Documents/member-center-smoke.txt"
-for attempt in {1..70}; do
-    if [[ -f "$report" ]]; then
-        cat "$report"
-        if ! grep -qx PASS "$report"; then
-            mkdir -p "$RUNNER_TEMP/member-center-smoke-diagnostics"
-            cp "$report" "$RUNNER_TEMP/member-center-smoke-diagnostics/"
-            find "$container/Documents" -maxdepth 1 -name '*.png' -exec cp {} "$RUNNER_TEMP/member-center-smoke-diagnostics/" \;
-            exit 1
+stage "Install the test app"
+run_bounded 20 xcrun simctl uninstall "$device" "$bundle_id" 2>/dev/null || true
+run_bounded 40 xcrun simctl install "$device" "$bundle"
+container="$(run_bounded 20 xcrun simctl get_app_container "$device" "$bundle_id" data)"
+stage "Launch functional checks with ${#capture_names[@]} screenshots"
+started=$SECONDS
+export SIMCTL_CHILD_MEMBER_CENTER_SMOKE_PREVIEWS="${capture_names[*]}"
+launch_result="$(run_bounded 30 xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN)"
+printf '%s\n' "$launch_result"
+if [[ "$launch_result" =~ :[[:space:]]+([0-9]+)$ ]]; then app_pid="${BASH_REMATCH[1]}"; fi
+
+documents="$container/Documents"
+report="$documents/member-center-smoke.txt"
+progress="$documents/member-center-progress.txt"
+last_update=$SECONDS
+last_progress=""
+publish_progress() {
+    if [[ -s "$progress" ]]; then
+        snapshot="$(cat "$progress")"
+        if [[ "$snapshot" != "$last_progress" ]]; then
+            while IFS= read -r line; do
+                if [[ -n "$line" ]]; then stage "App: $line"; fi
+            done <<< "${snapshot#"$last_progress"}"
+            last_progress="$snapshot"
+            last_update=$SECONDS
         fi
-        mkdir -p "$RUNNER_TEMP/member-center-ui-preview"
-        cp "$container/Documents/"{01-member-settings,02-repurchase-settings,03-follow-up,04-repurchase-queue,05-member-ledger}.png "$RUNNER_TEMP/member-center-ui-preview/"
-        cp "$container/Documents/"{06-weekly-ranking,07-role-editor,08-weekly-large-type}.png "$RUNNER_TEMP/member-center-ui-preview/"
-        cp "$container/Documents/"{09-follow-up-two-drafts,10-member-level-editor}.png "$RUNNER_TEMP/member-center-ui-preview/"
-        cp "$container/Documents/"{11-shipping-import,12-repurchase-customer-list}.png "$RUNNER_TEMP/member-center-ui-preview/"
-        cp "$container/Documents/13-notice-placeholder-copy.png" "$RUNNER_TEMP/member-center-ui-preview/"
-        cp "$container/Documents/"{14-workbench,15-member-ledger-dark,16-customer-list,17-freight-settings,18-notice-settings,19-member-levels}.png "$RUNNER_TEMP/member-center-ui-preview/"
-        cp "$container/Documents/"{20-purchase-history,21-points-account,22-customer-freight,23-freight-ledger,24-freight-grant,25-freight-debit,26-freight-restore,27-freight-batch,28-freight-confirm,29-notice-template-editor,30-notice-preview}.png "$RUNNER_TEMP/member-center-ui-preview/"
-        cp "$container/Documents/"{31-freight-custom-expiry,32-customer-level-groups}.png "$RUNNER_TEMP/member-center-ui-preview/"
-        cp "$report" "$container/Documents/07-audit-results.txt" "$RUNNER_TEMP/member-center-ui-preview/"
-        cat "$container/Documents/07-audit-results.txt"
-        exit
     fi
-    sleep 1
+}
+while [[ ! -f "$report" ]]; do
+    publish_progress
+    if (( SECONDS - started >= 150 )); then
+        stage "Test report timed out after 150s"
+        exit 1
+    fi
+    if (( SECONDS - last_update >= 60 )); then
+        stage "No test progress for 60s"
+        exit 1
+    fi
+    sleep 2
 done
-diagnostics="${RUNNER_TEMP:-$work}/member-center-smoke-diagnostics"
-mkdir -p "$diagnostics"
-cp "$container/Documents/member-center-progress.txt" "$diagnostics/" 2>/dev/null || true
-cat "$diagnostics/member-center-progress.txt" 2>/dev/null || true
-xcrun simctl spawn "$device" launchctl list > "$diagnostics/processes.txt" 2>&1 || true
-pid="$(pgrep -f '/MemberCenterSmoke.app/MemberCenterSmoke' | head -n 1 || true)"
-if [[ -n "$pid" ]]; then
-    sample "$pid" 3 -file "$diagnostics/thread-sample.txt" || true
-else
-    printf 'MemberCenterSmoke process not found at timeout\n' > "$diagnostics/thread-sample.txt"
-fi
-xcrun simctl spawn "$device" log show --last 2m --predicate 'process == "MemberCenterSmoke"' > "$diagnostics/app.log" 2>&1 || true
-tail -n 100 "$diagnostics/app.log" || true
-for crash in "$HOME/Library/Logs/DiagnosticReports/"*MemberCenterSmoke*; do
-    [[ -f "$crash" ]] && cp "$crash" "$diagnostics/" || true
+publish_progress
+cat "$report"
+[[ "$(cat "$report")" == PASS ]] || exit 1
+stage "Functional checks passed; collect previews"
+mkdir -p "$previews"
+for name in "${capture_names[@]}"; do
+    if [[ ! -s "$documents/$name.png" ]]; then
+        stage "Missing preview: $name.png"
+        exit 1
+    fi
+    cp "$documents/$name.png" "$previews/"
 done
-printf 'Smoke diagnostics saved to %s\n' "$diagnostics"
-printf 'The simulator app did not produce a test report.\n' >&2
-exit 1
+cp "$report" "$documents/07-audit-results.txt" "$previews/"
+cat "$documents/07-audit-results.txt"
+stage "Simulator validation finished"

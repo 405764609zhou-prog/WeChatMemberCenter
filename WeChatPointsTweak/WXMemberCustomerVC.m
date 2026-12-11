@@ -649,7 +649,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     btn.layer.cornerRadius = 13;
     btn.tintColor = tint;
     btn.translatesAutoresizingMaskIntoConstraints = NO;
-    [btn.heightAnchor constraintEqualToConstant:62].active = YES;
+    [btn.heightAnchor constraintGreaterThanOrEqualToConstant:62].active = YES;
 
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
     UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:cfg]];
@@ -659,7 +659,10 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
     UILabel *lb = [UILabel new];
     lb.text = title;
-    lb.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+    lb.font = WXUIFont(11, UIFontWeightSemibold);
+    lb.adjustsFontForContentSizeCategory = YES;
+    lb.numberOfLines = 0;
+    lb.lineBreakMode = NSLineBreakByWordWrapping;
     lb.textColor = [UIColor labelColor];
     lb.textAlignment = NSTextAlignmentCenter;
     lb.userInteractionEnabled = NO;
@@ -674,6 +677,10 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     [NSLayoutConstraint activateConstraints:@[
         [col.centerXAnchor constraintEqualToAnchor:btn.centerXAnchor],
         [col.centerYAnchor constraintEqualToAnchor:btn.centerYAnchor],
+        [col.leadingAnchor constraintGreaterThanOrEqualToAnchor:btn.leadingAnchor constant:4],
+        [col.trailingAnchor constraintLessThanOrEqualToAnchor:btn.trailingAnchor constant:-4],
+        [col.topAnchor constraintGreaterThanOrEqualToAnchor:btn.topAnchor constant:8],
+        [col.bottomAnchor constraintLessThanOrEqualToAnchor:btn.bottomAnchor constant:-8],
     ]];
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return btn;
@@ -686,7 +693,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     v.adjustsFontForContentSizeCategory = YES;
     v.textColor = color ?: [UIColor whiteColor];
     v.numberOfLines = 0;
-    v.lineBreakMode = NSLineBreakByCharWrapping;
+    v.lineBreakMode = NSLineBreakByWordWrapping;
 
     UILabel *t = [UILabel new];
     t.text = title;
@@ -761,7 +768,9 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
     UILabel *regionLbl = [UILabel new];
     regionLbl.text = region;
-    regionLbl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    regionLbl.font = WXUIFont(12, UIFontWeightRegular);
+    regionLbl.adjustsFontForContentSizeCategory = YES;
+    regionLbl.numberOfLines = 0;
     regionLbl.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
     regionLbl.hidden = (region.length == 0);
 
@@ -859,12 +868,14 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     UILabel *progLabel = [UILabel new];
     progLabel.text = progressText;
     progLabel.numberOfLines = 0;
-    progLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
+    progLabel.font = WXUIFont(11.5, UIFontWeightMedium);
+    progLabel.adjustsFontForContentSizeCategory = YES;
     progLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.90];
     UILabel *benLabel = [UILabel new];
     benLabel.text = benefitText;
     benLabel.numberOfLines = 0;
-    benLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+    benLabel.font = WXUIFont(11.5, UIFontWeightRegular);
+    benLabel.adjustsFontForContentSizeCategory = YES;
     benLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72];
     benLabel.textAlignment = NSTextAlignmentRight;
     [benLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];

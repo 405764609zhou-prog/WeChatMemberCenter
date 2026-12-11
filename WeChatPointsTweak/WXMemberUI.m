@@ -117,7 +117,7 @@ UIView *WXUICardWithContent(UIView *content, UIColor *color, CGFloat inset) {
 UIView *WXUIStat(NSString *title, NSString *value, NSString *symbol) {
     UILabel *caption = WXUILabel(title, UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
     UILabel *number = WXUILabel(value, UIFontTextStyleHeadline, UIColor.labelColor);
-    number.lineBreakMode = NSLineBreakByCharWrapping;
+    number.lineBreakMode = NSLineBreakByWordWrapping;
     UIImageView *icon = [[UIImageView alloc] initWithImage:WXUISymbol(symbol, 17, UIImageSymbolWeightMedium)];
     icon.tintColor = WXUIAccent();
     icon.contentMode = UIViewContentModeLeft;

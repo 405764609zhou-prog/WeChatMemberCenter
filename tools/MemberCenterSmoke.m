@@ -105,6 +105,9 @@
 @interface MemberCenterSmoke : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) NSMutableArray<NSString *> *failures;
+@property (nonatomic, strong) NSMutableString *progress;
+@property (nonatomic, copy) NSSet<NSString *> *previewNames;
+@property (nonatomic) NSTimeInterval startedAt;
 @end
 
 @interface WXSettingsVC (MemberCenterSmokeDesign)
@@ -186,6 +189,11 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.failures = [NSMutableArray array];
+    self.progress = [NSMutableString string];
+    self.startedAt = NSProcessInfo.processInfo.systemUptime;
+    NSString *previews = NSProcessInfo.processInfo.environment[@"MEMBER_CENTER_SMOKE_PREVIEWS"];
+    if (previews) self.previewNames = [NSSet setWithArray:[previews componentsSeparatedByString:@" "]];
+    [self recordStage:@"Create the workbench window"];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[WXMemberWorkbenchVC new]];
     [self.window makeKeyAndVisible];
@@ -197,7 +205,17 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     if (!ok) [self.failures addObject:message];
 }
 
+- (void)recordStage:(NSString *)name {
+    NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - self.startedAt;
+    [self.progress appendFormat:@"+%.1fs %@\n", elapsed, name];
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/member-center-progress.txt"];
+    if (![self.progress writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+        NSLog(@"Smoke progress could not be written: %@", name);
+    }
+}
+
 - (void)exerciseMemberCenter {
+    [self recordStage:@"Ledger, order notices, freight and data fixtures"];
     [self savePreview:@"14-workbench"];
     UIAlertController *query = [WXUIHelper queryResultAlertWithTitle:@"客户积分" message:@"当前积分：100"
         copyText:@"您好，您当前有 100 积分，会员等级为普通会员。"];
@@ -549,6 +567,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)verifyNavigationForCustomer:(NSString *)customer {
+    [self recordStage:@"Customer navigation and ledger layout"];
     UINavigationController *navigation = (UINavigationController *)self.window.rootViewController;
     WXMemberWorkbenchVC *home = (WXMemberWorkbenchVC *)navigation.topViewController;
     [home.view layoutIfNeeded];
@@ -727,6 +746,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)verifyDraftAndSettingsFor:(NSString *)customer {
+    [self recordStage:@"Follow-up composer and settings previews"];
     UINavigationController *navigation = (UINavigationController *)self.window.rootViewController;
     UIViewController *page = navigation.topViewController;
     UIViewController *fakeChat = [UIViewController new];
@@ -830,6 +850,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)auditWeeklyUI:(UINavigationController *)navigation {
+    [self recordStage:@"Ranking navigation and accessibility text"];
     [navigation popToRootViewControllerAnimated:NO];
     [navigation.topViewController performSelector:@selector(openShopExport)];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -863,7 +884,9 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         [segment sendActionsForControlEvents:UIControlEventValueChanged];
         UIDatePicker *picker = (UIDatePicker *)FirstViewOfClass(page.view, UIDatePicker.class);
         [self check:picker && !picker.superview.hidden message:@"Other week did not reveal the date picker"];
+        [self recordStage:@"Settings routes"];
         [self auditSettingsRoutes:audit];
+        [self recordStage:@"Local persistence and settings editors"];
         [self auditLocalPersistence:audit];
         [self verifyMemberLevelEditor:navigation];
         [self verifyRoleEditor:navigation];
@@ -888,6 +911,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)verifyBallSettingsRoute:(UINavigationController *)navigation {
+    [self recordStage:@"Floating menu navigation"];
     [WXRepurchaseRouter install];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center postNotificationName:WXRepBallSettingsNotification object:nil];
@@ -1706,6 +1730,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)verifyFreightChatCommand:(UINavigationController *)navigation completion:(dispatch_block_t)done {
+    [self recordStage:@"Freight chat command routes"];
     NSString *target = @"fixture-freight-command";
     BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
     chat.contact = [SmokeChatContact new];
@@ -1754,6 +1779,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)verifyR1AndR2Regressions:(UINavigationController *)navigation {
+    [self recordStage:@"Ledger, command and layout regressions"];
     WXPointsStore *store = [WXPointsStore sharedStore];
     WXSettings *settings = [WXSettings shared];
     [self verifyTimezoneConsistency];
@@ -1795,6 +1821,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)verifyRedesignedSubpages:(UINavigationController *)navigation {
+    [self recordStage:@"Customer, freight and notification subpages"];
     NSString *customer = [WXPointsStore.sharedStore resolvedWxidForWxid:@"fixture-member-center"];
     WXFreightStore *freight = WXFreightStore.shared;
     NSDate *now = NSDate.date;
@@ -1970,6 +1997,8 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)savePreview:(NSString *)name {
+    if (self.previewNames && ![self.previewNames containsObject:name]) return;
+    [self recordStage:[@"Capture " stringByAppendingString:name]];
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:self.window.bounds];
     NSData *data = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
         [self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];
@@ -1979,6 +2008,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)writeReport {
+    [self recordStage:@"Write the final functional report"];
     NSString *report = self.failures.count ? [self.failures componentsJoinedByString:@"\n"] : @"PASS";
     NSString *reportPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/member-center-smoke.txt"];
     [report writeToFile:reportPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
