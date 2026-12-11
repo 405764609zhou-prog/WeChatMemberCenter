@@ -1741,17 +1741,27 @@ static NSString *WXEscapeCSVField(NSString *x) {
 #pragma mark - 统计
 
 - (NSDictionary *)statistics {
+    return [self statisticsIncludingLevels:YES];
+}
+
+- (NSDictionary *)ledgerTotals {
+    return [self statisticsIncludingLevels:NO];
+}
+
+- (NSDictionary *)statisticsIncludingLevels:(BOOL)includeLevels {
     [_lock lock];
     NSUInteger customers = _db.count;
     NSInteger totalPoints = 0, totalMeters = 0;
     NSMutableDictionary *levelCount = [NSMutableDictionary dictionary];
-    WXSettings *cfg = [WXSettings shared];
+    WXSettings *cfg = includeLevels ? [WXSettings shared] : nil;
     for (NSString *k in _db) {
         NSInteger p = [_db[k][@"points"] integerValue];
         totalPoints += p;
         totalMeters += [_db[k][@"meters"] integerValue];
-        NSString *lvName = [cfg levelForMeters:[_db[k][@"meters"] integerValue]][@"name"] ?: @"未分级";
-        levelCount[lvName] = @([levelCount[lvName] integerValue] + 1);
+        if (includeLevels) {
+            NSString *lvName = [cfg levelForMeters:[_db[k][@"meters"] integerValue]][@"name"] ?: @"未分级";
+            levelCount[lvName] = @([levelCount[lvName] integerValue] + 1);
+        }
     }
     [_lock unlock];
     return @{ @"customers":@(customers),

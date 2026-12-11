@@ -495,13 +495,36 @@ static NSString *WXFreightCommandKind(NSString *text, WXSettings *settings) {
     if ([text isEqualToString:[settings fullCommand:@"运费查询"]]) return @"query";
     if (WXHasFreightAmountPrefix(text, [settings fullCommand:@"运费补贴"])) return @"grant";
     if (WXHasFreightAmountPrefix(text, [settings fullCommand:@"运费扣除"])) return @"debit";
-    if ([text hasPrefix:[settings fullCommand:@"退回补贴"]]) return @"restore";
+    if (WXHasFreightAmountPrefix(text, [settings fullCommand:@"退回补贴"])) return @"restore";
     return nil;
 }
 
-static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxid, WXSettings *settings) {
+static NSInteger WXFreightCommandCents(NSString *text, NSString *kind, WXSettings *settings) {
+    NSDictionary *prefixes = @{@"grant":@"运费补贴", @"debit":@"运费扣除", @"restore":@"退回补贴"};
+    NSString *prefix = prefixes[kind];
+    if (!prefix) return 0;
+    NSString *amount = [text substringFromIndex:[settings fullCommand:prefix].length];
+    amount = [amount stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if ([amount hasPrefix:@"+"]) amount = [amount substringFromIndex:1];
+    if ([amount hasSuffix:@"元"]) amount = [amount substringToIndex:amount.length - 1];
+    return [WXFreightStore centsFromAmount:[amount stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
+}
+
+static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxid, WXSettings *settings,
+                                   WXNoticeComposerContext *typedComposer) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+    UIViewController *presenter = [WXUIHelper topViewController];
+    if (!presenter.viewIfLoaded.window || [presenter isKindOfClass:UIAlertController.class] ||
+        presenter.presentedViewController) return;
+    if (![WXDetectChatTargetWxid(nil) isEqualToString:wxid]) {
+        if (!typedComposer) WXShowText(@"运费指令未执行", @"请在对应客户的单聊窗口重新操作。");
+        return;
+    }
+    WXNoticeComposerContext *composer = typedComposer ?: [WXNoticeComposerContext captureInController:presenter
+        command:text allowEmpty:NO];
     WXFreightStore *freight = WXFreightStore.shared;
     if ([kind isEqualToString:@"query"]) {
+        [composer replaceWithText:@"" inController:presenter allowEmpty:NO];
         NSString *customer = [WXPointsStore.sharedStore resolvedWxidForWxid:wxid] ?: wxid;
         NSDictionary *account = [freight summaryForCustomer:customer at:NSDate.date];
         if (!account.count) { WXShowText(@"运费补贴", @"暂时无法读取本机运费账户。"); return; }
@@ -511,18 +534,12 @@ static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxi
         WXShowText(@"运费补贴", message);
         return;
     }
-    NSDictionary *prefixes = @{@"grant":@"运费补贴", @"debit":@"运费扣除", @"restore":@"退回补贴"};
-    NSString *amount = [text substringFromIndex:[settings fullCommand:prefixes[kind]].length];
-    amount = [amount stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    if ([amount hasPrefix:@"+"]) amount = [amount substringFromIndex:1];
-    if ([amount hasSuffix:@"元"]) amount = [amount substringToIndex:amount.length - 1];
-    NSInteger cents = [WXFreightStore centsFromAmount:amount];
+    NSInteger cents = WXFreightCommandCents(text, kind, settings);
     if (!cents) { WXShowText(@"运费补贴", @"请输入大于零的金额，最多两位小数。"); return; }
+    BOOL cleared = [composer replaceWithText:@"" inController:presenter allowEmpty:NO];
+    if (typedComposer && !cleared) return;
     if (settings.testMode) { WXShowText(@"测试预览（未写入）", text); return; }
     NSString *operation = NSUUID.UUID.UUIDString;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIViewController *presenter = [WXUIHelper topViewController];
-        if (!presenter || presenter.presentedViewController || ![WXDetectChatTargetWxid(nil) isEqualToString:wxid]) return;
         WXPointsStore *ledger = WXPointsStore.sharedStore;
         NSString *customer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
         NSString *detail = [NSString stringWithFormat:@"%@\n%@", [ledger aliasForWxid:customer], text];
@@ -554,14 +571,14 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
     NSString *trim = [content stringByTrimmingCharactersInSet:
                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     WXSettings *cfg = [WXSettings shared];
-    WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *freightKind = WXFreightCommandKind(trim, cfg);
     if (freightKind) {
-        if (foregroundCommand && fromWxid.length && toWxid.length && ![fromWxid isEqualToString:toWxid]) {
-            WXHandleFreightCommand(trim, freightKind, toWxid, cfg);
+        if (toWxid.length && ![toWxid hasSuffix:@"@chatroom"] && ![fromWxid isEqualToString:toWxid]) {
+            WXHandleFreightCommand(trim, freightKind, toWxid, cfg, nil);
         }
         return YES;
     }
+    WXPointsStore *store = [WXPointsStore sharedStore];
     // 打开设置面板（备用入口，需过管理密码；主入口是悬浮球）
     if ([trim isEqualToString:[cfg fullCommand:cfg.settingsCommand]]) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -693,7 +710,8 @@ static BOOL WXProcessWrap(id wrap) {
     if (![from isEqualToString:my] || [to isEqualToString:my]) return NO;
     if ([from hasSuffix:@"@chatroom"] || [to hasSuffix:@"@chatroom"]) return NO;
 
-    if (WXIsDuplicate(wrap, content, from, to)) return NO;
+    NSString *trim = [content stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (WXIsDuplicate(wrap, content, from, to)) return WXFreightCommandKind(trim, WXSettings.shared) != nil;
 
     return WXHandleCommand(content, from, to, NO);
 }
@@ -707,6 +725,8 @@ static NSString *WXDetectChatTargetWxid(id wrap) {
     if (to.length > 0) return to;
     // 2) 从当前聊天页控制器取（候选字段名）
     UIViewController *vc = [WXUIHelper topViewController];
+    NSString *chat = [WXContactHelper accountForChatController:vc];
+    if (chat.length) return chat;
     NSArray *keys = @[@"m_nsToUsr", @"m_nsChatRoomUserName", @"m_chatUserName",
                       @"m_nsUserName", @"toUser", @"m_nsToUser", @"m_contactUserName"];
     for (NSString *k in keys) {
@@ -1081,16 +1101,55 @@ static void WXInstallInputHook(void) {
     NSLog(@"[WeChatPoints] input-reactive hook installed on UITextView insertText:");
 }
 
+static void WXObserveFreightInput(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        __block NSUInteger revision = 0;
+        [NSNotificationCenter.defaultCenter addObserverForName:UITextViewTextDidChangeNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                NSUInteger request = ++revision;
+                UITextView *field = note.object;
+                WXSettings *settings = WXSettings.shared;
+                if (!settings.inputReactive || ![field isKindOfClass:UITextView.class] || field.markedTextRange) return;
+                NSString *text = [field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                NSString *kind = WXFreightCommandKind(text, settings);
+                if (!kind || WXFreightCommandCents(text, kind, settings) <= 0 ||
+                    ![WXInputHelper isChatInputView:field]) return;
+                UIViewController *presenter = [WXUIHelper topViewController];
+                NSString *target = [WXContactHelper accountForChatController:presenter] ?: WXDetectChatTargetWxid(nil);
+                if (!target.length || [target hasSuffix:@"@chatroom"] ||
+                    [target isEqualToString:WXMyWxidForDirection()]) return;
+                if (![field isDescendantOfView:presenter.viewIfLoaded]) return;
+                WXNoticeComposerContext *composer = [WXNoticeComposerContext captureInController:presenter command:text allowEmpty:NO];
+                if (!composer) return;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    if (request != revision || !settings.inputReactive ||
+                        ![[field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] isEqualToString:text]) return;
+                    WXHandleFreightCommand(text, kind, target, settings, composer);
+                });
+            }];
+    });
+}
+
 /// 发送前处理一条消息文本。返回 YES 表示已拦截（不调用原实现，消息不会发出）。
 static BOOL WXProcessBeforeSend(id wrap) {
     WXSettings *cfg = [WXSettings shared];
-    if (!cfg.interceptBeforeSend) return NO;   // 开关关闭 -> 放行
-
     NSString *content = WXStringValue(wrap, kWXFieldContent);
+    NSString *trim = [content stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *freightKind = WXFreightCommandKind(trim, cfg);
+    if (!cfg.interceptBeforeSend && !freightKind) return NO;
     if (!WXIsCommandText(content)) return NO;
 
-    NSString *toWxid = WXDetectChatTargetWxid(wrap);
+    NSString *toWxid = freightKind && !NSThread.isMainThread ? WXStringValue(wrap, kWXFieldTo) : WXDetectChatTargetWxid(wrap);
     NSString *myWxid = WXMyWxidForDirection() ?: @"";
+    if (freightKind) {
+        if (!toWxid.length || [toWxid hasSuffix:@"@chatroom"] || [toWxid isEqualToString:myWxid]) {
+            WXShowText(@"运费指令未执行", @"请在对应客户的单聊窗口重新操作。");
+        } else if (!WXIsDuplicate(wrap, content, myWxid, toWxid)) {
+            WXHandleFreightCommand(trim, freightKind, toWxid, cfg, nil);
+        }
+        return YES;
+    }
     if (toWxid.length == 0 || [toWxid hasSuffix:@"@chatroom"]) {
         // 取不到目标或群聊就放行，宁可让指令发出也不能记错客户
         NSLog(@"[WeChatPoints] before-send: target wxid unknown or chatroom, let it pass");
@@ -1175,7 +1234,8 @@ static void WXHook2(id self, SEL _cmd, id a1, id a2) {
         BOOL isCmd = WXProcessWrap(a2);
         if (isCmd) [WXPluginBridge didHandleCommand:WXStringValue(a2, kWXFieldContent)
                                         targetWxid:WXStringValue(a2, kWXFieldTo)];
-        BOOL dropCmd = isCmd && [WXSettings shared].swallowCommand;
+        NSString *trim = [WXStringValue(a2, kWXFieldContent) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        BOOL dropCmd = isCmd && ([WXSettings shared].swallowCommand || WXFreightCommandKind(trim, WXSettings.shared));
         if (!dropCmd && [WXSettings shared].interceptBeforeSend && WXIsOutgoingCommand(a2)) {
             dropCmd = YES;
         }
@@ -1199,7 +1259,8 @@ static void WXHook1(id self, SEL _cmd, id a1) {
         BOOL isCmd = WXProcessWrap(a1);
         if (isCmd) [WXPluginBridge didHandleCommand:WXStringValue(a1, kWXFieldContent)
                                         targetWxid:WXStringValue(a1, kWXFieldTo)];
-        BOOL dropCmd = isCmd && [WXSettings shared].swallowCommand;
+        NSString *trim = [WXStringValue(a1, kWXFieldContent) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        BOOL dropCmd = isCmd && ([WXSettings shared].swallowCommand || WXFreightCommandKind(trim, WXSettings.shared));
         if (!dropCmd && [WXSettings shared].interceptBeforeSend && WXIsOutgoingCommand(a1)) {
             dropCmd = YES;
         }
@@ -1480,6 +1541,7 @@ __attribute__((constructor)) static void WXInit(void) {
     WXInstallHooks();
     WXInstallSendHooks();
     WXInstallInputHook();                    // 输入即处理（方案C，主方案）
+    WXObserveFreightInput();
     [WXPluginRegister registerIfPossible]; // 注册进「我」→「插件」列表（框架存在时）
 
     // 设置关闭后若用户新开启了「输入即处理」，无需重启微信即热安装输入 hook

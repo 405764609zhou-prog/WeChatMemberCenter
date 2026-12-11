@@ -63,7 +63,7 @@ xcrun simctl install "$device" "$bundle"
 xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
 container="$(xcrun simctl get_app_container "$device" "$bundle_id" data)"
 report="$container/Documents/member-center-smoke.txt"
-for attempt in {1..40}; do
+for attempt in {1..70}; do
     if [[ -f "$report" ]]; then
         cat "$report"
         if ! grep -qx PASS "$report"; then

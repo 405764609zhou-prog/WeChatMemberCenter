@@ -174,6 +174,7 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 
 /// 总览统计：客户数、总积分、总米数、各等级人数
 - (NSDictionary *)statistics;
+- (NSDictionary *)ledgerTotals;
 
 /// 北京时间指定日期及所属月份的本地账本汇总。净米数含退货，已撤销流水不计入。
 - (NSDictionary<NSString *, NSNumber *> *)ledgerSummaryForMonth:(NSDate *)date;

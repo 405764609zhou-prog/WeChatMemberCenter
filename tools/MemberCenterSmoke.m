@@ -1705,6 +1705,54 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     });
 }
 
+- (void)verifyFreightChatCommand:(UINavigationController *)navigation completion:(dispatch_block_t)done {
+    NSString *target = @"fixture-freight-command";
+    BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
+    chat.contact = [SmokeChatContact new];
+    chat.contact.userName = target;
+    UIViewController *root = navigation.viewControllers.firstObject;
+    [navigation setViewControllers:@[root, chat] animated:NO];
+    UITextView *input = [[UITextView alloc] initWithFrame:CGRectMake(16, 100, 260, 44)];
+    [chat.view addSubview:input];
+    WXSettings *settings = WXSettings.shared;
+    BOOL reactive = settings.inputReactive, preview = settings.testMode;
+    settings.inputReactive = YES;
+    settings.testMode = NO;
+    input.text = @"#运费补贴50";
+    [NSNotificationCenter.defaultCenter postNotificationName:UITextViewTextDidChangeNotification object:input];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIAlertController *typed = (UIAlertController *)chat.presentedViewController;
+        [self check:[typed.title isEqualToString:@"确认运费操作"] && [typed.message containsString:@"#运费补贴50"] &&
+            !input.text.length message:@"Typing a bare freight amount did not open the confirmation"];
+        void (^exerciseFallback)(void) = ^{
+            CMessageMgr *manager = [CMessageMgr new];
+            SmokeMessageWrap *outgoing = [SmokeMessageWrap new];
+            outgoing.m_nsFromUsr = @"wxid_boss_self";
+            outgoing.m_nsToUsr = target;
+            outgoing.m_nsContent = @"#运费补贴+50元";
+            outgoing.m_nsMsgLocalID = @"freight-command-fallback";
+            [manager AsyncOnAddMsg:target MsgWrap:outgoing];
+            [manager AsyncOnAddMsg:target MsgWrap:outgoing];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self check:manager.passthroughCount == 0 &&
+                    [chat.presentedViewController.title isEqualToString:@"确认运费操作"] &&
+                    [[WXFreightStore.shared summaryForCustomer:target at:NSDate.date][@"balance"] integerValue] == 0
+                    message:@"Outgoing freight fallback leaked, failed to confirm, or wrote before confirmation"];
+                void (^finish)(void) = ^{
+                    settings.inputReactive = reactive;
+                    settings.testMode = preview;
+                    [navigation setViewControllers:@[root] animated:NO];
+                    done();
+                };
+                if (chat.presentedViewController) [chat dismissViewControllerAnimated:NO completion:finish];
+                else finish();
+            });
+        };
+        if (typed) [chat dismissViewControllerAnimated:NO completion:exerciseFallback];
+        else exerciseFallback();
+    });
+}
+
 - (void)verifyR1AndR2Regressions:(UINavigationController *)navigation {
     WXPointsStore *store = [WXPointsStore sharedStore];
     WXSettings *settings = [WXSettings shared];
@@ -1716,7 +1764,8 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self verifyR2MainThreadNameHydrationWithStore:store completion:^{
         [self verifyR2PassWindowFocusExclusion:navigation completion:^{
             [self verifyR2MessageHookGuardsWithStore:store navigation:navigation completion:^{
-                [self verifyRepurchaseLedgerRoster:store navigation:navigation completion:^{
+                [self verifyFreightChatCommand:navigation completion:^{
+                  [self verifyRepurchaseLedgerRoster:store navigation:navigation completion:^{
                     UITableViewController *freight = [(UITableViewController *)[NSClassFromString(@"WXFreightSettingsVC") alloc]
                         initWithStyle:UITableViewStyleInsetGrouped];
                     NSArray *pages = @[
@@ -1726,6 +1775,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
                         [WXSettingsVC editorForTitle:@"会员等级" sections:@[@"会员等级", @"数据概览"]]
                     ];
                     [self saveRedesignPreviews:pages index:0 navigation:navigation];
+                  }];
                 }];
             }];
         }];

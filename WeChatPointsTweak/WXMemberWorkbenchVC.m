@@ -1,7 +1,6 @@
 #import "WXMemberUI.h"
 #import "WXMemberWorkbenchVC.h"
 #import "WXAppLock.h"
-#import "WXFreightStore.h"
 #import "WXPluginBridge.h"
 #import "WXPointsStore.h"
 #import "WXSettings.h"
@@ -408,25 +407,10 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     return label;
 }
 
-static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *symbol) {
-    UIView *card = [UIView new];
-    WXUIStyleCard(card, nil);
-    UIImageView *icon = [[UIImageView alloc] initWithImage:WXUIIconBadge(symbol, WXUIAccent())];
-    icon.accessibilityElementsHidden = YES;
-    UIStackView *stack = WXWorkbenchStack(@[icon, caption, value], UILayoutConstraintAxisVertical, 4);
-    stack.alignment = UIStackViewAlignmentLeading;
-    [caption.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
-    [value.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
-    [card addSubview:stack];
-    WXWorkbenchPinView(stack, card, 12);
-    return card;
-}
-
 @interface WXMemberWorkbenchVC ()
 @property (nonatomic, strong) UILabel *customerCount;
 @property (nonatomic, strong) UILabel *purchaseTotal;
 @property (nonatomic, strong) UILabel *pointsTotal;
-@property (nonatomic, strong) UILabel *freightTotal;
 @property (nonatomic, strong) UILabel *customerCaption;
 @property (nonatomic, strong) UILabel *purchaseCaption;
 @property (nonatomic, strong) UILabel *pointsCaption;
@@ -443,6 +427,10 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *sym
 @property (nonatomic, strong) WXWorkbenchRow *resyncRow;
 @property (nonatomic, strong) WXWorkbenchRow *pendingClaimRow;
 @property (nonatomic, assign) BOOL syncBusy;
+@property (nonatomic, assign) BOOL loadingLedger;
+@property (nonatomic, assign) BOOL reloadLedgerPending;
+@property (nonatomic, assign) BOOL loadingFollowUp;
+@property (nonatomic, assign) BOOL reloadFollowUpPending;
 @end
 
 @implementation WXMemberWorkbenchVC
@@ -488,24 +476,28 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *sym
 
     self.periodSwitch = [[UISegmentedControl alloc] initWithItems:@[@"累计概览", @"本月新增"]];
     self.periodSwitch.selectedSegmentIndex = 0;
-    [self.periodSwitch.heightAnchor constraintGreaterThanOrEqualToConstant:WXUIMinimumTarget].active = YES;
+    self.periodSwitch.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.14];
+    self.periodSwitch.selectedSegmentTintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.92];
+    [self.periodSwitch setTitleTextAttributes:@{NSForegroundColorAttributeName: [[UIColor whiteColor] colorWithAlphaComponent:0.85], NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
+    [self.periodSwitch setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor colorWithRed:0.08 green:0.35 blue:0.28 alpha:1], NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]} forState:UIControlStateSelected];
     [self.periodSwitch addTarget:self action:@selector(refreshLedger) forControlEvents:UIControlEventValueChanged];
 
-    self.customerCount = WXWorkbenchLabel(@"", UIFontTextStyleLargeTitle, UIColor.whiteColor);
-    self.purchaseTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle3, UIColor.labelColor);
-    self.pointsTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle3, UIColor.labelColor);
-    self.freightTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle3, UIColor.labelColor);
-    self.customerCaption = WXWorkbenchLabel(@"会员人数", UIFontTextStyleSubheadline,
-        [UIColor.whiteColor colorWithAlphaComponent:0.84]);
-    self.purchaseCaption = WXWorkbenchLabel(@"累计采购", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
-    self.pointsCaption = WXWorkbenchLabel(@"当前总积分", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
-    UILabel *freightCaption = WXWorkbenchLabel(@"运费总余额", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
-    UIView *purchase = WXWorkbenchMetric(self.purchaseCaption, self.purchaseTotal, @"cart");
-    UIView *points = WXWorkbenchMetric(self.pointsCaption, self.pointsTotal, @"cylinder");
-    UIView *freight = WXWorkbenchMetric(freightCaption, self.freightTotal, @"truck.box");
-    self.overviewMetrics = WXWorkbenchStack(@[purchase, points, freight], UILayoutConstraintAxisHorizontal, 8);
-    UIStackView *members = WXWorkbenchStack(@[self.customerCaption, self.customerCount], UILayoutConstraintAxisVertical, 4);
-    UIStackView *overviewContent = WXWorkbenchStack(@[self.overviewHeader, members], UILayoutConstraintAxisVertical, 10);
+    self.customerCount = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.purchaseTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.pointsTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, [UIColor whiteColor]);
+    self.customerCount.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
+    self.purchaseTotal.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
+    self.pointsTotal.font = [UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightBold];
+    UIColor *muted = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
+    self.customerCaption = WXWorkbenchLabel(@"会员人数", UIFontTextStyleCaption1, muted);
+    self.purchaseCaption = WXWorkbenchLabel(@"累计采购（米）", UIFontTextStyleCaption1, muted);
+    self.pointsCaption = WXWorkbenchLabel(@"当前总积分", UIFontTextStyleCaption1, muted);
+    UIStackView *members = WXWorkbenchStack(@[self.customerCount, self.customerCaption], UILayoutConstraintAxisVertical, 4);
+    UIStackView *purchase = WXWorkbenchStack(@[self.purchaseTotal, self.purchaseCaption], UILayoutConstraintAxisVertical, 4);
+    UIStackView *points = WXWorkbenchStack(@[self.pointsTotal, self.pointsCaption], UILayoutConstraintAxisVertical, 4);
+    UIStackView *metrics = WXWorkbenchStack(@[members, purchase, points], UILayoutConstraintAxisHorizontal, 10);
+    self.overviewMetrics = metrics;
+    UIStackView *overviewContent = WXWorkbenchStack(@[self.overviewHeader, self.periodSwitch, metrics], UILayoutConstraintAxisVertical, 14);
     [overview addSubview:overviewContent];
     WXWorkbenchPinView(overviewContent, overview, 18);
 
@@ -562,10 +554,8 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *sym
     [adminWeb addTarget:self action:@selector(openAdminWebPanel) forControlEvents:UIControlEventTouchUpInside];
     UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), adminWeb, self.pendingClaimRow],
                                              UILayoutConstraintAxisVertical, 10);
-    UIStackView *overviewGroup = WXWorkbenchStack(@[overview, self.overviewMetrics, self.periodSwitch],
-        UILayoutConstraintAxisVertical, 8);
     [self updateOverviewLayout];
-    WXWorkbenchPlaceStack(WXWorkbenchStack(@[overviewGroup, dailyGroup, status, auxGroup],
+    WXWorkbenchPlaceStack(WXWorkbenchStack(@[overview, dailyGroup, status, auxGroup],
         UILayoutConstraintAxisVertical, 18), self.view);
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(followUpDidChange:) name:WXRepFollowChangedNotification object:nil];
@@ -588,7 +578,6 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *sym
     [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSDictionary *result, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        if ([result[@"applied"] unsignedIntegerValue] > 0) [self refreshLedger];
         [self refreshSyncStatus];
     }];
 }
@@ -599,7 +588,6 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *sym
     [[WXSyncService sharedService] pullCloudEventsIfNeededWithMinInterval:30.0 completion:^(NSDictionary *result, NSError *error) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        if ([result[@"applied"] unsignedIntegerValue] > 0) [self refreshLedger];
         [self refreshSyncStatus];
     }];
 }
@@ -669,45 +657,64 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *sym
 }
 
 - (void)refreshLedger {
-    WXPointsStore *store = [WXPointsStore sharedStore];
-    NSDictionary *balances = [[WXFreightStore shared] balancesAt:NSDate.date];
-    NSInteger cents = 0;
-    for (NSNumber *balance in balances.allValues) cents += balance.integerValue;
-    self.freightTotal.text = balances ? [@"¥" stringByAppendingString:[WXFreightStore amountFromCents:cents]] : @"暂无法读取";
-    if (self.periodSwitch && self.periodSwitch.selectedSegmentIndex == 1) {
-        NSDictionary *ledger = [store ledgerSummaryForMonth:NSDate.date];
-        self.customerCaption.text = @"本月活跃客户";
-        self.purchaseCaption.text = @"本月净采购（米）";
-        self.pointsCaption.text = @"本月积分净增";
-        self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyActiveCustomers"] numberStyle:NSNumberFormatterDecimalStyle];
-        self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyNetMeters"] numberStyle:NSNumberFormatterDecimalStyle];
-        self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyNetPoints"] numberStyle:NSNumberFormatterDecimalStyle];
+    if (self.loadingLedger) {
+        self.reloadLedgerPending = YES;
         return;
     }
-    NSDictionary *statistics = [store statistics];
-    self.customerCaption.text = @"会员人数";
-    self.purchaseCaption.text = @"累计采购（米）";
-    self.pointsCaption.text = @"当前总积分";
-    self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:statistics[@"customers"] ?: @0
-                                                               numberStyle:NSNumberFormatterDecimalStyle];
-    self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:statistics[@"totalMeters"] ?: @0
-                                                               numberStyle:NSNumberFormatterDecimalStyle];
-    self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:statistics[@"totalPoints"] ?: @0
-                                                             numberStyle:NSNumberFormatterDecimalStyle];
+    self.loadingLedger = YES;
+    BOOL monthly = self.periodSwitch.selectedSegmentIndex == 1;
+    self.customerCaption.text = monthly ? @"本月活跃客户" : @"会员人数";
+    self.purchaseCaption.text = monthly ? @"本月净采购（米）" : @"累计采购（米）";
+    self.pointsCaption.text = monthly ? @"本月积分净增" : @"当前总积分";
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        WXPointsStore *store = WXPointsStore.sharedStore;
+        NSDictionary *data = monthly ? [store ledgerSummaryForMonth:NSDate.date] : [store ledgerTotals];
+        NSNumber *customers = data[monthly ? @"monthlyActiveCustomers" : @"customers"] ?: @0;
+        NSNumber *meters = data[monthly ? @"monthlyNetMeters" : @"totalMeters"] ?: @0;
+        NSNumber *points = data[monthly ? @"monthlyNetPoints" : @"totalPoints"] ?: @0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) self = weakSelf;
+            if (!self) return;
+            self.loadingLedger = NO;
+            if (monthly == (self.periodSwitch.selectedSegmentIndex == 1)) {
+                self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:customers numberStyle:NSNumberFormatterDecimalStyle];
+                self.purchaseTotal.text = [NSNumberFormatter localizedStringFromNumber:meters numberStyle:NSNumberFormatterDecimalStyle];
+                self.pointsTotal.text = [NSNumberFormatter localizedStringFromNumber:points numberStyle:NSNumberFormatterDecimalStyle];
+            }
+            if (self.reloadLedgerPending) {
+                self.reloadLedgerPending = NO;
+                [self refreshLedger];
+            }
+        });
+    });
 }
 
 - (void)refreshFollowUp {
-    NSUInteger count = [WXRepurchaseRouter currentFollowUpCount];
-    self.followUp.badgeLabel.hidden = (count == 0);
-    self.followUp.badgeLabel.text = count > 99 ? @" 99+ " : [NSString stringWithFormat:@" %lu ", (unsigned long)count];
-    if (count > 0) {
-        self.followUp.summaryLabel.text = [NSString stringWithFormat:@"%lu 位待跟进 · AI 话术", (unsigned long)count];
+    if (self.loadingFollowUp) {
+        self.reloadFollowUpPending = YES;
         return;
     }
-    NSUInteger totalCustomers = [[WXPointsStore sharedStore] totalCount];
-    self.followUp.summaryLabel.text = totalCustomers > 0
-        ? [NSString stringWithFormat:@"暂无到期 · 共 %lu 位客户", (unsigned long)totalCustomers]
-        : @"记账后自动纳入跟进";
+    self.loadingFollowUp = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSUInteger count = [WXRepurchaseRouter currentFollowUpCount];
+        NSUInteger totalCustomers = WXPointsStore.sharedStore.totalCount;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) self = weakSelf;
+            if (!self) return;
+            self.loadingFollowUp = NO;
+            self.followUp.badgeLabel.hidden = count == 0;
+            self.followUp.badgeLabel.text = count > 99 ? @" 99+ " : [NSString stringWithFormat:@" %lu ", (unsigned long)count];
+            self.followUp.summaryLabel.text = count
+                ? [NSString stringWithFormat:@"%lu 位待跟进 · AI 话术", (unsigned long)count]
+                : (totalCustomers ? [NSString stringWithFormat:@"暂无到期 · 共 %lu 位客户", (unsigned long)totalCustomers] : @"记账后自动纳入跟进");
+            if (self.reloadFollowUpPending) {
+                self.reloadFollowUpPending = NO;
+                [self refreshFollowUp];
+            }
+        });
+    });
 }
 
 - (void)close {
