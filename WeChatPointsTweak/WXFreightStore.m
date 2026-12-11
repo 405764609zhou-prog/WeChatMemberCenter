@@ -256,7 +256,8 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
 - (NSDictionary *)overviewAt:(NSDate *)date {
     NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
-    NSDateInterval *month = [calendar dateIntervalOfUnit:NSCalendarUnitMonth forDate:date];
+    NSDate *monthStart = nil;
+    if (![calendar rangeOfUnit:NSCalendarUnitMonth startDate:&monthStart interval:NULL forDate:date]) return nil;
     @synchronized (self) {
         NSMutableDictionary *state = [self readState];
         if (!state) return nil;
@@ -271,7 +272,7 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
             customers += balance > 0;
             for (NSDictionary *entry in account[@"ledger"]) {
                 NSDate *time = entry[@"date"];
-                if (![time isKindOfClass:NSDate.class] || [time compare:month.startDate] == NSOrderedAscending ||
+                if (![time isKindOfClass:NSDate.class] || [time compare:monthStart] == NSOrderedAscending ||
                     [time compare:date] == NSOrderedDescending) continue;
                 NSInteger cents = [entry[@"cents"] integerValue];
                 NSString *kind = entry[@"kind"];
