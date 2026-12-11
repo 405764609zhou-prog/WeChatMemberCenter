@@ -278,7 +278,7 @@
         }
         if (q.length) {
             NSString *alias = [[store aliasForWxid:wxid] ?: @"" lowercaseString];
-            NSString *phone = [[[store shippingForWxid:wxid][@"phone"] ?: @""] lowercaseString];
+            NSString *phone = [([store shippingForWxid:wxid][@"phone"] ?: @"") lowercaseString];
             NSString *tags = [[[store tagsForWxid:wxid] componentsJoinedByString:@" "] lowercaseString];
             if (![alias containsString:q] && ![[wxid lowercaseString] containsString:q] &&
                 ![phone containsString:q] && ![tags containsString:q]) {

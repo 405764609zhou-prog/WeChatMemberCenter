@@ -290,7 +290,7 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
     NSMutableArray *res = [NSMutableArray array];
     for (NSString *w in self.allWxids) {
         NSString *name = [[store aliasForWxid:w] ?: @"" lowercaseString];
-        NSString *phone = [[[store shippingForWxid:w][@"phone"] ?: @""] lowercaseString];
+        NSString *phone = [([store shippingForWxid:w][@"phone"] ?: @"") lowercaseString];
         NSString *tags = [[[store tagsForWxid:w] componentsJoinedByString:@" "] lowercaseString];
         if ([name containsString:q] || [[w lowercaseString] containsString:q] ||
             [phone containsString:q] || [tags containsString:q]) {
