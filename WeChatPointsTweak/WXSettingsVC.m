@@ -1057,8 +1057,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         _detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
         _metricsPrimaryLabel = [UILabel new];
-        _metricsPrimaryLabel.numberOfLines = 0;
-        _metricsPrimaryLabel.adjustsFontForContentSizeCategory = YES;
+        _metricsPrimaryLabel.numberOfLines = 1;
+        _metricsPrimaryLabel.adjustsFontSizeToFitWidth = YES;
+        _metricsPrimaryLabel.minimumScaleFactor = 0.72;
+        _metricsPrimaryLabel.allowsDefaultTighteningForTruncation = YES;
+        _metricsPrimaryLabel.lineBreakMode = NSLineBreakByClipping;
 
         _metricsFreightLabel = [UILabel new];
         _metricsFreightLabel.numberOfLines = 1;
@@ -1128,16 +1131,20 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         NSForegroundColorAttributeName: UIColor.tertiaryLabelColor
     };
     NSMutableAttributedString *line1 = [NSMutableAttributedString new];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"累计采购 " attributes:capAttr]];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@ 米", [fmt stringFromNumber:@(meters)] ?: @"0"] attributes:valAttr]];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"  |  " attributes:sepAttr]];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"可用积分 " attributes:capAttr]];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@ 分", [fmt stringFromNumber:@(points)] ?: @"0"] attributes:valAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"累计采购\u00A0" attributes:capAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\u00A0米", [fmt stringFromNumber:@(meters)] ?: @"0"] attributes:valAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@" · " attributes:sepAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"可用积分\u00A0" attributes:capAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\u00A0分", [fmt stringFromNumber:@(points)] ?: @"0"] attributes:valAttr]];
+    BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    self.metricsPrimaryLabel.numberOfLines = largeText ? 0 : 1;
+    self.metricsPrimaryLabel.adjustsFontSizeToFitWidth = !largeText;
     self.metricsPrimaryLabel.attributedText = line1;
 
     NSMutableAttributedString *line2 = [NSMutableAttributedString new];
-    [line2 appendAttributedString:[[NSAttributedString alloc] initWithString:@"运费补贴 " attributes:capAttr]];
-    [line2 appendAttributedString:[[NSAttributedString alloc] initWithString:(freight ?: @"—") attributes:valAttr]];
+    [line2 appendAttributedString:[[NSAttributedString alloc] initWithString:@"运费补贴\u00A0" attributes:capAttr]];
+    NSString *freightDisplay = [(freight ?: @"—") stringByReplacingOccurrencesOfString:@" " withString:@"\u00A0"];
+    [line2 appendAttributedString:[[NSAttributedString alloc] initWithString:freightDisplay attributes:valAttr]];
     self.metricsFreightLabel.attributedText = line2;
 }
 

@@ -538,8 +538,8 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
     btn.iconView = iv;
 
     [NSLayoutConstraint activateConstraints:@[
-        [btn.widthAnchor constraintGreaterThanOrEqualToConstant:44.0],
-        [btn.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
+        [btn.widthAnchor constraintEqualToConstant:44.0],
+        [btn.heightAnchor constraintEqualToConstant:44.0],
         [glass.centerXAnchor constraintEqualToAnchor:btn.centerXAnchor],
         [glass.centerYAnchor constraintEqualToAnchor:btn.centerYAnchor],
         [glass.widthAnchor constraintEqualToConstant:36.0],
@@ -547,6 +547,8 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
         [iv.centerXAnchor constraintEqualToAnchor:glass.glassContentView.centerXAnchor],
         [iv.centerYAnchor constraintEqualToAnchor:glass.glassContentView.centerYAnchor],
     ]];
+    [btn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [btn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     if (target && action) [btn addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
     return btn;
 }
@@ -900,6 +902,8 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
                                                      accessibilityLabel:@"关闭"
                                                                  target:self
                                                                  action:@selector(cancelTapped)];
+    [closeBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [closeBtn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *headerRow = WXUIStack(@[titleLbl, closeBtn], UILayoutConstraintAxisHorizontal, 8.0);
     headerRow.alignment = UIStackViewAlignmentCenter;
 
