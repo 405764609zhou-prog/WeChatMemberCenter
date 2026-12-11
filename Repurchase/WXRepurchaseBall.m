@@ -190,29 +190,27 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         [self addSubview:_circleBg];
 
         UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold];
-        _iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"sparkles" withConfiguration:sym]];
+        _iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"bolt.horizontal.circle.fill" withConfiguration:sym]];
         _iconView.contentMode = UIViewContentModeCenter;
         _iconView.tintColor = WXUIAccent();
         _iconView.frame = CGRectMake(0, 0, kBallSize, kBallSize);
         [self addSubview:_iconView];
 
-        // 右上角精致数字角标（有待跟进时珊瑚橙显示，为 0 时隐藏）
-        _numLabel = [[UILabel alloc] initWithFrame:CGRectMake(kBallSize - 17, -4, 21, 20)];
+        // 右上角精致数字角标（苹果系统红，为 0 时隐藏）
+        _numLabel = [[UILabel alloc] initWithFrame:CGRectMake(kBallSize - 17, -4, 20, 20)];
         _numLabel.textAlignment = NSTextAlignmentCenter;
         _numLabel.textColor = [UIColor whiteColor];
         _numLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightBold];
-        _numLabel.backgroundColor = [WXRepTheme accent];
+        _numLabel.backgroundColor = WXUIDangerColor();
         _numLabel.layer.cornerRadius = 10;
         _numLabel.clipsToBounds = YES;
-        _numLabel.layer.borderColor = [UIColor whiteColor].CGColor;
-        _numLabel.layer.borderWidth = 1.2;
         _numLabel.text = @"0";
         _numLabel.hidden = YES;
         [self addSubview:_numLabel];
 
-        // 收起形态：贴合屏幕边缘的半透明深翡翠绿细胶囊（14×44pt）+ 居中白色细竖杠 + 顶部小橙点
+        // 收起形态：贴合屏幕边缘的清爽微信绿细胶囊（14×44pt）+ 居中白色细竖杠 + 顶部小红点
         _pillView = [[UIView alloc] initWithFrame:CGRectMake(2, 1, 14, 44)];
-        _pillView.backgroundColor = [[WXRepTheme brand] colorWithAlphaComponent:0.84];
+        _pillView.backgroundColor = [WXUIAccent() colorWithAlphaComponent:0.88];
         _pillView.layer.cornerRadius = 7.0;
         _pillView.layer.borderWidth = 0.8;
         _pillView.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.25].CGColor;
@@ -226,7 +224,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         [_pillView addSubview:_gripBar];
 
         _pillDot = [[UIView alloc] initWithFrame:CGRectMake(4.0, 4.0, 6.0, 6.0)];
-        _pillDot.backgroundColor = [WXRepTheme accent];
+        _pillDot.backgroundColor = WXUIDangerColor();
         _pillDot.layer.cornerRadius = 3.0;
         _pillDot.hidden = YES;
         [_pillView addSubview:_pillDot];
@@ -379,8 +377,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)];
         UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onDoubleTap)];
         doubleTap.numberOfTapsRequired = 2;
-        [tap requireGestureRecognizerToFail:doubleTap];
-        [ball addGestureRecognizer:doubleTap];
+        // 取消单击等待双击的 0.3s 延迟：单击即刻 0ms 响应，长按进快捷菜单
         [ball addGestureRecognizer:tap];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLongPress:)];
         [ball addGestureRecognizer:lp];
@@ -691,9 +688,8 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 - (void)onTap {
     @try {
         if (self.collapsed) {
-            // 收起态点细边：只唤回，不展开列表（避免误触）
+            // 收起态单击：一步唤回并直接打开对应面板（单聊直出半屏抽屉，主界面直出工作台）
             [self expandBall];
-            return;
         }
         [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
         [self cancelCollapse];
@@ -779,7 +775,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         headTitle.font = WXUIFont(13.0, UIFontWeightSemibold);
         headTitle.textColor = UIColor.secondaryLabelColor;
         UILabel *headSub = [UILabel new];
-        headSub.text = @"单击：复购管家 · 双击：会员工作台";
+        headSub.text = @"单聊点一下记账 · 主界面点一下进工作台";
         headSub.font = WXUIFont(11.5, UIFontWeightRegular);
         headSub.textColor = UIColor.tertiaryLabelColor;
         UIStackView *headCol = WXUIStack(@[headTitle, headSub], UILayoutConstraintAxisVertical, 2.0);

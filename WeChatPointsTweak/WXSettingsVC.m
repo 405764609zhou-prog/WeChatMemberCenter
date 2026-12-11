@@ -1439,7 +1439,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
     NSString *customer = self.customers[path.row];
-    NSDictionary *entry = [[WXFreightStore shared] grantEntryForBatch:self.batch customer:customer];
+    NSDictionary *entry = [[WXFreightStore shared] grantEntryForBatch:self.batch customer:customer] ?: [[WXFreightStore shared] debitEntryForBatch:self.batch customer:customer];
     NSString *draft = [[WXSettings shared] freightNoticeForEntry:entry customer:customer];
     if (!draft.length) return;
     [self presentViewController:[WXUIHelper copyAlertWithTitle:@"运费发放通知" message:draft
@@ -1502,9 +1502,9 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     if (indexPath.row == 0) {
         cell.accessibilityIdentifier = @"freight-grant-all";
-        cell.textLabel.text = @"批量发放给全部客户";
-        cell.detailTextLabel.text = @"核对人数和总金额后确认";
-        cell.imageView.image = WXUIIconBadge(@"person.2", nil);
+        cell.textLabel.text = @"批量发放 / 扣除运费补贴";
+        cell.detailTextLabel.text = @"五选一对象筛选、预览采购退货名单与确认";
+        cell.imageView.image = WXUIIconBadge(@"person.2.fill", WXUIAccent());
         return cell;
     }
     cell.textLabel.text = @"默认有效期";
@@ -1545,28 +1545,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 }
 
 - (void)enterBatchGrant {
-    if ([WXSettings shared].testMode) {
-        [self showFreightMessage:@"当前处于测试模式，真实运费账户未写入。" title:@"暂不能批量发放"];
-        return;
-    }
-    NSArray *customers = [WXPointsStore.sharedStore allWxidsSortedByPoints];
-    if (!customers.count) {
-        [self showFreightMessage:@"本机账本暂无客户。" title:@"没有可发放的客户"];
-        return;
-    }
-    WXFreightFormVC *form = [WXFreightFormVC new];
-    form.title = @"批量运费补贴";
-    form.scopeText = @"发放给全部本机客户";
-    form.balanceText = [NSString stringWithFormat:@"%lu 人", (unsigned long)customers.count];
-    form.batchCount = customers.count;
-    form.actionTitle = @"核对本批";
-    NSDate *expiry = [WXFreightStore defaultExpirationFromDate:NSDate.date];
-    form.expiryText = [WXFreightStore labelForExpiration:expiry];
-    __weak typeof(self) weakSelf = self;
-    form.submit = ^(WXFreightFormVC *page, NSInteger cents, NSString *note) {
-        [weakSelf confirmBatchFrom:page customers:customers cents:cents note:note expiry:expiry];
-    };
-    [self.navigationController pushViewController:form animated:YES];
+    WXFreightBatchVC *batchVC = [WXFreightBatchVC new];
+    [self.navigationController pushViewController:batchVC animated:YES];
 }
 
 - (void)confirmBatchFrom:(WXFreightFormVC *)page customers:(NSArray<NSString *> *)customers

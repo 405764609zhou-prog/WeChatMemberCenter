@@ -18,5 +18,11 @@ FOUNDATION_EXPORT NSString * const WXFreightDidChangeNotification;
                operation:(NSString *)operation batch:(NSString *)batch at:(NSDate *)date;
 - (NSDictionary *)grantBatch:(NSString *)batch customers:(NSArray<NSString *> *)customers
                        cents:(NSInteger)cents expiresAt:(NSDate *)expiresAt note:(NSString *)note at:(NSDate *)date;
+- (NSDictionary *)previewDebitBatchForCustomers:(NSArray<NSString *> *)customers
+                                          cents:(NSInteger)cents at:(NSDate *)date;
+- (NSDictionary *)debitBatch:(NSString *)batch customers:(NSArray<NSString *> *)customers
+                       cents:(NSInteger)cents note:(NSString *)note at:(NSDate *)date;
 - (NSDictionary *)grantEntryForBatch:(NSString *)batch customer:(NSString *)customer;
+- (NSDictionary *)debitEntryForBatch:(NSString *)batch customer:(NSString *)customer;
+- (BOOL)mergeCustomer:(NSString *)sourceWxid intoCustomer:(NSString *)targetWxid;
 @end

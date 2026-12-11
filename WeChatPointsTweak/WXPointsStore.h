@@ -178,6 +178,8 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 
 /// 北京时间指定日期及所属月份的本地账本汇总。净米数含退货，已撤销流水不计入。
 - (NSDictionary<NSString *, NSNumber *> *)ledgerSummaryForMonth:(NSDate *)date;
+/// 按北京时间自然月统计每位客户的本月采购米数、退货米数与净采购米数（purchase / return / net）。
+- (NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *)monthlyMeterBreakdownForDate:(NSDate *)date;
 /// 本期截至当天、上期整期、上上期整期。week 按北京时间周一至周日。
 - (NSDictionary<NSString *, NSDictionary *> *)performanceReviewForPeriod:(NSString *)period date:(NSDate *)date;
 

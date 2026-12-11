@@ -10,6 +10,8 @@ FOUNDATION_EXPORT const CGFloat WXUIMinimumTarget;
 FOUNDATION_EXPORT UIColor *WXUIAccent(void);
 FOUNDATION_EXPORT UIColor *WXUIDeepGreen(void);
 FOUNDATION_EXPORT UIColor *WXUIHonor(void);
+FOUNDATION_EXPORT UIColor *WXUIBlueColor(void);
+FOUNDATION_EXPORT UIColor *WXUINeutralColor(void);
 FOUNDATION_EXPORT UIColor *WXUIBackground(void);
 FOUNDATION_EXPORT UIColor *WXUISurface(void);
 FOUNDATION_EXPORT UIColor *WXUISecondarySurface(void);
@@ -26,6 +28,7 @@ FOUNDATION_EXPORT UILabel *WXUISectionHeader(NSString *text);
 FOUNDATION_EXPORT UILabel *WXUIPageTitleLabel(NSString *text);
 FOUNDATION_EXPORT UIImage *WXUISymbol(NSString *name, CGFloat size, UIImageSymbolWeight weight);
 FOUNDATION_EXPORT UIImage *WXUIIconBadge(NSString *symbol, UIColor *tint);
+FOUNDATION_EXPORT UIView *WXUIIconBadgeView(NSString *symbol, UIColor *tint, CGFloat size);
 FOUNDATION_EXPORT void WXUIStylePage(UIViewController *page);
 FOUNDATION_EXPORT void WXUIStyleCard(UIView *card, UIColor *color);
 FOUNDATION_EXPORT void WXUIStyleInsetCard(UIView *card);
@@ -55,7 +58,7 @@ FOUNDATION_EXPORT void WXUISafePresent(UIViewController *presenter, UIViewContro
 + (UIBarButtonItem *)barButtonItemWithSymbol:(NSString *)symbol title:(NSString *)title accessibilityIdentifier:(NSString *)identifier target:(id)target action:(SEL)action;
 @end
 
-/// 等权 Bento 统计单元：图标 + 标题 + 单行等宽数值与单位（100 ~ 100,000,000 自适应缩放绝不折断）
+/// 等权 Bento 统计单元：图标 + 标题 + 单行等宽数值与单位（整行联动字号，100 ~ 100,000,000 绝不折断）
 @interface WXUIBentoMetricView : UIView
 @property (nonatomic, strong, readonly) UIImageView *iconView;
 @property (nonatomic, strong, readonly) UILabel *titleLabel;
@@ -64,10 +67,12 @@ FOUNDATION_EXPORT void WXUISafePresent(UIViewController *presenter, UIViewContro
 - (instancetype)initWithTitle:(NSString *)title symbol:(NSString *)symbol tint:(UIColor *)tint;
 - (void)setValue:(NSString *)value unit:(NSString *)unit accentColor:(UIColor *)color;
 - (void)setValue:(NSString *)value unit:(NSString *)unit accentColor:(UIColor *)color fontSize:(CGFloat)fontSize;
+- (void)applySyncedFontSize:(CGFloat)fontSize;
 - (CGFloat)requiredValueWidth;
+- (CGFloat)requiredValueWidthAtFontSize:(CGFloat)fontSize;
 @end
 
-/// 等权 Bento 统计网格卡片（自动根据屏幕宽度与无障碍字体重排 3 列 / 2 列 / 竖排）
+/// 等权 Bento 统计网格卡片（白卡内通透留白 + 0.5pt 细分割线，自动重排 3/2/1 列并联动字号）
 @interface WXUIBentoGridCard : UIView
 @property (nonatomic, copy, readonly) NSArray<WXUIBentoMetricView *> *metrics;
 @property (nonatomic, strong, readonly) UIStackView *gridStack;
@@ -77,7 +82,7 @@ FOUNDATION_EXPORT void WXUISafePresent(UIViewController *presenter, UIViewContro
 - (void)setFooterView:(UIView *)footerView;
 @end
 
-/// 设计规范化 24pt 圆角卡片确认弹窗（信息左对齐分行，兼容 title / message 查询）
+/// 苹果原生圆角卡片确认弹窗（信息左对齐分行，支持滚动防裁切，兼容 title / message 查询）
 @interface WXUIConfirmModalVC : UIViewController
 @property (nonatomic, copy, readonly) NSString *message;
 + (instancetype)confirmWithTitle:(NSString *)title
@@ -88,13 +93,16 @@ FOUNDATION_EXPORT void WXUISafePresent(UIViewController *presenter, UIViewContro
                        onConfirm:(dispatch_block_t)onConfirm;
 @end
 
-/// 规范化的 04 风格底部/表单编辑卡片头与输入容器工厂
+/// 规范化 UI 工厂
 @interface WXMemberUI : NSObject
 + (UIAlertController *)alertControllerWithTitle:(NSString *)title message:(NSString *)message
                                   preferredStyle:(UIAlertControllerStyle)style;
 + (UIView *)formInputFieldContainerWithTitle:(NSString *)title required:(BOOL)required field:(UIView *)field;
 + (UITextField *)styledTextFieldWithPlaceholder:(NSString *)placeholder;
 + (UISegmentedControl *)styledSegmentedControlWithItems:(NSArray<NSString *> *)items;
++ (UIButton *)quickChipButtonWithTitle:(NSString *)title selected:(BOOL)selected;
++ (UIView *)quickChipBarWithTitles:(NSArray<NSString *> *)titles
+                          onSelect:(void (^)(NSUInteger index, NSString *title))onSelect;
 + (NSAttributedString *)attributedMetricValue:(NSString *)value unit:(NSString *)unit baseSize:(CGFloat)baseSize textColor:(UIColor *)textColor unitColor:(UIColor *)unitColor;
 + (void)applyHairlineBorderToLayer:(CALayer *)layer traitCollection:(UITraitCollection *)traits;
 @end

@@ -1,4 +1,5 @@
 #import "WXFreightStore.h"
+#import "WXConfig.h"
 
 NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotification";
 
@@ -13,21 +14,31 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         store = [self new];
-        store.path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/WeChatPoints/freight-v1.plist"];
+        NSString *base = nil;
+        if (kWXAppGroupID.length > 0) {
+            NSURL *u = [[NSFileManager defaultManager]
+                        containerURLForSecurityApplicationGroupIdentifier:kWXAppGroupID];
+            if (u) base = u.path;
+        }
+        if (!base) base = NSHomeDirectory();
+        store.path = [base stringByAppendingPathComponent:@"Library/WeChatPoints/freight-v1.plist"];
     });
     return store;
 }
 
 + (NSInteger)centsFromAmount:(NSString *)amount {
-    if (!amount.length ||
-        [amount rangeOfString:@"^[0-9]{1,9}(\\.[0-9]{1,2})?$" options:NSRegularExpressionSearch].location == NSNotFound) return 0;
-    NSArray<NSString *> *parts = [amount componentsSeparatedByString:@"."];
+    NSString *clean = [amount stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!clean.length ||
+        [clean rangeOfString:@"^[0-9]{1,9}(\\.[0-9]{1,2})?$" options:NSRegularExpressionSearch].location == NSNotFound) return 0;
+    NSArray<NSString *> *parts = [clean componentsSeparatedByString:@"."];
     NSString *fraction = parts.count == 2 ? parts.lastObject : @"";
     return parts.firstObject.integerValue * 100 + fraction.integerValue * (fraction.length == 1 ? 10 : 1);
 }
 
 + (NSString *)amountFromCents:(NSInteger)cents {
-    return [NSString stringWithFormat:@"%ld.%02ld", (long)(cents / 100), (long)(cents % 100)];
+    NSInteger absCents = labs(cents);
+    NSString *sign = cents < 0 ? @"-" : @"";
+    return [NSString stringWithFormat:@"%@%ld.%02ld", sign, (long)(absCents / 100), (long)(absCents % 100)];
 }
 
 + (NSString *)expirationSummaryForAccount:(NSDictionary *)account {
@@ -53,6 +64,19 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
     if ([preset isEqualToString:@"custom"] && customDay) {
         return [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[calendar startOfDayForDate:customDay] options:0];
+    }
+    if ([preset isEqualToString:@"30d"]) {
+        NSDate *day = [calendar startOfDayForDate:date];
+        return [calendar dateByAddingUnit:NSCalendarUnitDay value:30 toDate:day options:0];
+    }
+    if ([preset isEqualToString:@"90d"]) {
+        NSDate *day = [calendar startOfDayForDate:date];
+        return [calendar dateByAddingUnit:NSCalendarUnitDay value:90 toDate:day options:0];
+    }
+    if ([preset isEqualToString:@"yearEnd"]) {
+        NSDate *yearStart = nil;
+        if (![calendar rangeOfUnit:NSCalendarUnitYear startDate:&yearStart interval:NULL forDate:date]) return nil;
+        return [calendar dateByAddingUnit:NSCalendarUnitYear value:1 toDate:yearStart options:0];
     }
     NSDate *monthStart;
     if (![calendar rangeOfUnit:NSCalendarUnitMonth startDate:&monthStart interval:NULL forDate:date]) return nil;
@@ -154,6 +178,37 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     return entry;
 }
 
+- (NSDictionary *)recordDebitCents:(NSInteger)cents customer:(NSString *)customer
+                           account:(NSMutableDictionary *)account source:(NSString *)source
+                              note:(NSString *)note operation:(NSString *)operation
+                             batch:(NSString *)batch at:(NSDate *)date {
+    NSInteger before = [self balance:account];
+    NSMutableDictionary *debit = [[self entry:@"debit" cents:cents customer:customer before:before
+        date:date source:source note:note operation:operation batch:batch validUntil:nil] mutableCopy];
+    NSArray *ordered = [account[@"lots"] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSDate *aEnd = a[@"expiresAt"] ?: NSDate.distantFuture;
+        NSDate *bEnd = b[@"expiresAt"] ?: NSDate.distantFuture;
+        NSComparisonResult order = [aEnd compare:bEnd];
+        return order == NSOrderedSame ? [a[@"grantedAt"] compare:b[@"grantedAt"]] : order;
+    }];
+    NSInteger left = cents;
+    NSMutableArray *allocations = [NSMutableArray array];
+    for (NSMutableDictionary *lot in ordered) {
+        NSInteger remaining = [lot[@"remaining"] integerValue];
+        NSInteger used = MIN(remaining, left);
+        if (used == 0) continue;
+        lot[@"remaining"] = @(remaining - used);
+        NSMutableDictionary *allocation = [@{@"lot":lot[@"id"], @"cents":@(used), @"grantedAt":lot[@"grantedAt"]} mutableCopy];
+        if (lot[@"expiresAt"]) allocation[@"expiresAt"] = lot[@"expiresAt"];
+        [allocations addObject:allocation];
+        left -= used;
+        if (!left) break;
+    }
+    debit[@"allocations"] = allocations;
+    [account[@"ledger"] addObject:debit];
+    return debit;
+}
+
 - (NSDictionary *)grantBatch:(NSString *)batch customers:(NSArray<NSString *> *)customers
                        cents:(NSInteger)cents expiresAt:(NSDate *)expiresAt note:(NSString *)note at:(NSDate *)date {
     NSArray *unique = [NSOrderedSet orderedSetWithArray:customers].array;
@@ -185,9 +240,106 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
             operations[operation] = [self recordGrant:@"grant" cents:cents customer:customer account:account expiresAt:expiresAt
                 source:@"batch_grant" note:note operation:operation batch:batch at:date];
         }
-        NSMutableDictionary *record = [@{@"customers":unique, @"perCustomer":@(cents), @"total":@(cents * (NSInteger)unique.count),
+        NSMutableDictionary *record = [@{@"kind":@"grant", @"customers":unique, @"perCustomer":@(cents), @"total":@(cents * (NSInteger)unique.count),
             @"success":@(unique.count), @"skipped":@(customers.count - unique.count), @"failed":@0, @"note":note ?: @""} mutableCopy];
         if (expiresAt) record[@"expiresAt"] = expiresAt;
+        batches[batch] = record;
+        if (![self saveState:state]) return @{@"error":@"保存失败，本批未入账。"};
+        summary = record;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:nil];
+    });
+    return summary;
+}
+
+- (NSDictionary *)previewDebitBatchForCustomers:(NSArray<NSString *> *)customers
+                                          cents:(NSInteger)cents at:(NSDate *)date {
+    NSArray *unique = [NSOrderedSet orderedSetWithArray:customers ?: @[]].array;
+    NSDictionary<NSString *, NSNumber *> *balances = [self balancesAt:(date ?: NSDate.date)] ?: @{};
+    NSUInteger effectiveCount = 0, fullCount = 0, partialCount = 0, zeroCount = 0;
+    NSInteger actualTotal = 0;
+    for (NSString *customer in unique) {
+        NSInteger bal = [balances[customer] integerValue];
+        if (bal <= 0) {
+            zeroCount++;
+        } else if (cents > 0) {
+            NSInteger deduct = MIN(bal, cents);
+            effectiveCount++;
+            if (bal < cents) partialCount++; else fullCount++;
+            actualTotal += deduct;
+        }
+    }
+    NSInteger requestedTotal = (cents > 0 && unique.count <= (NSUInteger)(NSIntegerMax / cents))
+        ? cents * (NSInteger)unique.count : 0;
+    return @{
+        @"targetCount": @(unique.count),
+        @"effectiveCount": @(effectiveCount),
+        @"fullCount": @(fullCount),
+        @"partialCount": @(partialCount),
+        @"zeroCount": @(zeroCount),
+        @"requestedTotal": @(requestedTotal),
+        @"actualTotal": @(actualTotal)
+    };
+}
+
+- (NSDictionary *)debitBatch:(NSString *)batch customers:(NSArray<NSString *> *)customers
+                       cents:(NSInteger)cents note:(NSString *)note at:(NSDate *)date {
+    NSArray *unique = [NSOrderedSet orderedSetWithArray:customers].array;
+    if (!batch.length || !unique.count || cents <= 0) {
+        return @{@"error":@"没有可扣除的客户，或金额无效。"};
+    }
+    NSDictionary *summary;
+    @synchronized (self) {
+        NSMutableDictionary *state = [self readState];
+        if (!state) return @{@"error":@"无法读取本机运费账户。"};
+        NSMutableDictionary *batches = state[@"batches"];
+        if (!batches) state[@"batches"] = batches = [NSMutableDictionary dictionary];
+        NSDictionary *prior = batches[batch];
+        if (prior) {
+            if (![prior[@"customers"] isEqual:unique] || ![prior[@"perCustomer"] isEqual:@(cents)] ||
+                ![prior[@"note"] isEqual:(note ?: @"")]) return @{@"error":@"这个批次已用于另一项扣除。"};
+            return prior;
+        }
+        NSMutableDictionary *operations = state[@"operations"];
+        NSUInteger effectiveCount = 0, partialCount = 0, zeroCount = 0;
+        NSInteger actualTotal = 0;
+        NSMutableArray *affected = [NSMutableArray array];
+        for (NSString *customer in unique) {
+            if (!customer.length) return @{@"error":@"存在无效客户编号，本批未入账。"};
+            NSString *operation = [NSString stringWithFormat:@"batch_debit:%@:%@", batch, customer];
+            if (operations[operation]) return @{@"error":@"发现重复的流水编号，本批未入账。"};
+            NSMutableDictionary *account = [self accountForCustomer:customer state:state];
+            [self expireForCustomer:customer account:account at:date];
+            NSInteger before = [self balance:account];
+            if (before <= 0) {
+                zeroCount++;
+                continue;
+            }
+            NSInteger deduct = MIN(before, cents);
+            if (before < cents) partialCount++;
+            operations[operation] = [self recordDebitCents:deduct customer:customer account:account
+                source:@"batch_debit" note:note operation:operation batch:batch at:date];
+            effectiveCount++;
+            actualTotal += deduct;
+            [affected addObject:customer];
+        }
+        if (effectiveCount == 0) {
+            return @{@"error":@"所选客户当前均无可用运费余额，未执行扣除。"};
+        }
+        NSDictionary *record = @{
+            @"kind": @"debit",
+            @"customers": unique,
+            @"affectedCustomers": affected,
+            @"perCustomer": @(cents),
+            @"total": @(actualTotal),
+            @"success": @(effectiveCount),
+            @"partial": @(partialCount),
+            @"zeroBalance": @(zeroCount),
+            @"skipped": @(zeroCount + (customers.count - unique.count)),
+            @"failed": @0,
+            @"note": note ?: @""
+        };
         batches[batch] = record;
         if (![self saveState:state]) return @{@"error":@"保存失败，本批未入账。"};
         summary = record;
@@ -202,6 +354,42 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     if (!batch.length || !customer.length) return nil;
     NSString *operation = [NSString stringWithFormat:@"batch:%@:%@", batch, customer];
     @synchronized (self) { return [self readState][@"operations"][operation]; }
+}
+
+- (NSDictionary *)debitEntryForBatch:(NSString *)batch customer:(NSString *)customer {
+    if (!batch.length || !customer.length) return nil;
+    NSString *operation = [NSString stringWithFormat:@"batch_debit:%@:%@", batch, customer];
+    @synchronized (self) { return [self readState][@"operations"][operation]; }
+}
+
+- (BOOL)mergeCustomer:(NSString *)sourceWxid intoCustomer:(NSString *)targetWxid {
+    if (!sourceWxid.length || !targetWxid.length || [sourceWxid isEqualToString:targetWxid]) return NO;
+    BOOL changed = NO;
+    @synchronized (self) {
+        NSMutableDictionary *state = [self readState];
+        if (!state) return NO;
+        NSMutableDictionary *accounts = state[@"accounts"];
+        NSMutableDictionary *src = accounts[sourceWxid];
+        if (!src) return YES;
+        NSMutableDictionary *dst = [self accountForCustomer:targetWxid state:state];
+        NSArray *srcLots = [src[@"lots"] isKindOfClass:NSArray.class] ? src[@"lots"] : @[];
+        NSArray *srcLedger = [src[@"ledger"] isKindOfClass:NSArray.class] ? src[@"ledger"] : @[];
+        [dst[@"lots"] addObjectsFromArray:srcLots];
+        [dst[@"ledger"] addObjectsFromArray:srcLedger];
+        [dst[@"ledger"] sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            NSDate *da = [a[@"date"] isKindOfClass:NSDate.class] ? a[@"date"] : NSDate.distantPast;
+            NSDate *db = [b[@"date"] isKindOfClass:NSDate.class] ? b[@"date"] : NSDate.distantPast;
+            return [da compare:db];
+        }];
+        [accounts removeObjectForKey:sourceWxid];
+        changed = [self saveState:state];
+    }
+    if (changed) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:targetWxid];
+        });
+    }
+    return changed;
 }
 
 - (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date {
@@ -318,30 +506,8 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
             entry = [self recordGrant:kind cents:cents customer:customer account:account expiresAt:expiresAt
                 source:source note:note operation:operation batch:batch at:date];
         } else {
-            NSMutableDictionary *debit = [[self entry:kind cents:cents customer:customer before:before date:date source:source
-                note:note operation:operation batch:batch validUntil:nil] mutableCopy];
-            NSArray *ordered = [account[@"lots"] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-                NSDate *aEnd = a[@"expiresAt"] ?: NSDate.distantFuture;
-                NSDate *bEnd = b[@"expiresAt"] ?: NSDate.distantFuture;
-                NSComparisonResult order = [aEnd compare:bEnd];
-                return order == NSOrderedSame ? [a[@"grantedAt"] compare:b[@"grantedAt"]] : order;
-            }];
-            NSInteger left = cents;
-            NSMutableArray *allocations = [NSMutableArray array];
-            for (NSMutableDictionary *lot in ordered) {
-                NSInteger remaining = [lot[@"remaining"] integerValue];
-                NSInteger used = MIN(remaining, left);
-                if (used == 0) continue;
-                lot[@"remaining"] = @(remaining - used);
-                NSMutableDictionary *allocation = [@{@"lot":lot[@"id"], @"cents":@(used), @"grantedAt":lot[@"grantedAt"]} mutableCopy];
-                if (lot[@"expiresAt"]) allocation[@"expiresAt"] = lot[@"expiresAt"];
-                [allocations addObject:allocation];
-                left -= used;
-                if (!left) break;
-            }
-            debit[@"allocations"] = allocations;
-            [account[@"ledger"] addObject:debit];
-            entry = debit;
+            entry = [self recordDebitCents:cents customer:customer account:account
+                source:source note:note operation:operation batch:batch at:date];
         }
         state[@"operations"][operation] = entry;
         if (![self saveState:state]) return @{@"error":@"保存失败，操作未入账。"};

@@ -13,3 +13,8 @@
 @interface WXFreightExpiryVC : UIViewController
 @property (nonatomic, copy) void (^saveDay)(NSDate *day);
 @end
+
+/// 完整版批量运费补贴页：增加/扣除切换、五选一对象（所有客户/当月已开单/当月未开单/指定等级/手动选择）、
+/// 每位金额、有效期、备注、带本月采购/退货米数标注的预览名单，以及防误发二次预览确认弹窗。
+@interface WXFreightBatchVC : UIViewController
+@end

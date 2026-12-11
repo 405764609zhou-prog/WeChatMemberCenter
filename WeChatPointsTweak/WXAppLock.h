@@ -3,7 +3,7 @@
 //  WeChatPoints
 //
 //  管理密码：SHA256 + 随机 salt 哈希存储，不保存明文。
-//  用于保护设置面板入口与清空/导出等敏感操作，防止员工误删核心数据。
+//  支持单次会话临时免密（减少高频看单打断）与高危操作强制二次校验。
 //
 
 #import <Foundation/Foundation.h>
@@ -17,6 +17,12 @@
 
 /// 密码提示语（忘记密码时显示）
 @property (nonatomic, readonly) NSString *passwordHint;
+
+/// 会话级临时免密时长（分钟）：0=每次均需验证，默认 15 分钟；微信退入后台自动失效
+@property (nonatomic, assign) NSInteger sessionGraceMinutes;
+
+/// 主动失效当前免密会话
+- (void)invalidateSession;
 
 /// 首次设置密码（同时可绑定密保问题/答案、备用码）。已有密码时请用 changePassword。
 - (void)setPassword:(NSString *)password
@@ -60,11 +66,14 @@
 /// 用密保答案或备用码重置密码（进入重置流程后调用）。返回是否成功
 - (BOOL)resetPassword:(NSString *)newPassword hint:(NSString *)hint;
 
-/// 生成一个随机备用码（如 ABCD-EFGH-1234），展示给用户抄写
+/// 生成一个随机 12 位备用码（如 ABCD-EFGH-1234），展示给用户抄写
 + (NSString *)generateBackupCode;
 
-/// 弹窗校验（用于进入设置面板）。completion 在主线程回调。
+/// 常规校验（受 sessionGraceMinutes 临时免密保护）。completion 在主线程回调。
 - (void)verifyWithCompletion:(void (^)(BOOL ok))completion;
+
+/// 严格校验（高危操作：批量发/扣运费、删除客户、清空数据、导出榜单，始终强制输密）。
+- (void)verifyStrictlyWithCompletion:(void (^)(BOOL ok))completion;
 
 /// 清除密码（仅在已通过验证的上下文中调用）
 - (void)removePassword;

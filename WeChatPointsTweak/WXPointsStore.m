@@ -5,6 +5,7 @@
 
 #import "WXMemberUI.h"
 #import "WXPointsStore.h"
+#import "WXFreightStore.h"
 #import "WXPluginBridge.h"
 #import "WXConfig.h"
 #import "WXSettings.h"
@@ -451,10 +452,13 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     NSString *syncKind = kind ?: WXMemberCreditKind;
     NSTimeInterval syncStamp = [(effectiveDate ?: [NSDate date]) timeIntervalSince1970];
     [_lock unlock];
-    // 同步（只在本地写盘成功且释放 _lock 后）：避免锁内调通讯录/同步队列产生 AB-BA 死锁。
-    NSDictionary *syncEvent = [self syncEventDictionaryWithRecordID:recordID wxid:syncWxid
-        delta:delta meters:meters kind:syncKind note:note ?: @"" stamp:syncStamp];
-    [[WXSyncService sharedService] pushEvents:@[syncEvent] completion:nil];
+    // 同步（在主线程异步组装客户资料并入队，彻底避免后台线程持业务队列时反向 dispatch_sync 主线程造成 AB-BA 死锁）。
+    NSString *syncNote = [note ?: @"" copy];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSDictionary *syncEvent = [self syncEventDictionaryWithRecordID:recordID wxid:syncWxid
+            delta:delta meters:meters kind:syncKind note:syncNote stamp:syncStamp];
+        [[WXSyncService sharedService] pushEvents:@[syncEvent] completion:nil];
+    });
     return YES;
 }
 
@@ -1175,7 +1179,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     NSDateFormatter *fmt = WXStoreDateFormatter(@"yyyy-MM-dd HH:mm:ss");
     NSUInteger appliedCount = 0;
     BOOL seenDirty = NO;
-    NSMutableDictionary *dbBackup = [_db mutableCopy];
+    NSDictionary *dbBackup = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (__bridge CFPropertyListRef)_db, kCFPropertyListMutableContainers));
     BOOL wasDirty = self.dirty;
 
     for (id rawItem in events) {
@@ -1332,9 +1336,15 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     dst[@"redemptionCount"] = @([src[@"redemptionCount"] unsignedIntegerValue] +
                                [dst[@"redemptionCount"] unsignedIntegerValue]);
 
-    // 备注/标签：目标为空才用源的，不覆盖老板已设好的
+    // 备注/专链/标签：目标为空才用源的，不覆盖老板已设好的
     if (![dst[@"alias"] isKindOfClass:[NSString class]] || [dst[@"alias"] length] == 0) {
         dst[@"alias"] = src[@"alias"] ?: @"";
+    }
+    if (![dst[@"memberLinkToken"] isKindOfClass:[NSString class]] || [dst[@"memberLinkToken"] length] == 0) {
+        if ([src[@"memberLinkToken"] isKindOfClass:[NSString class]] && [src[@"memberLinkToken"] length] > 0) {
+            dst[@"memberLinkToken"] = src[@"memberLinkToken"];
+            if (src[@"memberLinkCreatedAt"]) dst[@"memberLinkCreatedAt"] = src[@"memberLinkCreatedAt"];
+        }
     }
     NSDictionary *sourceShipping = [self shippingForWxid:sourceWxid];
     NSMutableDictionary *targetShipping = [[self shippingForWxid:targetWxid] mutableCopy];
@@ -1359,6 +1369,9 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     [merged addObjectsFromArray:(dst[@"records"] ?: @[])];
     [merged addObjectsFromArray:(src[@"records"] ?: @[])];
     [merged sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        double sa = [a[@"stamp"] doubleValue];
+        double sb = [b[@"stamp"] doubleValue];
+        if (sa > 0 && sb > 0 && sa != sb) return sb > sa ? NSOrderedDescending : NSOrderedAscending;
         NSString *da = [a[@"date"] isKindOfClass:[NSString class]] ? a[@"date"] : @"";
         NSString *dbDate = [b[@"date"] isKindOfClass:[NSString class]] ? b[@"date"] : @"";
         return [dbDate compare:da];
@@ -1399,6 +1412,9 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
                        detail:[NSString stringWithFormat:@"%@ -> %@ (合计 %ld分/%ld米)",
                                 sourceWxid, targetWxid, (long)(srcPts + dstPts), (long)(srcMet + dstMet)]];
     [_lock unlock];
+    // 同步迁移待补发认领码与运费补贴账户
+    [self clearPendingClaimCodeForWxid:sourceWxid];
+    [[WXFreightStore shared] mergeCustomer:sourceWxid intoCustomer:targetWxid];
     // 同步（H5）：在释放 _lock 后调用后端合并接口，防止锁重入。
     [[WXSyncService sharedService] pushMergeFromWxid:sourceWxid toWxid:targetWxid completion:nil];
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1454,6 +1470,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     if (![self replaceDatabase_unlocked:database aliases:map]) { [_lock unlock]; return NO; }
     [self appendOpLog_unlocked:@"删除客户" detail:wxid];
     [_lock unlock];
+    [self clearPendingClaimCodeForWxid:wxid];
     [[WXSyncService sharedService] purgeOutboxForWxid:wxid];
     return YES;
 }
@@ -1812,7 +1829,7 @@ static NSString *WXEscapeCSVField(NSString *x) {
     NSUInteger monthlyActiveCustomers = 0;
     [_lock lock];
     for (NSDictionary *bucket in _db.allValues) {
-        BOOL purchasedThisMonth = NO;
+        NSInteger customerNetMeters = 0;
         for (NSDictionary *record in bucket[@"records"]) {
             if (![record isKindOfClass:NSDictionary.class] || [record[@"reversed"] boolValue]) continue;
             BOOL onDay = NO;
@@ -1832,15 +1849,16 @@ static NSString *WXEscapeCSVField(NSString *x) {
             NSInteger meters = [record[@"meters"] integerValue];
             monthlyNetMeters += meters;
             monthlyNetPoints += [record[@"delta"] integerValue];
+            customerNetMeters += meters;
             if (onDay) dailyNetMeters += meters;
             if (meters > 0) {
-                purchasedThisMonth = YES;
                 purchaseMeters += meters;
-            } else {
+            } else if (meters < 0) {
                 returnMeters -= meters;
             }
         }
-        if (purchasedThisMonth) monthlyActiveCustomers++;
+        // 全插件统一口径：当月净采购（采购减退货）> 0 才计为「本月开单 / 当月已开单」
+        if (customerNetMeters > 0) monthlyActiveCustomers++;
     }
     [_lock unlock];
     NSString *archive = [[self backupDirectory] stringByAppendingPathComponent:@"archive"];
@@ -1849,6 +1867,54 @@ static NSString *WXEscapeCSVField(NSString *x) {
              @"monthlyActiveCustomers": @(monthlyActiveCustomers), @"monthlyNetPoints": @(monthlyNetPoints),
              @"purchaseMeters": @(purchaseMeters), @"returnMeters": @(returnMeters), @"hasArchivedRecords": @(archived)};
 }
+
+- (NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *)monthlyMeterBreakdownForDate:(NSDate *)date {
+    NSDateFormatter *format = WXStoreDateFormatter(@"yyyy-MM-dd");
+    NSCalendar *calendar = format.calendar;
+    calendar.timeZone = format.timeZone;
+    NSDate *target = date ?: [NSDate date];
+    NSDate *monthStartDate = nil;
+    if (![calendar rangeOfUnit:NSCalendarUnitMonth startDate:&monthStartDate interval:NULL forDate:target]) {
+        return @{};
+    }
+    NSDate *monthEndDate = [calendar dateByAddingUnit:NSCalendarUnitMonth value:1 toDate:monthStartDate options:0];
+    NSTimeInterval monthStart = monthStartDate.timeIntervalSince1970;
+    NSTimeInterval monthEnd = monthEndDate.timeIntervalSince1970;
+    NSString *monthStartKey = [format stringFromDate:monthStartDate];
+    NSString *monthEndKey = [format stringFromDate:monthEndDate];
+
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *result = [NSMutableDictionary dictionary];
+    [_lock lock];
+    for (NSString *wxid in _db) {
+        NSDictionary *bucket = _db[wxid];
+        NSInteger purchase = 0, returned = 0;
+        for (NSDictionary *record in bucket[@"records"]) {
+            if (![record isKindOfClass:NSDictionary.class] || [record[@"reversed"] boolValue]) continue;
+            NSNumber *stamp = record[@"stamp"];
+            if ([stamp isKindOfClass:NSNumber.class] && stamp.doubleValue > 0) {
+                NSTimeInterval ts = stamp.doubleValue;
+                if (ts < monthStart || ts >= monthEnd) continue;
+            } else {
+                NSString *legacyDate = record[@"date"];
+                if (![legacyDate isKindOfClass:NSString.class] || legacyDate.length < 10) continue;
+                NSString *key = [legacyDate substringToIndex:10];
+                if ([key compare:monthStartKey] == NSOrderedAscending ||
+                    [key compare:monthEndKey] != NSOrderedAscending) continue;
+            }
+            NSInteger meters = [record[@"meters"] integerValue];
+            if (meters > 0) purchase += meters;
+            else if (meters < 0) returned -= meters;
+        }
+        result[wxid] = @{
+            @"purchase": @(purchase),
+            @"return": @(returned),
+            @"net": @(purchase - returned)
+        };
+    }
+    [_lock unlock];
+    return [result copy];
+}
+
 
 #pragma mark - 导出
 
@@ -1974,7 +2040,9 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
                 name = displayName;
             }
         }
-        [rows addObject:@{ @"name": WXWeeklyMaskedName(name), @"meters":row[@"meters"], @"province":row[@"province"] }];
+        NSString *wxid = row[@"id"] ?: @"";
+        NSString *displayName = name.length ? name : (wxid.length > 8 ? [wxid substringFromIndex:wxid.length - 8] : wxid);
+        [rows addObject:@{ @"wxid": wxid, @"displayName": displayName ?: @"客户", @"name": WXWeeklyMaskedName(name), @"meters":row[@"meters"], @"province":row[@"province"] }];
     }
     return @{ @"period":p, @"periodKey":periodKey, @"monday":startDay ?: @"", @"rows":[rows copy], @"start":start, @"end":end };
 }
@@ -2242,6 +2310,7 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     if (![self backup_unlocked] || ![self replaceDatabase_unlocked:@{} aliases:@{}]) { [_lock unlock]; return NO; }
     [[NSFileManager defaultManager] removeItemAtPath:[self csvPath] error:nil];
     [[NSFileManager defaultManager] removeItemAtPath:[self cloudSeenPath] error:nil];
+    [[NSFileManager defaultManager] removeItemAtPath:[self pendingClaimPath] error:nil];
     _cloudSeenIDs = nil;
     [self appendOpLog_unlocked:@"清空数据" detail:@"已自动备份，可从备份恢复"];
     [_lock unlock];
