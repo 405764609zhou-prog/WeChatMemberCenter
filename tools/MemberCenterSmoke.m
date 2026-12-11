@@ -491,6 +491,34 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     UITableViewController *management = [(UITableViewController *)[NSClassFromString(@"WXFreightSettingsVC") alloc]
         initWithStyle:UITableViewStyleInsetGrouped];
     [management loadViewIfNeeded];
+    NSDictionary *dupHit = [freight sameDayDuplicateBatchForKind:@"grant" customers:@[second, customer] cents:500 at:expiry];
+    NSDictionary *dupDiffAmt = [freight sameDayDuplicateBatchForKind:@"grant" customers:@[customer, second] cents:600 at:expiry];
+    NSDictionary *dupDiffKind = [freight sameDayDuplicateBatchForKind:@"debit" customers:@[customer, second] cents:500 at:expiry];
+    [self check:dupHit != nil && dupDiffAmt == nil && dupDiffKind == nil
+        message:@"Same-day duplicate batch detector failed to match exact kind/set/amount"];
+
+    NSString *zeroCust = NSUUID.UUID.UUIDString;
+    NSDictionary *debitPreview = [freight previewDebitBatchForCustomers:@[customer, second, zeroCust] cents:600 at:expiry];
+    [self check:[debitPreview[@"effectiveCount"] unsignedIntegerValue] == 2 &&
+        [debitPreview[@"partialCount"] unsignedIntegerValue] == 1 &&
+        [debitPreview[@"zeroCount"] unsignedIntegerValue] == 1 &&
+        [debitPreview[@"actualTotal"] integerValue] == 1100
+        message:@"Batch debit preview miscalculated partial/zero balances"];
+    NSDictionary *debitRes = [freight debitBatch:NSUUID.UUID.UUIDString customers:@[customer, second, zeroCust]
+        cents:600 note:@"测试批量扣除" at:expiry];
+    [self check:[debitRes[@"success"] integerValue] == 2 && [debitRes[@"total"] integerValue] == 1100 &&
+        [[[freight summaryForCustomer:customer at:expiry] objectForKey:@"balance"] integerValue] == 200 &&
+        [[[freight summaryForCustomer:second at:expiry] objectForKey:@"balance"] integerValue] == 0
+        message:@"Batch debit did not cap at available balance or skip zero-balance customers"];
+    [self check:[freight sameDayDuplicateBatchForKind:@"debit" customers:@[zeroCust, customer, second] cents:600 at:expiry] != nil
+        message:@"Same-day duplicate batch detector missed debit batch"];
+
+    NSString *mergeTarget = NSUUID.UUID.UUIDString;
+    [self check:[freight mergeCustomer:customer intoCustomer:mergeTarget] &&
+        [[[freight summaryForCustomer:mergeTarget at:expiry] objectForKey:@"balance"] integerValue] == 200 &&
+        [[[freight summaryForCustomer:customer at:expiry] objectForKey:@"balance"] integerValue] == 0
+        message:@"Freight account merge did not transfer balance to target customer"];
+
     UITableViewCell *all = [management.tableView.dataSource tableView:management.tableView
         cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
     [self check:[all.accessibilityIdentifier isEqualToString:@"freight-grant-all"]
@@ -1579,6 +1607,19 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self check:updatedH && [afterEditH[@"result"] isEqualToString:@"已约看样"] && [afterEditH[@"note"] isEqualToString:@"修改后备注"] && deletedH && !afterDelH
         message:@"v0.20.1: Follow-up history edit or delete failed"];
 
+    // 统一口径断言：本月净采购（采购 - 退货）> 0 才计为当月已开单；净采购 <= 0 计为当月未开单
+    NSString *netZeroWxid = @"fixture-r2-net-zero-month";
+    [store setAlias:@"全退测试" forWxid:netZeroWxid];
+    NSUInteger activeBefore = [[store ledgerSummaryForMonth:[NSDate date]][@"monthlyActiveCustomers"] unsignedIntegerValue];
+    [store addDelta:50 meters:50 forWxid:netZeroWxid note:@"当月采50" raw:@"net-buy"];
+    NSUInteger activeAfterBuy = [[store ledgerSummaryForMonth:[NSDate date]][@"monthlyActiveCustomers"] unsignedIntegerValue];
+    [store addDelta:-50 meters:-50 forWxid:netZeroWxid note:@"当月退50" raw:@"net-ret" kind:WXMemberReturnKind effectiveDate:nil error:NULL];
+    NSUInteger activeAfterReturn = [[store ledgerSummaryForMonth:[NSDate date]][@"monthlyActiveCustomers"] unsignedIntegerValue];
+    NSDictionary *mBreak = [store monthlyMeterBreakdownForDate:[NSDate date]][netZeroWxid];
+    [self check:activeAfterBuy == activeBefore + 1 && activeAfterReturn == activeBefore &&
+        [mBreak[@"purchase"] integerValue] == 50 && [mBreak[@"return"] integerValue] == 50 && [mBreak[@"net"] integerValue] == 0
+        message:@"Monthly active customer rule must require net meters (purchase - return) > 0"];
+
     NSDictionary *monthRank = [store rankingForPeriod:@"month" date:[NSDate date] error:NULL];
     NSDictionary *yearRank = [store rankingForPeriod:@"year" date:[NSDate date] error:NULL];
     NSDictionary *recStats = [WXRepurchaseEngine recoveryStats];
@@ -1789,10 +1830,10 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     settings.testMode = NO;
     input.text = @"#运费补贴50";
     [NSNotificationCenter.defaultCenter postNotificationName:UITextViewTextDidChangeNotification object:input];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        UIAlertController *typed = (UIAlertController *)chat.presentedViewController;
-        [self check:[typed.title isEqualToString:@"确认运费操作"] && [typed.message containsString:@"#运费补贴50"] &&
-            !input.text.length message:@"Typing a bare freight amount did not open the confirmation"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *typed = chat.presentedViewController;
+        [self check:typed == nil && [input.text isEqualToString:@"#运费补贴50"]
+            message:@"Mid-typing freight input must not hijack focus or clear text before sending"];
         void (^exerciseFallback)(void) = ^{
             CMessageMgr *manager = [CMessageMgr new];
             SmokeMessageWrap *outgoing = [SmokeMessageWrap new];

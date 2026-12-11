@@ -535,6 +535,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 @property (nonatomic, assign) BOOL hasAppeared;
 @property (nonatomic, assign) BOOL ledgerExpanded;
 @property (nonatomic, weak) UILabel *monthRankLabel;
+@property (nonatomic, weak) WXUIBentoMetricView *monthMetricView;
 @property (nonatomic, weak) UILabel *monthMetersLabel;
 @property (nonatomic, weak) UILabel *monthMetersTitleLabel;
 @property (nonatomic, assign) NSInteger localMonthMeters;
@@ -650,20 +651,28 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         NSNumber *meters = result[@"month_meters"];
         if (error || ![rank isKindOfClass:[NSNumber class]] || ![meters isKindOfClass:[NSNumber class]]) {
             self.monthRankLabel.text = @"商城月榜暂不可用";
-            self.monthMetersLabel.attributedText = [WXMemberUI attributedMetricValue:
-                [NSNumberFormatter localizedStringFromNumber:@(self.localMonthMeters) numberStyle:NSNumberFormatterDecimalStyle]
-                unit:@"米" baseSize:20.0 textColor:UIColor.labelColor unitColor:UIColor.secondaryLabelColor];
-            self.monthMetersTitleLabel.text = @"本机本月采购";
+            NSString *localVal = [NSNumberFormatter localizedStringFromNumber:@(self.localMonthMeters) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0";
+            if (self.monthMetricView) {
+                self.monthMetricView.titleLabel.text = @"本月净采购";
+                [self.monthMetricView setValue:localVal unit:@"米" accentColor:UIColor.labelColor fontSize:20.0];
+            } else {
+                self.monthMetersLabel.attributedText = [WXMemberUI attributedMetricValue:localVal unit:@"米" baseSize:20.0 textColor:UIColor.labelColor unitColor:UIColor.secondaryLabelColor];
+                self.monthMetersTitleLabel.text = @"本月净采购";
+            }
             return;
         }
 
         self.monthRankLabel.text = rank.integerValue > 0
             ? [NSString stringWithFormat:@"月榜第 %ld 名", (long)rank.integerValue]
             : @"本月未上榜";
-        self.monthMetersLabel.attributedText = [WXMemberUI attributedMetricValue:
-            [NSNumberFormatter localizedStringFromNumber:meters numberStyle:NSNumberFormatterDecimalStyle]
-            unit:@"米" baseSize:20.0 textColor:UIColor.labelColor unitColor:UIColor.secondaryLabelColor];
-        self.monthMetersTitleLabel.text = @"云端本月净拿货";
+        NSString *cloudVal = [NSNumberFormatter localizedStringFromNumber:meters numberStyle:NSNumberFormatterDecimalStyle] ?: @"0";
+        if (self.monthMetricView) {
+            self.monthMetricView.titleLabel.text = @"云端本月净采";
+            [self.monthMetricView setValue:cloudVal unit:@"米" accentColor:UIColor.labelColor fontSize:20.0];
+        } else {
+            self.monthMetersLabel.attributedText = [WXMemberUI attributedMetricValue:cloudVal unit:@"米" baseSize:20.0 textColor:UIColor.labelColor unitColor:UIColor.secondaryLabelColor];
+            self.monthMetersTitleLabel.text = @"云端本月净采";
+        }
     }];
 }
 
@@ -675,14 +684,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     btn.translatesAutoresizingMaskIntoConstraints = NO;
     [btn.heightAnchor constraintGreaterThanOrEqualToConstant:68].active = YES;
 
-    UIImageView *iv = [[UIImageView alloc] initWithImage:WXUISymbol(symbol, 18, UIImageSymbolWeightSemibold)];
-    iv.tintColor = tint ?: WXUIAccent();
-    iv.contentMode = UIViewContentModeCenter;
-    iv.backgroundColor = [(tint ?: WXUIAccent()) colorWithAlphaComponent:0.12];
-    iv.layer.cornerRadius = 10.0;
-    [iv.widthAnchor constraintEqualToConstant:34.0].active = YES;
-    [iv.heightAnchor constraintEqualToConstant:34.0].active = YES;
-    iv.userInteractionEnabled = NO;
+    UIView *iv = WXUIIconBadgeView(symbol, tint ?: WXUIAccent(), 34.0);
 
     UILabel *lb = [UILabel new];
     lb.text = title;
@@ -727,12 +729,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     NSString *city = [store cityForWxid:self.wxid] ?: @"";
     NSString *region = (prov.length && city.length) ? [NSString stringWithFormat:@"%@ · %@", prov, city] : (prov.length ? prov : city);
 
-    NSCalendar *bjCal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-    bjCal.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
-    NSDateComponents *nowComp = [bjCal components:(NSCalendarUnitYear | NSCalendarUnitMonth) fromDate:[NSDate date]];
-    NSString *monthPrefix = [NSString stringWithFormat:@"%04ld-%02ld", (long)nowComp.year, (long)nowComp.month];
     NSArray<WXPointsRecord *> *allRecs = [store recordsForWxid:self.wxid limit:500];
-    NSInteger monthMeters = 0;
     NSInteger orderCount = 0;
     NSInteger orderMetersSum = 0;
     for (WXPointsRecord *rec in allRecs) {
@@ -741,11 +738,11 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
             orderCount++;
             orderMetersSum += rec.meters;
         }
-        if (rec.date.length >= 7 && [[rec.date substringToIndex:7] isEqualToString:monthPrefix]) {
-            monthMeters += rec.meters;
-        }
     }
-    if (monthMeters < 0) monthMeters = 0;
+    NSDictionary<NSString *, NSNumber *> *mBreak = [store monthlyMeterBreakdownForDate:[NSDate date]][self.wxid];
+    NSInteger monthPurchase = [mBreak[@"purchase"] integerValue];
+    NSInteger monthReturn = [mBreak[@"return"] integerValue];
+    NSInteger monthMeters = [mBreak[@"net"] integerValue];
     NSInteger avgOrder = orderCount > 0 ? (NSInteger)llround((double)orderMetersSum / (double)orderCount) : 0;
     self.localMonthMeters = monthMeters;
     NSString *rankText = [[WXSyncService sharedService] hasRepKey] ? @"正在查月榜" : @"月榜未连接";
@@ -830,9 +827,9 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     UIView *identityCard = WXUICardWithContent(WXUIStack(@[identityTop, progBox], UILayoutConstraintAxisVertical, 14.0), nil, 16.0);
 
     // 2. 核心账户 3 列等权 Bento 卡（当前积分 / 累计采购 / 运费余额 + 有效期限）
-    WXUIBentoMetricView *pointsMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"当前积分" symbol:@"star.fill" tint:WXUIAccent()];
+    WXUIBentoMetricView *pointsMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"当前积分" symbol:@"star.fill" tint:WXUIHonor()];
     WXUIBentoMetricView *metersMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"累计采购" symbol:@"shippingbox.fill" tint:WXUIAccent()];
-    WXUIBentoMetricView *freightMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"运费余额" symbol:@"truck.box.fill" tint:WXUIAccent()];
+    WXUIBentoMetricView *freightMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"运费余额" symbol:@"truck.box.fill" tint:WXUIBlueColor()];
     NSNumberFormatter *decFmt = [NSNumberFormatter new];
     decFmt.numberStyle = NSNumberFormatterDecimalStyle;
     [pointsMetric setValue:[decFmt stringFromNumber:@(points)] ?: @"0" unit:@"分" accentColor:UIColor.labelColor fontSize:22.0];
@@ -852,26 +849,25 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     freightExpiry.accessibilityIdentifier = @"customer-header-freight-expiry";
     [coreBentoCard setFooterView:freightExpiry];
 
-    // 3. 本月与节奏 3 列等权 Bento 卡
-    WXUIBentoMetricView *monthMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"本机本月采购" symbol:@"calendar" tint:WXUIAccent()];
+    // 3. 本月与节奏 3 列等权 Bento 卡（短单位保大字对齐，明细放页脚）
+    WXUIBentoMetricView *monthMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"本月净采购" symbol:@"calendar" tint:WXUIAccent()];
     [monthMetric setValue:[decFmt stringFromNumber:@(monthMeters)] ?: @"0" unit:@"米" accentColor:UIColor.labelColor fontSize:20.0];
+    self.monthMetricView = monthMetric;
     self.monthMetersLabel = monthMetric.valueLabel;
     self.monthMetersTitleLabel = monthMetric.titleLabel;
 
-    WXUIBentoMetricView *ordersMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"采购单数" symbol:@"list.bullet.rectangle" tint:WXUIAccent()];
+    WXUIBentoMetricView *ordersMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"采购单数" symbol:@"list.bullet.rectangle" tint:WXUIBlueColor()];
     if (orderCount > 0) {
         [ordersMetric setValue:[NSString stringWithFormat:@"%ld", (long)orderCount]
-                          unit:[NSString stringWithFormat:@"单 · 均%ld米", (long)avgOrder]
-                   accentColor:UIColor.labelColor fontSize:20.0];
+                          unit:@"单" accentColor:UIColor.labelColor fontSize:20.0];
     } else {
         [ordersMetric setValue:@"暂无" unit:@"" accentColor:UIColor.secondaryLabelColor fontSize:18.0];
     }
 
-    WXUIBentoMetricView *lastMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"距上次采购" symbol:@"clock" tint:WXUIAccent()];
+    WXUIBentoMetricView *lastMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"距上次采购" symbol:@"clock" tint:WXUIWarningColor()];
     if (repCustomer && repCustomer.lastPurchase) {
         NSString *dayNum = repCustomer.daysSince == 0 ? @"今天" : [NSString stringWithFormat:@"%ld", (long)repCustomer.daysSince];
-        NSString *dayUnit = repCustomer.daysSince == 0 ? (repCustomer.cycleTrusted ? [NSString stringWithFormat:@"约%.0f天", repCustomer.avgCycleDays] : @"")
-            : (repCustomer.cycleTrusted ? [NSString stringWithFormat:@"天前 · 约%.0f天", repCustomer.avgCycleDays] : @"天前");
+        NSString *dayUnit = repCustomer.daysSince == 0 ? @"" : @"天前";
         [lastMetric setValue:dayNum unit:dayUnit accentColor:UIColor.labelColor fontSize:20.0];
     } else {
         [lastMetric setValue:@"暂无" unit:@"" accentColor:UIColor.secondaryLabelColor fontSize:18.0];
@@ -879,12 +875,25 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
     WXUIBentoGridCard *rhythmCard = [[WXUIBentoGridCard alloc]
         initWithMetrics:@[monthMetric, ordersMetric, lastMetric] title:nil];
+    NSMutableArray<NSString *> *rhythmNotes = [NSMutableArray array];
+    if (monthPurchase > 0 || monthReturn > 0) {
+        [rhythmNotes addObject:[NSString stringWithFormat:@"本月采 %ld 米 · 退 %ld 米", (long)monthPurchase, (long)monthReturn]];
+    }
+    if (avgOrder > 0) {
+        [rhythmNotes addObject:[NSString stringWithFormat:@"均单 %ld 米", (long)avgOrder]];
+    }
+    if (repCustomer && repCustomer.cycleTrusted) {
+        [rhythmNotes addObject:[NSString stringWithFormat:@"复购周期约 %.0f 天", repCustomer.avgCycleDays]];
+    }
+    if (rhythmNotes.count > 0) {
+        [rhythmCard setFooterView:WXUILabel([rhythmNotes componentsJoinedByString:@" · "], UIFontTextStyleCaption1, UIColor.secondaryLabelColor)];
+    }
 
-    // 4. 常用操作 2x2 / 4x1 自适应动作区
-    UIButton *b1 = [self quickActionButtonWithTitle:@"写跟进" symbol:@"sparkles" tint:WXUIAccent() action:@selector(quickFollowUp)];
+    // 4. 常用操作 2x2 / 4x1 自适应动作区（4 色语义区分）
+    UIButton *b1 = [self quickActionButtonWithTitle:@"写跟进" symbol:@"calendar.badge.clock" tint:WXUIWarningColor() action:@selector(quickFollowUp)];
     UIButton *b2 = [self quickActionButtonWithTitle:@"发专链" symbol:@"link" tint:WXUIAccent() action:@selector(quickMemberLink)];
-    UIButton *b3 = [self quickActionButtonWithTitle:@"复制账单" symbol:@"doc.on.doc" tint:WXUIAccent() action:@selector(quickCopySummary)];
-    UIButton *b4 = [self quickActionButtonWithTitle:@"补认领码" symbol:@"key.fill" tint:WXUIWarningColor() action:@selector(quickResendClaim)];
+    UIButton *b3 = [self quickActionButtonWithTitle:@"复制账单" symbol:@"doc.on.doc" tint:WXUIBlueColor() action:@selector(quickCopySummary)];
+    UIButton *b4 = [self quickActionButtonWithTitle:@"补认领码" symbol:@"key.fill" tint:WXUIHonor() action:@selector(quickResendClaim)];
     UIView *quickBar;
     if (largeText || width < 360.0) {
         UIStackView *r1 = WXUIStack(@[b1, b2], UILayoutConstraintAxisHorizontal, 10.0);
@@ -1318,7 +1327,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
                     }
                 };
                 if ([[WXSettings shared] isActionProtected:@"undo"]) {
-                    [[WXAppLock shared] verifyWithCompletion:^(BOOL ok) { if (ok) dispatch_async(dispatch_get_main_queue(), reverse); }];
+                    [[WXAppLock shared] verifyStrictlyWithCompletion:^(BOOL ok) { if (ok) dispatch_async(dispatch_get_main_queue(), reverse); }];
                 } else reverse();
             }];
         [self presentViewController:alert animated:YES completion:nil];

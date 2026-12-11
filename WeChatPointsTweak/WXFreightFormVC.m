@@ -78,6 +78,7 @@
     self.amount.keyboardType = UIKeyboardTypeDecimalPad;
     self.amount.font = WXUIMonospacedFont(24.0, UIFontWeightBold);
     self.amount.placeholder = @"0.00";
+    self.amount.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
     [self.amount addTarget:self action:@selector(updatePreview) forControlEvents:UIControlEventEditingChanged];
 
     __weak typeof(self) weakSelf = self;
@@ -459,6 +460,8 @@ typedef NS_ENUM(NSInteger, WXFreightAudienceType) {
 @property (nonatomic, copy) NSArray<NSString *> *allWxids;
 @property (nonatomic, copy) NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *monthlyBreakdown;
 @property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *freightBalances;
+@property (nonatomic, assign) BOOL executing;
+@property (nonatomic, assign) BOOL hasAppeared;
 @end
 
 @implementation WXFreightBatchVC
@@ -481,6 +484,16 @@ typedef NS_ENUM(NSInteger, WXFreightAudienceType) {
     [self reloadDataSnapshot];
     [self buildUI];
     [self refreshAllStates];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (self.hasAppeared) {
+        [self reloadDataSnapshot];
+        [self populateLevelPicker];
+        [self refreshEstimate];
+    }
+    self.hasAppeared = YES;
 }
 
 - (void)reloadDataSnapshot {
@@ -625,6 +638,7 @@ typedef NS_ENUM(NSInteger, WXFreightAudienceType) {
     self.amountField.accessibilityLabel = @"每位客户金额";
     self.amountField.keyboardType = UIKeyboardTypeDecimalPad;
     self.amountField.font = WXUIMonospacedFont(26.0, UIFontWeightBold);
+    self.amountField.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
     [self.amountField addTarget:self action:@selector(refreshEstimate) forControlEvents:UIControlEventEditingChanged];
 
     NSArray<NSString *> *quickVals = @[@"10", @"20", @"50", @"100", @"200"];
@@ -899,7 +913,24 @@ typedef NS_ENUM(NSInteger, WXFreightAudienceType) {
     NSString *note = [self.noteField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
     NSString *perStr = [WXFreightStore amountFromCents:cents];
 
+    NSString *opKind = debit ? @"debit" : @"grant";
+    NSDictionary *dupBatch = [[WXFreightStore shared] sameDayDuplicateBatchForKind:opKind
+                                                                         customers:targets
+                                                                             cents:cents
+                                                                                at:now];
+    BOOL isDuplicateToday = (dupBatch != nil);
+
     NSMutableString *msg = [NSMutableString string];
+    if (isDuplicateToday) {
+        NSDateFormatter *tf = [NSDateFormatter new];
+        tf.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        tf.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+        tf.dateFormat = @"HH:mm";
+        NSString *prevTime = [dupBatch[@"date"] isKindOfClass:NSDate.class] ? [tf stringFromDate:dupBatch[@"date"]] : @"今日";
+        NSString *prevTotal = [WXFreightStore amountFromCents:[dupBatch[@"total"] integerValue]];
+        [msg appendFormat:@"重复警告：今日 %@ 已对相同 %lu 人执行过同金额%@（总额 %@ 元），继续将再次生效！\n",
+            prevTime, (unsigned long)targets.count, debit ? @"扣除" : @"发放", prevTotal];
+    }
     [msg appendFormat:@"操作类型：%@\n", debit ? @"批量扣除运费补贴" : @"批量增加运费补贴"];
     [msg appendFormat:@"发放对象：%@\n", [self audienceDescription]];
     if (!debit) {
@@ -928,26 +959,44 @@ typedef NS_ENUM(NSInteger, WXFreightAudienceType) {
     }
     if (note.length) [msg appendFormat:@"\n备注：%@", note];
 
+    NSString *modalTitle = isDuplicateToday
+        ? (debit ? @"重复扣除警告" : @"重复发放警告")
+        : (debit ? @"确认批量扣除" : @"确认批量发放");
+    NSString *confirmBtnTitle = isDuplicateToday
+        ? (debit ? @"仍要重复扣除" : @"仍要重复发放")
+        : (debit ? @"确认扣除" : @"确认发放");
+
     NSString *batch = NSUUID.UUID.UUIDString;
     __weak typeof(self) weakSelf = self;
-    WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:(debit ? @"确认批量扣除" : @"确认批量发放")
+    WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:modalTitle
                                                                message:msg
-                                                          confirmTitle:(debit ? @"确认扣除" : @"确认发放")
+                                                          confirmTitle:confirmBtnTitle
                                                            cancelTitle:@"返回修改"
-                                                           destructive:debit
+                                                           destructive:(debit || isDuplicateToday)
                                                              onConfirm:^{
-        [weakSelf authorizeAndExecuteBatch:batch isDebit:debit targets:targets cents:cents expiry:expiry note:note];
+        [weakSelf authorizeAndExecuteBatch:batch isDebit:debit targets:targets cents:cents expiry:expiry note:note isDuplicateToday:isDuplicateToday];
     }];
     [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)authorizeAndExecuteBatch:(NSString *)batch isDebit:(BOOL)debit targets:(NSArray<NSString *> *)targets
-                           cents:(NSInteger)cents expiry:(NSDate *)expiry note:(NSString *)note {
+                           cents:(NSInteger)cents expiry:(NSDate *)expiry note:(NSString *)note
+                isDuplicateToday:(BOOL)isDuplicateToday {
+    if (self.executing) return;
+    __weak typeof(self) weakSelf = self;
     void (^run)(void) = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || self.executing) return;
+        if ([WXSettings shared].testMode) {
+            [self showAlertTitle:@"本批未入账" message:@"当前已切换为测试模式，请返回核对。"];
+            return;
+        }
+        self.executing = YES;
         NSDate *now = NSDate.date;
         NSDictionary *result = debit
             ? [[WXFreightStore shared] debitBatch:batch customers:targets cents:cents note:note at:now]
             : [[WXFreightStore shared] grantBatch:batch customers:targets cents:cents expiresAt:expiry note:note at:now];
+        self.executing = NO;
         if (result[@"error"]) {
             [self showAlertTitle:(debit ? @"扣除未完成" : @"发放未完成") message:result[@"error"]];
             return;
@@ -996,6 +1045,15 @@ typedef NS_ENUM(NSInteger, WXFreightAudienceType) {
         [[WXAppLock shared] verifyStrictlyWithCompletion:^(BOOL ok) {
             if (ok) dispatch_async(dispatch_get_main_queue(), run);
         }];
+    } else if (isDuplicateToday) {
+        UIAlertController *second = [WXMemberUI alertControllerWithTitle:@"再次确认重复操作"
+                                                                 message:@"今天已对相同客户执行过相同金额的批量运费操作（当前未开启管理密码）。确定仍要重复入账吗？"
+                                                          preferredStyle:UIAlertControllerStyleAlert];
+        [second addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [second addAction:[UIAlertAction actionWithTitle:@"确认重复执行" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            run();
+        }]];
+        [self presentViewController:second animated:YES completion:nil];
     } else {
         run();
     }

@@ -1008,14 +1008,35 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 @property (nonatomic, strong) UILabel *tierLabel;
 @property (nonatomic, strong) UIView *tierPill;
 @property (nonatomic, strong) UILabel *detailLabel;
-@property (nonatomic, strong) UILabel *metricsPrimaryLabel;
-@property (nonatomic, strong) UILabel *metricsFreightLabel;
+@property (nonatomic, strong) UILabel *metersValueLabel;
+@property (nonatomic, strong) UILabel *pointsValueLabel;
+@property (nonatomic, strong) UILabel *freightValueLabel;
 @property (nonatomic, strong) UIButton *manageButton;
 - (void)configureName:(NSString *)name level:(NSString *)level detail:(NSString *)detail tierColor:(UIColor *)tierColor
                meters:(NSInteger)meters points:(NSInteger)points freight:(NSString *)freight;
 @end
 
 @implementation WXCustomerRowCell
+
+static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLabel) {
+    UILabel *cap = [UILabel new];
+    cap.text = caption;
+    cap.font = WXUIFont(11.0, UIFontWeightMedium);
+    cap.textColor = UIColor.secondaryLabelColor;
+    cap.numberOfLines = 1;
+
+    UILabel *val = [UILabel new];
+    val.font = [UIFont monospacedDigitSystemFontOfSize:13.5 weight:UIFontWeightSemibold];
+    val.textColor = UIColor.labelColor;
+    val.numberOfLines = 1;
+    val.adjustsFontSizeToFitWidth = YES;
+    val.minimumScaleFactor = 0.72;
+    val.allowsDefaultTighteningForTruncation = YES;
+    val.lineBreakMode = NSLineBreakByClipping;
+    if (outValueLabel) *outValueLabel = val;
+
+    return WXUIStack(@[cap, val], UILayoutConstraintAxisVertical, 2.0);
+}
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if (self = [super initWithStyle:style reuseIdentifier:reuseIdentifier]) {
@@ -1024,7 +1045,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         _avatarLabel.translatesAutoresizingMaskIntoConstraints = NO;
         _avatarLabel.font = WXUIFont(16.0, UIFontWeightBold);
         _avatarLabel.textAlignment = NSTextAlignmentCenter;
-        _avatarLabel.layer.cornerRadius = 20.0;
+        _avatarLabel.layer.cornerCurve = kCACornerCurveContinuous;
+        _avatarLabel.layer.cornerRadius = 12.0;
         _avatarLabel.clipsToBounds = YES;
         [_avatarLabel.widthAnchor constraintEqualToConstant:40.0].active = YES;
         [_avatarLabel.heightAnchor constraintEqualToConstant:40.0].active = YES;
@@ -1032,7 +1054,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         _nameLabel = [UILabel new];
         _nameLabel.font = WXUIFont(16.0, UIFontWeightSemibold);
         _nameLabel.adjustsFontForContentSizeCategory = YES;
-        _nameLabel.textColor = [UIColor labelColor];
+        _nameLabel.textColor = UIColor.labelColor;
         _nameLabel.numberOfLines = 1;
         _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [_nameLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
@@ -1046,38 +1068,46 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [titleSpacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
         [titleSpacer setContentCompressionResistancePriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
 
-        UIStackView *titleRow = WXUIStack(@[_nameLabel, _tierPill, titleSpacer], UILayoutConstraintAxisHorizontal, 8.0);
+        UIStackView *titleRow = WXUIStack(@[_nameLabel, _tierPill, titleSpacer], UILayoutConstraintAxisHorizontal, 7.0);
         titleRow.alignment = UIStackViewAlignmentCenter;
 
         _detailLabel = [UILabel new];
-        _detailLabel.font = WXUIFont(12.5, UIFontWeightRegular);
+        _detailLabel.font = WXUIFont(12.0, UIFontWeightRegular);
         _detailLabel.adjustsFontForContentSizeCategory = YES;
-        _detailLabel.textColor = [UIColor secondaryLabelColor];
+        _detailLabel.textColor = UIColor.secondaryLabelColor;
         _detailLabel.numberOfLines = 1;
         _detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
-        _metricsPrimaryLabel = [UILabel new];
-        _metricsPrimaryLabel.numberOfLines = 1;
-        _metricsPrimaryLabel.adjustsFontSizeToFitWidth = YES;
-        _metricsPrimaryLabel.minimumScaleFactor = 0.72;
-        _metricsPrimaryLabel.allowsDefaultTighteningForTruncation = YES;
-        _metricsPrimaryLabel.lineBreakMode = NSLineBreakByClipping;
+        UIStackView *headInfo = WXUIStack(@[titleRow, _detailLabel], UILayoutConstraintAxisVertical, 3.0);
+        UIStackView *topRow = WXUIStack(@[_avatarLabel, headInfo], UILayoutConstraintAxisHorizontal, 11.0);
+        topRow.alignment = UIStackViewAlignmentCenter;
 
-        _metricsFreightLabel = [UILabel new];
-        _metricsFreightLabel.numberOfLines = 1;
-        _metricsFreightLabel.adjustsFontSizeToFitWidth = YES;
-        _metricsFreightLabel.minimumScaleFactor = 0.78;
-        _metricsFreightLabel.lineBreakMode = NSLineBreakByClipping;
+        UILabel *mVal = nil, *pVal = nil, *fVal = nil;
+        UIView *mCol = WXCustomerCellMetricItem(@"累计采购", &mVal);
+        UIView *pCol = WXCustomerCellMetricItem(@"可用积分", &pVal);
+        UIView *fCol = WXCustomerCellMetricItem(@"运费补贴", &fVal);
+        _metersValueLabel = mVal;
+        _pointsValueLabel = pVal;
+        _freightValueLabel = fVal;
 
-        UIStackView *infoCol = WXUIStack(@[titleRow, _detailLabel, _metricsPrimaryLabel, _metricsFreightLabel],
-                                         UILayoutConstraintAxisVertical, 4.0);
-        [infoCol setCustomSpacing:6.0 afterView:_detailLabel];
-        [infoCol setCustomSpacing:2.0 afterView:_metricsPrimaryLabel];
+        UIStackView *metricsRow = WXUIStack(@[mCol, pCol, fCol], UILayoutConstraintAxisHorizontal, 8.0);
+        metricsRow.distribution = UIStackViewDistributionFillEqually;
+        UIView *metricsStrip = [UIView new];
+        metricsStrip.backgroundColor = WXUISecondarySurface();
+        metricsStrip.layer.cornerCurve = kCACornerCurveContinuous;
+        metricsStrip.layer.cornerRadius = 11.0;
+        metricsRow.translatesAutoresizingMaskIntoConstraints = NO;
+        [metricsStrip addSubview:metricsRow];
+        [NSLayoutConstraint activateConstraints:@[
+            [metricsRow.leadingAnchor constraintEqualToAnchor:metricsStrip.leadingAnchor constant:10.0],
+            [metricsRow.trailingAnchor constraintEqualToAnchor:metricsStrip.trailingAnchor constant:-10.0],
+            [metricsRow.topAnchor constraintEqualToAnchor:metricsStrip.topAnchor constant:7.0],
+            [metricsRow.bottomAnchor constraintEqualToAnchor:metricsStrip.bottomAnchor constant:-7.0],
+        ]];
 
-        UIStackView *row = WXUIStack(@[_avatarLabel, infoCol], UILayoutConstraintAxisHorizontal, 12.0);
-        row.translatesAutoresizingMaskIntoConstraints = NO;
-        row.alignment = UIStackViewAlignmentCenter;
-        [self.contentView addSubview:row];
+        UIStackView *outer = WXUIStack(@[topRow, metricsStrip], UILayoutConstraintAxisVertical, 9.0);
+        outer.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:outer];
 
         _manageButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _manageButton.titleLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
@@ -1085,15 +1115,15 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         _manageButton.tintColor = WXUIAccent();
         _manageButton.backgroundColor = WXUIAccentSurface();
         _manageButton.layer.cornerCurve = kCACornerCurveContinuous;
-        _manageButton.layer.cornerRadius = 14.0;
-        _manageButton.frame = CGRectMake(0, 0, 52, 44);
+        _manageButton.layer.cornerRadius = 12.0;
+        _manageButton.frame = CGRectMake(0, 0, 50, 36);
         [_manageButton setTitle:@"管理" forState:UIControlStateNormal];
 
         [NSLayoutConstraint activateConstraints:@[
-            [row.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
-            [row.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-10],
-            [row.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:13],
-            [row.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-13],
+            [outer.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:14.0],
+            [outer.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8.0],
+            [outer.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:12.0],
+            [outer.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-12.0],
         ]];
     }
     return self;
@@ -1102,11 +1132,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (void)configureName:(NSString *)name level:(NSString *)level detail:(NSString *)detail tierColor:(UIColor *)tierColor
                meters:(NSInteger)meters points:(NSInteger)points freight:(NSString *)freight {
     self.avatarLabel.text = name.length > 0 ? [name substringToIndex:1] : @"会";
+    UIColor *tc = tierColor ?: WXUIAccent();
     self.avatarLabel.textColor = WXUIAccent();
     self.avatarLabel.backgroundColor = WXUIAccentSurface();
     self.nameLabel.text = name;
     self.tierLabel.text = level ?: @"普通会员";
-    UIColor *tc = tierColor ?: WXUIAccent();
     self.tierLabel.textColor = tc;
     self.tierPill.backgroundColor = [tc colorWithAlphaComponent:0.14];
     self.detailLabel.text = detail;
@@ -1118,34 +1148,16 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         fmt = [NSNumberFormatter new];
         fmt.numberStyle = NSNumberFormatterDecimalStyle;
     });
-    NSDictionary *capAttr = @{
-        NSFontAttributeName: WXUIFont(12.5, UIFontWeightRegular),
-        NSForegroundColorAttributeName: UIColor.secondaryLabelColor
-    };
-    NSDictionary *valAttr = @{
-        NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightSemibold],
-        NSForegroundColorAttributeName: UIColor.labelColor
-    };
-    NSDictionary *sepAttr = @{
-        NSFontAttributeName: WXUIFont(12.0, UIFontWeightRegular),
-        NSForegroundColorAttributeName: UIColor.tertiaryLabelColor
-    };
-    NSMutableAttributedString *line1 = [NSMutableAttributedString new];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"累计采购\u00A0" attributes:capAttr]];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\u00A0米", [fmt stringFromNumber:@(meters)] ?: @"0"] attributes:valAttr]];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@" · " attributes:sepAttr]];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"可用积分\u00A0" attributes:capAttr]];
-    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\u00A0分", [fmt stringFromNumber:@(points)] ?: @"0"] attributes:valAttr]];
-    BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
-    self.metricsPrimaryLabel.numberOfLines = largeText ? 0 : 1;
-    self.metricsPrimaryLabel.adjustsFontSizeToFitWidth = !largeText;
-    self.metricsPrimaryLabel.attributedText = line1;
-
-    NSMutableAttributedString *line2 = [NSMutableAttributedString new];
-    [line2 appendAttributedString:[[NSAttributedString alloc] initWithString:@"运费补贴\u00A0" attributes:capAttr]];
-    NSString *freightDisplay = [(freight ?: @"—") stringByReplacingOccurrencesOfString:@" " withString:@"\u00A0"];
-    [line2 appendAttributedString:[[NSAttributedString alloc] initWithString:freightDisplay attributes:valAttr]];
-    self.metricsFreightLabel.attributedText = line2;
+    self.metersValueLabel.text = [NSString stringWithFormat:@"%@ 米", [fmt stringFromNumber:@(meters)] ?: @"0"];
+    self.pointsValueLabel.text = [NSString stringWithFormat:@"%@ 分", [fmt stringFromNumber:@(points)] ?: @"0"];
+    NSString *fClean = [(freight ?: @"—") stringByReplacingOccurrencesOfString:@" 元" withString:@""];
+    if ([fClean isEqualToString:@"暂不可读"] || [fClean isEqualToString:@"—"]) {
+        self.freightValueLabel.text = fClean;
+        self.freightValueLabel.textColor = UIColor.secondaryLabelColor;
+    } else {
+        self.freightValueLabel.text = [@"¥" stringByAppendingString:fClean];
+        self.freightValueLabel.textColor = ([fClean doubleValue] > 0.0) ? WXUIAccent() : UIColor.labelColor;
+    }
 }
 
 @end
@@ -2039,8 +2051,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     NSUInteger balances = 0;
     for (NSNumber *amount in self.listFreightBalances.allValues) if (amount.integerValue > 0) balances++;
 
-    WXUIBentoMetricView *totalM = [[WXUIBentoMetricView alloc] initWithTitle:@"全部客户" symbol:@"person.2.fill" tint:WXUIAccent()];
-    WXUIBentoMetricView *monthM = [[WXUIBentoMetricView alloc] initWithTitle:@"本月活跃" symbol:@"cart.fill" tint:WXUIAccent()];
+    WXUIBentoMetricView *totalM = [[WXUIBentoMetricView alloc] initWithTitle:@"全部客户" symbol:@"person.2.fill" tint:WXUIBlueColor()];
+    WXUIBentoMetricView *monthM = [[WXUIBentoMetricView alloc] initWithTitle:@"本月开单" symbol:@"flame.fill" tint:WXUIWarningColor()];
     WXUIBentoMetricView *freightM = [[WXUIBentoMetricView alloc] initWithTitle:@"有运费余额" symbol:@"truck.box.fill" tint:WXUIAccent()];
     [totalM setValue:[NSString stringWithFormat:@"%lu", (unsigned long)count] unit:@"人" accentColor:UIColor.labelColor];
     [monthM setValue:[NSString stringWithFormat:@"%@", month[@"monthlyActiveCustomers"] ?: @0] unit:@"人" accentColor:UIColor.labelColor];
@@ -2079,9 +2091,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         NSMutableArray<NSString *> *matched = [NSMutableArray array];
         for (NSString *wxid in all) {
             NSString *tags = [[store tagsForWxid:wxid] componentsJoinedByString:@" "];
+            NSString *phone = [store shippingForWxid:wxid][@"phone"] ?: @"";
             if ([wxid localizedCaseInsensitiveContainsString:query] ||
                 [[store aliasForWxid:wxid] localizedCaseInsensitiveContainsString:query] ||
-                [tags localizedCaseInsensitiveContainsString:query]) {
+                [tags localizedCaseInsensitiveContainsString:query] ||
+                [phone localizedCaseInsensitiveContainsString:query]) {
                 [matched addObject:wxid];
             }
         }
@@ -3125,7 +3139,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (void)requirePasswordThen:(void (^)(void))block {
-    [[WXAppLock shared] verifyWithCompletion:^(BOOL ok) {
+    [[WXAppLock shared] verifyStrictlyWithCompletion:^(BOOL ok) {
         if (ok && block) dispatch_async(dispatch_get_main_queue(), block);
     }];
 }

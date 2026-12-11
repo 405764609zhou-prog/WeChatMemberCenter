@@ -643,7 +643,7 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
         _valueLabel = [UILabel new];
         _valueLabel.numberOfLines = 1;
         _valueLabel.adjustsFontSizeToFitWidth = YES;
-        _valueLabel.minimumScaleFactor = 0.62;
+        _valueLabel.minimumScaleFactor = 0.58;
         _valueLabel.allowsDefaultTighteningForTruncation = YES;
         _valueLabel.lineBreakMode = NSLineBreakByClipping;
         _valueLabel.adjustsFontForContentSizeCategory = NO;
@@ -1302,5 +1302,25 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
     BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
     layer.borderWidth = 0.5;
     layer.borderColor = [UIColor colorWithWhite:(dark ? 1.0 : 0.1) alpha:(dark ? 0.12 : 0.08)].CGColor;
+}
+
++ (UIToolbar *)keyboardDoneToolbarWithTarget:(id)target action:(SEL)action {
+    UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width, 44.0)];
+    bar.tintColor = WXUIAccent();
+    UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:@"完成" style:UIBarButtonItemStyleDone target:target action:action];
+    bar.items = @[flex, done];
+    [bar sizeToFit];
+    return bar;
+}
+
++ (UIColor *)translucentGlassCardBackground {
+    return WXUIDynamic([UIColor colorWithWhite:1.0 alpha:0.62],
+                       [UIColor colorWithWhite:1.0 alpha:0.10]);
+}
+
++ (UIColor *)translucentGlassBorderColor {
+    return WXUIDynamic([UIColor colorWithWhite:1.0 alpha:0.82],
+                       [UIColor colorWithWhite:1.0 alpha:0.18]);
 }
 @end

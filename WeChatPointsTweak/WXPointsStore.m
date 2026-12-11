@@ -538,10 +538,14 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     [self appendOpLog_unlocked:@"撤销记账" detail:note];
     NSString *syncWxid = [wxid copy];
     [_lock unlock];
-    // 同步：释放 _lock 后再组事件并入队，避免死锁。
-    NSDictionary *syncEvent = [self syncEventDictionaryWithRecordID:recordID wxid:syncWxid
-        delta:-delta meters:-meters kind:@"reverse" note:note ?: @"" stamp:reversedTs];
-    [[WXSyncService sharedService] pushEvents:@[syncEvent] completion:nil];
+    // 同步：在主线程异步组装客户资料并入队，避免非主线程调用时反向 dispatch_sync 主线程死锁。
+    NSString *syncRid = [recordID copy];
+    NSString *syncNote = [note ?: @"" copy];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSDictionary *syncEvent = [self syncEventDictionaryWithRecordID:syncRid wxid:syncWxid
+            delta:-delta meters:-meters kind:@"reverse" note:syncNote stamp:reversedTs];
+        [[WXSyncService sharedService] pushEvents:@[syncEvent] completion:nil];
+    });
     return YES;
 }
 
@@ -632,9 +636,11 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     }
     [_lock unlock];
     if (latestRid.length > 0) {
-        NSDictionary *profileEvent = [self syncEventDictionaryWithRecordID:latestRid wxid:resolvedWxid
-            delta:latestDelta meters:latestMeters kind:latestKind note:latestNote stamp:latestStamp];
-        [[WXSyncService sharedService] pushEvents:@[profileEvent] completion:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSDictionary *profileEvent = [self syncEventDictionaryWithRecordID:latestRid wxid:resolvedWxid
+                delta:latestDelta meters:latestMeters kind:latestKind note:latestNote stamp:latestStamp];
+            [[WXSyncService sharedService] pushEvents:@[profileEvent] completion:nil];
+        });
     }
     return YES;
 }
@@ -670,9 +676,11 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     }
     [_lock unlock];
     if (latestRid.length > 0 && resolvedWxid.length > 0) {
-        NSDictionary *profileEvent = [self syncEventDictionaryWithRecordID:latestRid wxid:resolvedWxid
-            delta:latestDelta meters:latestMeters kind:latestKind note:latestNote stamp:latestStamp];
-        [[WXSyncService sharedService] pushEvents:@[profileEvent] completion:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSDictionary *profileEvent = [self syncEventDictionaryWithRecordID:latestRid wxid:resolvedWxid
+                delta:latestDelta meters:latestMeters kind:latestKind note:latestNote stamp:latestStamp];
+            [[WXSyncService sharedService] pushEvents:@[profileEvent] completion:nil];
+        });
     }
 }
 
@@ -1281,7 +1289,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
 
     if (appliedCount > 0) {
         if (![self writeDatabase_unlockedWithNotification:YES]) {
-            [_db setDictionary:dbBackup];
+            if (dbBackup) [_db setDictionary:dbBackup];
             self.dirty = wasDirty;
             _cloudSeenIDs = nil; // 回滚内存 seen 状态
             [_lock unlock];
@@ -2344,11 +2352,14 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSDictionary *all = [ud dictionaryRepresentation];
     for (NSString *k in all) {
-        if ([k hasPrefix:@"WXP_"] || [k hasPrefix:@"WXSync"] || [k hasPrefix:@"WXCustom"]) {
+        if ([k hasPrefix:@"WXP_"] || [k hasPrefix:@"WXSync"] || [k hasPrefix:@"WXCustom"] || [k hasPrefix:@"WXFreight"]) {
             [ud removeObjectForKey:k];
         }
     }
     [ud synchronize];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:nil];
+    });
     return ok;
 }
 

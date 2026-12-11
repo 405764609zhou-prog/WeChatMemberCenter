@@ -105,4 +105,7 @@ FOUNDATION_EXPORT void WXUISafePresent(UIViewController *presenter, UIViewContro
                           onSelect:(void (^)(NSUInteger index, NSString *title))onSelect;
 + (NSAttributedString *)attributedMetricValue:(NSString *)value unit:(NSString *)unit baseSize:(CGFloat)baseSize textColor:(UIColor *)textColor unitColor:(UIColor *)unitColor;
 + (void)applyHairlineBorderToLayer:(CALayer *)layer traitCollection:(UITraitCollection *)traits;
++ (UIToolbar *)keyboardDoneToolbarWithTarget:(id)target action:(SEL)action;
++ (UIColor *)translucentGlassCardBackground;
++ (UIColor *)translucentGlassBorderColor;
 @end

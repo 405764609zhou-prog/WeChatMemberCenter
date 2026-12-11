@@ -240,7 +240,7 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
             operations[operation] = [self recordGrant:@"grant" cents:cents customer:customer account:account expiresAt:expiresAt
                 source:@"batch_grant" note:note operation:operation batch:batch at:date];
         }
-        NSMutableDictionary *record = [@{@"kind":@"grant", @"customers":unique, @"perCustomer":@(cents), @"total":@(cents * (NSInteger)unique.count),
+        NSMutableDictionary *record = [@{@"kind":@"grant", @"date":(date ?: NSDate.date), @"customers":unique, @"perCustomer":@(cents), @"total":@(cents * (NSInteger)unique.count),
             @"success":@(unique.count), @"skipped":@(customers.count - unique.count), @"failed":@0, @"note":note ?: @""} mutableCopy];
         if (expiresAt) record[@"expiresAt"] = expiresAt;
         batches[batch] = record;
@@ -329,6 +329,7 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
         }
         NSDictionary *record = @{
             @"kind": @"debit",
+            @"date": (date ?: NSDate.date),
             @"customers": unique,
             @"affectedCustomers": affected,
             @"perCustomer": @(cents),
@@ -360,6 +361,66 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     if (!batch.length || !customer.length) return nil;
     NSString *operation = [NSString stringWithFormat:@"batch_debit:%@:%@", batch, customer];
     @synchronized (self) { return [self readState][@"operations"][operation]; }
+}
+
+
++ (NSString *)beijingDayKeyForDate:(NSDate *)date {
+    if (![date isKindOfClass:NSDate.class]) return @"";
+    NSDateFormatter *fmt = [NSDateFormatter new];
+    fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    fmt.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    fmt.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    return [fmt stringFromDate:date] ?: @"";
+}
+
+- (NSDictionary *)sameDayDuplicateBatchForKind:(NSString *)kind
+                                    customers:(NSArray<NSString *> *)customers
+                                        cents:(NSInteger)cents
+                                           at:(NSDate *)date {
+    if (!kind.length || !customers.count || cents <= 0) return nil;
+    NSString *targetDay = [[self class] beijingDayKeyForDate:(date ?: NSDate.date)];
+    if (!targetDay.length) return nil;
+    NSSet<NSString *> *targetSet = [NSSet setWithArray:customers];
+
+    @synchronized (self) {
+        NSDictionary *state = [self readState];
+        NSDictionary *batches = [state[@"batches"] isKindOfClass:NSDictionary.class] ? state[@"batches"] : nil;
+        if (!batches.count) return nil;
+
+        NSDictionary *latestMatch = nil;
+        NSDate *latestDate = nil;
+        for (NSString *batchId in batches) {
+            NSDictionary *rec = batches[batchId];
+            if (![rec isKindOfClass:NSDictionary.class]) continue;
+            NSString *recKind = [rec[@"kind"] isKindOfClass:NSString.class] ? rec[@"kind"] : @"grant";
+            if (![recKind isEqualToString:kind]) continue;
+            if ([rec[@"perCustomer"] integerValue] != cents) continue;
+            NSArray *recCustomers = [rec[@"customers"] isKindOfClass:NSArray.class] ? rec[@"customers"] : nil;
+            if (!recCustomers.count) continue;
+            if (![[NSSet setWithArray:recCustomers] isEqualToSet:targetSet]) continue;
+
+            NSDate *recDate = [rec[@"date"] isKindOfClass:NSDate.class] ? rec[@"date"] : nil;
+            if (!recDate && recCustomers.count > 0) {
+                NSString *firstCust = recCustomers.firstObject;
+                NSString *opKey = [recKind isEqualToString:@"debit"]
+                    ? [NSString stringWithFormat:@"batch_debit:%@:%@", batchId, firstCust]
+                    : [NSString stringWithFormat:@"batch:%@:%@", batchId, firstCust];
+                NSDictionary *op = state[@"operations"][opKey];
+                if ([op[@"date"] isKindOfClass:NSDate.class]) recDate = op[@"date"];
+            }
+            if (!recDate || ![[[self class] beijingDayKeyForDate:recDate] isEqualToString:targetDay]) continue;
+
+            if (!latestDate || [recDate compare:latestDate] == NSOrderedDescending) {
+                latestDate = recDate;
+                NSMutableDictionary *copy = [rec mutableCopy];
+                copy[@"batchId"] = batchId;
+                copy[@"date"] = recDate;
+                latestMatch = [copy copy];
+            }
+        }
+        return latestMatch;
+    }
 }
 
 - (BOOL)mergeCustomer:(NSString *)sourceWxid intoCustomer:(NSString *)targetWxid {

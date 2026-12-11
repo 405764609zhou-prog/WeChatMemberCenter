@@ -1413,14 +1413,36 @@ static void WXLogRuntimeDiag(void) {
 }
 
 
-#pragma mark - 单聊 65% 半屏客户作战抽屉（上半屏保留聊天记录，单手一步记账并自动填入通知）
+#pragma mark - 单聊透明毛玻璃浮层抽屉（Liquid Glass 风格 · 半透聊天背景 · 键盘避让 · 一步记账）
+
+static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = [WXMemberUI translucentGlassCardBackground];
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.cornerRadius = 18.0;
+    card.layer.borderWidth = 0.6;
+    card.layer.borderColor = [WXMemberUI translucentGlassBorderColor].CGColor;
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:content];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:inset],
+        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-inset],
+        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:inset],
+        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-inset],
+    ]];
+    return card;
+}
 
 @interface WXChatQuickDrawerVC : UIViewController
 @property (nonatomic, copy) NSString *rawWxid;
 @property (nonatomic, copy) NSString *resolvedWxid;
 @property (nonatomic, copy) NSString *customerName;
 @property (nonatomic, weak) UIViewController *chatPresenter;
-@property (nonatomic, strong) UIView *sheetView;
+@property (nonatomic, strong) WXUILiquidGlassView *glassSheet;
+@property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) NSLayoutConstraint *sheetBottomConstraint;
+@property (nonatomic, strong) id keyboardObserver;
 @property (nonatomic, strong) UISegmentedControl *actionSegment;   // 0 下单, 1 退货, 2 运费, 3 调积分
 @property (nonatomic, strong) UISegmentedControl *subModeSegment;  // 运费: 增加/扣除; 积分: 增加/扣除/兑换
 @property (nonatomic, strong) UILabel *inputCaptionLabel;
@@ -1430,42 +1452,45 @@ static void WXLogRuntimeDiag(void) {
 @property (nonatomic, strong) UIDatePicker *returnDatePicker;
 @property (nonatomic, strong) UITextField *noteField;
 @property (nonatomic, strong) UIButton *submitBtn;
+@property (nonatomic, assign) BOOL submitting;
 @end
 
 @implementation WXChatQuickDrawerVC
 
+- (void)dealloc {
+    if (_keyboardObserver) [NSNotificationCenter.defaultCenter removeObserver:_keyboardObserver];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.30];
+    // 轻度透底遮罩，让上方和底部的微信聊天记录清晰透出
+    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.20];
 
     UIControl *backdrop = [UIControl new];
     backdrop.translatesAutoresizingMaskIntoConstraints = NO;
     [backdrop addTarget:self action:@selector(dismissDrawer) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:backdrop];
 
-    self.sheetView = [UIView new];
-    self.sheetView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.sheetView.backgroundColor = WXUIBackground();
-    self.sheetView.layer.cornerCurve = kCACornerCurveContinuous;
-    self.sheetView.layer.cornerRadius = 24.0;
-    self.sheetView.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-    self.sheetView.layer.shadowColor = UIColor.blackColor.CGColor;
-    self.sheetView.layer.shadowOpacity = 0.16;
-    self.sheetView.layer.shadowRadius = 20.0;
-    self.sheetView.layer.shadowOffset = CGSizeMake(0, -4);
-    [self.view addSubview:self.sheetView];
+    // 浮空 Liquid Glass 透明毛玻璃主容器（四角 26pt 大圆角 + 镜面高光描边）
+    self.glassSheet = [[WXUILiquidGlassView alloc] initWithCornerRadius:26.0 circular:NO];
+    self.glassSheet.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.glassSheet];
+    UIView *sheetContent = [self.glassSheet glassContentView];
 
+    // 仅顶部拖拽把柄与客户身份区响应下拉关闭，彻底避免与内容滚动冲突
+    UIView *dragHeaderZone = [UIView new];
+    dragHeaderZone.translatesAutoresizingMaskIntoConstraints = NO;
+    [sheetContent addSubview:dragHeaderZone];
     UIPanGestureRecognizer *dismissPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onSheetPan:)];
-    [self.sheetView addGestureRecognizer:dismissPan];
+    [dragHeaderZone addGestureRecognizer:dismissPan];
 
-    // 顶部拖拽条
     UIView *handle = [UIView new];
     handle.translatesAutoresizingMaskIntoConstraints = NO;
-    handle.backgroundColor = [UIColor.tertiaryLabelColor colorWithAlphaComponent:0.45];
+    handle.backgroundColor = [UIColor.secondaryLabelColor colorWithAlphaComponent:0.35];
     handle.layer.cornerRadius = 2.5;
-    [self.sheetView addSubview:handle];
+    [dragHeaderZone addSubview:handle];
 
-    // 客户数据快照
+    // 客户实时数据快照
     WXPointsStore *store = [WXPointsStore sharedStore];
     WXSettings *cfg = [WXSettings shared];
     NSInteger meters = [store metersForWxid:self.resolvedWxid];
@@ -1477,72 +1502,101 @@ static void WXLogRuntimeDiag(void) {
     NSInteger freightCents = [freightAcc[@"balance"] integerValue];
     NSString *freightExp = [WXFreightStore expirationSummaryForAccount:freightAcc];
 
-    // 头部身份栏
+    // 头部身份栏（半透明毛玻璃感）
     NSString *initial = self.customerName.length > 0 ? [self.customerName substringToIndex:1] : @"客";
     UILabel *avatar = [UILabel new];
     avatar.translatesAutoresizingMaskIntoConstraints = NO;
     avatar.text = initial;
     avatar.textAlignment = NSTextAlignmentCenter;
-    avatar.font = WXUIFont(17.0, UIFontWeightBold);
+    avatar.font = WXUIFont(16.5, UIFontWeightBold);
     avatar.textColor = WXUIAccent();
     avatar.backgroundColor = WXUIAccentSurface();
-    avatar.layer.cornerRadius = 20.0;
+    avatar.layer.cornerRadius = 19.0;
     avatar.clipsToBounds = YES;
-    [avatar.widthAnchor constraintEqualToConstant:40.0].active = YES;
-    [avatar.heightAnchor constraintEqualToConstant:40.0].active = YES;
+    [avatar.widthAnchor constraintEqualToConstant:38.0].active = YES;
+    [avatar.heightAnchor constraintEqualToConstant:38.0].active = YES;
 
     UILabel *nameLbl = WXUILabel(self.customerName, UIFontTextStyleHeadline, UIColor.labelColor);
-    nameLbl.font = WXUIFont(17.5, UIFontWeightBold);
+    nameLbl.font = WXUIFont(16.5, UIFontWeightBold);
     nameLbl.numberOfLines = 1;
-    UIView *lvPill = WXUIStatusPill(lvName, nil, WXUIHonor(), [WXUIHonor() colorWithAlphaComponent:0.14], nil, nil);
-    UIStackView *nameRow = WXUIStack(@[nameLbl, lvPill], UILayoutConstraintAxisHorizontal, 8.0);
+    nameLbl.lineBreakMode = NSLineBreakByTruncatingTail;
+    [nameLbl setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIView *lvPill = WXUIStatusPill(lvName, nil, WXUIAccent(), WXUIAccentSurface(), nil, nil);
+    UIStackView *nameRow = WXUIStack(@[nameLbl, lvPill], UILayoutConstraintAxisHorizontal, 6.0);
     nameRow.alignment = UIStackViewAlignmentCenter;
 
-    NSString *subText = nextLv
-        ? [NSString stringWithFormat:@"再拿 %ld 米升「%@」 · 运费%@",
-            (long)MAX(0, [nextLv[@"min"] integerValue] - meters), nextLv[@"name"] ?: @"下一级", freightExp]
-        : [NSString stringWithFormat:@"已达最高等级 · 运费%@", freightExp];
-    UILabel *subLbl = WXUILabel(subText, UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
+    NSString *subText = nil;
+    UIColor *subColor = UIColor.secondaryLabelColor;
+    if (nextLv) {
+        NSInteger gap = MAX(0, [nextLv[@"min"] integerValue] - meters);
+        if (gap > 0 && gap <= 300) {
+            subText = [NSString stringWithFormat:@"🔥 临门一脚：再拿 %ld 米升「%@」", (long)gap, nextLv[@"name"] ?: @"下一级"];
+            subColor = WXUIWarningColor();
+        } else {
+            subText = [NSString stringWithFormat:@"再拿 %ld 米升「%@」 · 运费%@", (long)gap, nextLv[@"name"] ?: @"下一级", freightExp];
+        }
+    } else {
+        subText = [NSString stringWithFormat:@"已达最高会员等级 · 运费%@", freightExp];
+    }
+    UILabel *subLbl = WXUILabel(subText, UIFontTextStyleCaption1, subColor);
+    subLbl.font = WXUIFont(12.0, UIFontWeightMedium);
     subLbl.numberOfLines = 1;
     subLbl.adjustsFontSizeToFitWidth = YES;
-    subLbl.minimumScaleFactor = 0.80;
-    UIStackView *titleCol = WXUIStack(@[nameRow, subLbl], UILayoutConstraintAxisVertical, 3.0);
+    subLbl.minimumScaleFactor = 0.78;
+
+    UIStackView *titleCol = WXUIStack(@[nameRow, subLbl], UILayoutConstraintAxisVertical, 2.5);
     [titleCol setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
     WXUIGlassButton *closeBtn = [WXUIGlassButton circleButtonWithSymbol:@"xmark" accessibilityLabel:@"关闭"
                                                                  target:self action:@selector(dismissDrawer)];
     UIStackView *header = WXUIStack(@[avatar, titleCol, closeBtn], UILayoutConstraintAxisHorizontal, 10.0);
     header.alignment = UIStackViewAlignmentCenter;
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [dragHeaderZone addSubview:header];
 
-    // 3 列核心资产条
+    // 3 列核心资产玻璃卡（半透明内嵌卡 + 整行字号同步）
     WXUIBentoMetricView *mMeters = [[WXUIBentoMetricView alloc] initWithTitle:@"累计采购" symbol:@"shippingbox.fill" tint:WXUIAccent()];
     WXUIBentoMetricView *mPoints = [[WXUIBentoMetricView alloc] initWithTitle:@"可用积分" symbol:@"star.fill" tint:WXUIHonor()];
     WXUIBentoMetricView *mFreight = [[WXUIBentoMetricView alloc] initWithTitle:@"运费余额" symbol:@"truck.box.fill" tint:WXUIBlueColor()];
-    [mMeters setValue:[NSString stringWithFormat:@"%ld", (long)meters] unit:@"米" accentColor:UIColor.labelColor fontSize:19.0];
-    [mPoints setValue:[NSString stringWithFormat:@"%ld", (long)points] unit:@"分" accentColor:UIColor.labelColor fontSize:19.0];
-    [mFreight setValue:[NSString stringWithFormat:@"¥%@", [WXFreightStore amountFromCents:freightCents]] unit:@"" accentColor:WXUIAccent() fontSize:19.0];
+    [mMeters setValue:[NSNumberFormatter localizedStringFromNumber:@(meters) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0"
+                 unit:@"米" accentColor:UIColor.labelColor fontSize:18.5];
+    [mPoints setValue:[NSNumberFormatter localizedStringFromNumber:@(points) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0"
+                 unit:@"分" accentColor:UIColor.labelColor fontSize:18.5];
+    [mFreight setValue:[NSString stringWithFormat:@"¥%@", [WXFreightStore amountFromCents:freightCents]]
+                  unit:@"" accentColor:WXUIAccent() fontSize:18.5];
     WXUIBentoGridCard *assetCard = [[WXUIBentoGridCard alloc] initWithMetrics:@[mMeters, mPoints, mFreight] title:nil];
+    assetCard.backgroundColor = [WXMemberUI translucentGlassCardBackground];
+    assetCard.layer.cornerRadius = 18.0;
+    assetCard.layer.borderWidth = 0.6;
+    assetCard.layer.borderColor = [WXMemberUI translucentGlassBorderColor].CGColor;
 
     // 操作分段：下单 / 退货 / 运费 / 调积分
     self.actionSegment = [WXMemberUI styledSegmentedControlWithItems:@[@"下单", @"退货", @"运费", @"调积分"]];
+    self.actionSegment.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.14];
     self.actionSegment.selectedSegmentIndex = 0;
     [self.actionSegment addTarget:self action:@selector(actionSegmentChanged) forControlEvents:UIControlEventValueChanged];
 
-    self.subModeSegment = [WXMemberUI styledSegmentedControlWithItems:@[@"增加", @"扣除"]];
+    self.subModeSegment = [WXMemberUI styledSegmentedControlWithItems:@[@"增加补贴", @"扣除补贴"]];
+    self.subModeSegment.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.14];
     self.subModeSegment.selectedSegmentIndex = 0;
     self.subModeSegment.hidden = YES;
+    [self.subModeSegment addTarget:self action:@selector(subModeSegmentChanged) forControlEvents:UIControlEventValueChanged];
 
     self.inputCaptionLabel = WXUILabel(@"本次采购米数", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
     self.inputCaptionLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
 
     self.valueField = [WXMemberUI styledTextFieldWithPlaceholder:@"输入数值"];
+    self.valueField.backgroundColor = [WXMemberUI translucentGlassCardBackground];
+    self.valueField.layer.borderWidth = 0.5;
+    self.valueField.layer.borderColor = WXUISeparator().CGColor;
     self.valueField.keyboardType = UIKeyboardTypeNumberPad;
-    self.valueField.font = WXUIMonospacedFont(24.0, UIFontWeightBold);
+    self.valueField.font = WXUIMonospacedFont(23.0, UIFontWeightBold);
+    self.valueField.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
 
     self.chipHolder = [UIView new];
     self.chipHolder.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // 退货实际日期行（仅退货模式显示）
     self.returnDatePicker = [UIDatePicker new];
     self.returnDatePicker.datePickerMode = UIDatePickerModeDate;
     self.returnDatePicker.preferredDatePickerStyle = UIDatePickerStyleCompact;
@@ -1555,68 +1609,118 @@ static void WXLogRuntimeDiag(void) {
     self.dateRow.hidden = YES;
 
     self.noteField = [WXMemberUI styledTextFieldWithPlaceholder:@"备注（选填，如：雪纺白色）"];
+    self.noteField.backgroundColor = [WXMemberUI translucentGlassCardBackground];
+    self.noteField.layer.borderWidth = 0.5;
+    self.noteField.layer.borderColor = WXUISeparator().CGColor;
+    self.noteField.returnKeyType = UIReturnKeyDone;
+    self.noteField.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
 
-    UIView *formCard = WXUICardWithContent(WXUIStack(@[
+    UIView *formCard = WXGlassInnerCard(WXUIStack(@[
         self.subModeSegment,
         self.inputCaptionLabel,
         self.valueField,
         self.chipHolder,
         self.dateRow,
         self.noteField
-    ], UILayoutConstraintAxisVertical, 9.0), nil, 14.0);
+    ], UILayoutConstraintAxisVertical, 9.0), 13.0);
 
-    self.submitBtn = WXUIAction(@"确认记账并填入通知", @"checkmark.circle.fill", YES);
+    self.submitBtn = WXUIAction(@"确认下单并填入通知", @"checkmark.circle.fill", YES);
     [self.submitBtn addTarget:self action:@selector(submitAction) forControlEvents:UIControlEventTouchUpInside];
 
-    // 底部 3 个快捷直达小按钮
-    UIButton *btnProfile = [WXMemberUI quickChipButtonWithTitle:@"完整档案与流水" selected:NO];
-    [btnProfile addTarget:self action:@selector(openProfile) forControlEvents:UIControlEventTouchUpInside];
-    UIButton *btnLink = [WXMemberUI quickChipButtonWithTitle:@"发会员专链" selected:NO];
-    [btnLink addTarget:self action:@selector(openMemberLink) forControlEvents:UIControlEventTouchUpInside];
-    UIButton *btnFollow = [WXMemberUI quickChipButtonWithTitle:@"今日跟进" selected:NO];
-    [btnFollow addTarget:self action:@selector(openFollowUp) forControlEvents:UIControlEventTouchUpInside];
+    // 底部 3 个半透明胶囊直达按钮（呼应参考图的精致透亮质感）
+    UIButton *(^makeGlassPillBtn)(NSString *, NSString *, SEL) = ^UIButton *(NSString *title, NSString *sym, SEL sel) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:title forState:UIControlStateNormal];
+        [b setImage:WXUISymbol(sym, 13.5, UIImageSymbolWeightMedium) forState:UIControlStateNormal];
+        b.imageEdgeInsets = UIEdgeInsetsMake(0, 0, 0, 4);
+        b.tintColor = WXUIAccent();
+        [b setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
+        b.titleLabel.font = WXUIFont(12.5, UIFontWeightSemibold);
+        b.titleLabel.adjustsFontSizeToFitWidth = YES;
+        b.titleLabel.minimumScaleFactor = 0.80;
+        b.backgroundColor = [WXMemberUI translucentGlassCardBackground];
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+        b.layer.cornerRadius = 18.0;
+        b.layer.borderWidth = 0.6;
+        b.layer.borderColor = [WXMemberUI translucentGlassBorderColor].CGColor;
+        b.contentEdgeInsets = UIEdgeInsetsMake(9, 8, 9, 8);
+        [b.heightAnchor constraintGreaterThanOrEqualToConstant:38.0].active = YES;
+        [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+        return b;
+    };
+    UIButton *btnProfile = makeGlassPillBtn(@"客户详情", @"person.text.rectangle", @selector(openProfile));
+    UIButton *btnLink = makeGlassPillBtn(@"会员专链", @"link", @selector(openMemberLink));
+    UIButton *btnFollow = makeGlassPillBtn(@"今日跟进", @"calendar.badge.clock", @selector(openFollowUp));
     UIStackView *footerBtns = WXUIStack(@[btnProfile, btnLink, btnFollow], UILayoutConstraintAxisHorizontal, 8.0);
     footerBtns.distribution = UIStackViewDistributionFillEqually;
 
-    UIScrollView *scroll = [UIScrollView new];
-    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
-    scroll.alwaysBounceVertical = YES;
-    UIStackView *body = WXUIStack(@[header, assetCard, self.actionSegment, formCard, self.submitBtn, footerBtns],
-                                  UILayoutConstraintAxisVertical, 11.0);
+    self.scrollView = [UIScrollView new];
+    self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    self.scrollView.alwaysBounceVertical = YES;
+    self.scrollView.showsVerticalScrollIndicator = NO;
+    UIStackView *body = WXUIStack(@[assetCard, self.actionSegment, formCard, self.submitBtn, footerBtns],
+                                  UILayoutConstraintAxisVertical, 10.0);
     body.translatesAutoresizingMaskIntoConstraints = NO;
-    [scroll addSubview:body];
-    [self.sheetView addSubview:scroll];
+    [self.scrollView addSubview:body];
+    [sheetContent addSubview:self.scrollView];
 
-    NSLayoutConstraint *sheetHeight = [self.sheetView.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.68];
+    NSLayoutConstraint *sheetHeight = [self.glassSheet.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.65];
     sheetHeight.priority = UILayoutPriorityDefaultHigh;
+
+    if (@available(iOS 15.0, *)) {
+        self.sheetBottomConstraint = [self.glassSheet.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8.0];
+    } else {
+        self.sheetBottomConstraint = [self.glassSheet.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-8.0];
+        __weak typeof(self) weakSelf = self;
+        self.keyboardObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillChangeFrameNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                __strong typeof(weakSelf) s = weakSelf;
+                if (!s || !s.view.window) return;
+                CGRect kb = [s.view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue]
+                    fromCoordinateSpace:s.view.window.screen.coordinateSpace];
+                CGFloat overlap = MAX(0.0, CGRectGetMaxY(s.view.bounds) - CGRectGetMinY(kb) - s.view.safeAreaInsets.bottom);
+                s.sheetBottomConstraint.constant = -(8.0 + overlap);
+                [UIView animateWithDuration:0.25 animations:^{ [s.view layoutIfNeeded]; }];
+            }];
+    }
+
     [NSLayoutConstraint activateConstraints:@[
         [backdrop.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [backdrop.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [backdrop.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [backdrop.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 
-        [self.sheetView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.sheetView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.sheetView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [self.sheetView.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:72.0],
+        [self.glassSheet.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:10.0],
+        [self.glassSheet.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-10.0],
+        self.sheetBottomConstraint,
+        [self.glassSheet.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:68.0],
         sheetHeight,
 
-        [handle.topAnchor constraintEqualToAnchor:self.sheetView.topAnchor constant:8.0],
-        [handle.centerXAnchor constraintEqualToAnchor:self.sheetView.centerXAnchor],
+        [dragHeaderZone.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor],
+        [dragHeaderZone.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor],
+        [dragHeaderZone.topAnchor constraintEqualToAnchor:sheetContent.topAnchor],
+
+        [handle.topAnchor constraintEqualToAnchor:dragHeaderZone.topAnchor constant:8.0],
+        [handle.centerXAnchor constraintEqualToAnchor:dragHeaderZone.centerXAnchor],
         [handle.widthAnchor constraintEqualToConstant:38.0],
         [handle.heightAnchor constraintEqualToConstant:5.0],
 
-        [scroll.leadingAnchor constraintEqualToAnchor:self.sheetView.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:self.sheetView.trailingAnchor],
-        [scroll.topAnchor constraintEqualToAnchor:handle.bottomAnchor constant:8.0],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.sheetView.bottomAnchor],
+        [header.leadingAnchor constraintEqualToAnchor:dragHeaderZone.leadingAnchor constant:14.0],
+        [header.trailingAnchor constraintEqualToAnchor:dragHeaderZone.trailingAnchor constant:-10.0],
+        [header.topAnchor constraintEqualToAnchor:handle.bottomAnchor constant:8.0],
+        [header.bottomAnchor constraintEqualToAnchor:dragHeaderZone.bottomAnchor constant:-8.0],
 
-        [body.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16.0],
-        [body.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16.0],
-        [body.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:4.0],
-        [body.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-28.0],
-        [body.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32.0],
+        [self.scrollView.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor],
+        [self.scrollView.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor],
+        [self.scrollView.topAnchor constraintEqualToAnchor:dragHeaderZone.bottomAnchor],
+        [self.scrollView.bottomAnchor constraintEqualToAnchor:sheetContent.bottomAnchor],
+
+        [body.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor constant:14.0],
+        [body.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor constant:-14.0],
+        [body.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:2.0],
+        [body.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-16.0],
+        [body.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-28.0],
     ]];
 
     [self actionSegmentChanged];
@@ -1624,23 +1728,23 @@ static void WXLogRuntimeDiag(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    self.sheetView.transform = CGAffineTransformMakeTranslation(0, 420.0);
+    self.glassSheet.transform = CGAffineTransformMakeTranslation(0, 420.0);
     [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0.0 : 0.28)
                           delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0.4
                         options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self.sheetView.transform = CGAffineTransformIdentity;
+        self.glassSheet.transform = CGAffineTransformIdentity;
     } completion:nil];
 }
 
 - (void)onSheetPan:(UIPanGestureRecognizer *)g {
     CGPoint t = [g translationInView:self.view];
     if (g.state == UIGestureRecognizerStateChanged) {
-        if (t.y > 0) self.sheetView.transform = CGAffineTransformMakeTranslation(0, t.y);
+        if (t.y > 0) self.glassSheet.transform = CGAffineTransformMakeTranslation(0, t.y);
     } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
-        if (t.y > 90.0 || [g velocityInView:self.view].y > 600.0) {
+        if (t.y > 85.0 || [g velocityInView:self.view].y > 550.0) {
             [self dismissDrawer];
         } else {
-            [UIView animateWithDuration:0.22 animations:^{ self.sheetView.transform = CGAffineTransformIdentity; }];
+            [UIView animateWithDuration:0.22 animations:^{ self.glassSheet.transform = CGAffineTransformIdentity; }];
         }
     }
 }
@@ -1648,7 +1752,7 @@ static void WXLogRuntimeDiag(void) {
 - (void)dismissDrawer {
     [self.view endEditing:YES];
     [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0.0 : 0.20) animations:^{
-        self.sheetView.transform = CGAffineTransformMakeTranslation(0, 460.0);
+        self.glassSheet.transform = CGAffineTransformMakeTranslation(0, 460.0);
         self.view.backgroundColor = UIColor.clearColor;
     } completion:^(BOOL finished) {
         [self dismissViewControllerAnimated:NO completion:nil];
@@ -1669,6 +1773,27 @@ static void WXLogRuntimeDiag(void) {
         [bar.topAnchor constraintEqualToAnchor:self.chipHolder.topAnchor],
         [bar.bottomAnchor constraintEqualToAnchor:self.chipHolder.bottomAnchor],
     ]];
+}
+
+- (void)subModeSegmentChanged {
+    NSInteger idx = self.actionSegment.selectedSegmentIndex;
+    NSInteger sub = self.subModeSegment.selectedSegmentIndex;
+    if (idx == 2) {
+        BOOL debit = (sub == 1);
+        self.submitBtn.backgroundColor = debit ? WXUIDangerColor() : WXUIDeepGreen();
+        [self.submitBtn setTitle:(debit ? @"确认扣除运费并填入通知" : @"确认发放运费并填入通知") forState:UIControlStateNormal];
+    } else if (idx == 3) {
+        if (sub == 0) {
+            self.submitBtn.backgroundColor = WXUIDeepGreen();
+            [self.submitBtn setTitle:@"确认加积分并填入通知" forState:UIControlStateNormal];
+        } else if (sub == 1) {
+            self.submitBtn.backgroundColor = WXUIDangerColor();
+            [self.submitBtn setTitle:@"确认扣积分并填入通知" forState:UIControlStateNormal];
+        } else {
+            self.submitBtn.backgroundColor = WXUIWarningColor();
+            [self.submitBtn setTitle:@"确认礼品兑换并填入通知" forState:UIControlStateNormal];
+        }
+    }
 }
 
 - (void)actionSegmentChanged {
@@ -1703,10 +1828,9 @@ static void WXLogRuntimeDiag(void) {
         self.inputCaptionLabel.text = @"运费补贴金额（元）";
         self.valueField.placeholder = @"输入金额，例如 50";
         self.valueField.keyboardType = UIKeyboardTypeDecimalPad;
-        self.submitBtn.backgroundColor = WXUIDeepGreen();
-        [self.submitBtn setTitle:@"确认运费并填入通知" forState:UIControlStateNormal];
         [self installChips:@[@"¥10", @"¥20", @"¥50", @"¥100", @"¥200"]
                     values:@[@"10", @"20", @"50", @"100", @"200"]];
+        [self subModeSegmentChanged];
     } else {
         self.subModeSegment.hidden = NO;
         [self.subModeSegment removeAllSegments];
@@ -1717,10 +1841,9 @@ static void WXLogRuntimeDiag(void) {
         self.inputCaptionLabel.text = @"积分变动数值";
         self.valueField.placeholder = @"输入积分数";
         self.valueField.keyboardType = UIKeyboardTypeNumberPad;
-        self.submitBtn.backgroundColor = WXUIDeepGreen();
-        [self.submitBtn setTitle:@"确认调整并填入通知" forState:UIControlStateNormal];
         [self installChips:@[@"50分", @"100分", @"200分", @"500分", @"1000分"]
                     values:@[@"50", @"100", @"200", @"500", @"1000"]];
+        [self subModeSegmentChanged];
     }
     [self.valueField reloadInputViews];
 }
@@ -1731,17 +1854,54 @@ static void WXLogRuntimeDiag(void) {
     [self presentViewController:ac animated:YES completion:nil];
 }
 
+- (void)commitLedgerRecordDelta:(NSInteger)delta meters:(NSInteger)meters kind:(NSString *)kind
+                           note:(NSString *)note effectiveDate:(NSDate *)effectiveDate testMode:(BOOL)testMode {
+    WXSettings *cfg = [WXSettings shared];
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    NSError *err = nil;
+    BOOL saved = testMode || [store addDelta:delta meters:meters forWxid:self.resolvedWxid
+                                        note:note raw:@"quick_drawer" kind:kind
+                               effectiveDate:effectiveDate referralCount:0 referralRate:0 error:&err];
+    self.submitting = NO;
+    if (!saved) {
+        [self showTip:@"未能保存" msg:(err.localizedDescription ?: @"请检查客户余额或采购记录。")];
+        return;
+    }
+
+    NSString *draft = nil;
+    if (cfg.autoFillNotice) {
+        if ([kind isEqualToString:WXMemberPurchaseKind]) {
+            draft = testMode
+                ? [cfg previewNoticeForWxid:self.resolvedWxid delta:delta meters:meters note:note isAdd:YES]
+                : [cfg renderNoticeForWxid:self.resolvedWxid delta:delta meters:meters note:note isAdd:YES];
+        } else {
+            draft = [cfg memberNoticeForKind:kind customer:self.resolvedWxid delta:delta meters:meters
+                                     preview:testMode referralCount:0 referralRate:0];
+        }
+    }
+    NSString *receipt = (cfg.showReceipt || !cfg.autoFillNotice)
+        ? WXReceiptText(self.resolvedWxid, delta, meters, note, testMode) : nil;
+    NSString *receiptTitle = testMode ? @"测试预览（未写入）" : @"已记账";
+    [self dismissViewControllerAnimated:NO completion:^{
+        if (draft.length) {
+            [WXInputHelper fillInputWithText:draft];
+        }
+        if (receipt.length && !draft.length) {
+            WXShowText(receiptTitle, receipt);
+        }
+    }];
+}
+
 - (void)submitAction {
+    if (self.submitting) return;
     [self.view endEditing:YES];
     NSInteger idx = self.actionSegment.selectedSegmentIndex;
     NSString *valStr = [self.valueField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSString *note = [self.noteField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
     WXSettings *cfg = [WXSettings shared];
-    WXPointsStore *store = [WXPointsStore sharedStore];
     BOOL testMode = cfg.testMode;
 
     if (idx == 2) {
-        // 运费补贴增加 / 扣除
         NSInteger cents = [WXFreightStore centsFromAmount:valStr];
         if (cents <= 0) { [self showTip:@"金额无效" msg:@"请输入大于零的运费金额，最多两位小数。"]; return; }
         BOOL debit = (self.subModeSegment.selectedSegmentIndex == 1);
@@ -1750,23 +1910,37 @@ static void WXLogRuntimeDiag(void) {
             [self showTip:@"测试模式（未写入）" msg:[NSString stringWithFormat:@"%@ ¥%@", debit ? @"扣除运费" : @"发放运费", [WXFreightStore amountFromCents:cents]]];
             return;
         }
+        self.submitting = YES;
         NSDate *now = NSDate.date;
         NSDate *until = debit ? nil : [WXFreightStore defaultExpirationFromDate:now];
         NSDictionary *res = [[WXFreightStore shared] apply:kind cents:cents customer:self.resolvedWxid
                                                  expiresAt:until source:@"quick_drawer" note:note
                                                  operation:NSUUID.UUID.UUIDString batch:nil at:now];
+        self.submitting = NO;
         if (res[@"error"]) { [self showTip:@"操作未完成" msg:res[@"error"]]; return; }
         NSString *draft = [cfg freightNoticeForEntry:res[@"entry"] customer:self.resolvedWxid];
         [self dismissViewControllerAnimated:NO completion:^{
             if (cfg.autoFillNotice && draft.length) {
                 [WXInputHelper fillInputWithText:draft];
+            } else if (draft.length) {
+                UIViewController *top = [WXUIHelper topViewController];
+                if (top) {
+                    [top presentViewController:[WXUIHelper copyAlertWithTitle:@"运费通知草稿" message:draft
+                        copyText:draft copyButtonTitle:@"复制通知"] animated:YES completion:nil];
+                }
             }
         }];
         return;
     }
 
+    // 严格校验纯正整数（1～7 位），避免 "100.5" 或 "100abc" 被 integerValue 静默截断
+    if (!valStr.length ||
+        [valStr rangeOfString:@"^[0-9]{1,7}$" options:NSRegularExpressionSearch].location == NSNotFound) {
+        [self showTip:@"数值无效" msg:@"请输入 1 到 9,999,999 之间的整数。"];
+        return;
+    }
     NSInteger num = [valStr integerValue];
-    if (!valStr.length || num <= 0) {
+    if (num <= 0) {
         [self showTip:@"数值无效" msg:@"请输入大于零的整数。"];
         return;
     }
@@ -1790,31 +1964,23 @@ static void WXLogRuntimeDiag(void) {
         else { delta = -num; kind = WXMemberRedemptionKind; }
     }
 
-    NSError *err = nil;
-    BOOL saved = testMode || [store addDelta:delta meters:meters forWxid:self.resolvedWxid
-                                        note:note raw:@"quick_drawer" kind:kind
-                               effectiveDate:effectiveDate referralCount:0 referralRate:0 error:&err];
-    if (!saved) {
-        [self showTip:@"未能保存" msg:(err.localizedDescription ?: @"请检查客户余额或采购记录。")];
+    self.submitting = YES;
+    if (!testMode && WXIsDuplicateRecord(self.resolvedWxid, delta, meters, kind, effectiveDate)) {
+        __weak typeof(self) weakSelf = self;
+        WXUIConfirmModalVC *dup = [WXUIConfirmModalVC confirmWithTitle:@"重复记账提醒"
+            message:[NSString stringWithFormat:@"客户：%@\n说明：短时间内已记过相同数值（积分 %+ld / 米数 %+ld），确定继续入账？",
+                     self.customerName ?: @"客户", (long)delta, (long)meters]
+            confirmTitle:@"确认继续"
+            cancelTitle:@"取消"
+            destructive:YES
+            onConfirm:^{
+                [weakSelf commitLedgerRecordDelta:delta meters:meters kind:kind note:note effectiveDate:effectiveDate testMode:NO];
+            }];
+        self.submitting = NO;
+        [self presentViewController:dup animated:YES completion:nil];
         return;
     }
-
-    NSString *draft = nil;
-    if (cfg.autoFillNotice) {
-        if ([kind isEqualToString:WXMemberPurchaseKind]) {
-            draft = testMode
-                ? [cfg previewNoticeForWxid:self.resolvedWxid delta:delta meters:meters note:note isAdd:YES]
-                : [cfg renderNoticeForWxid:self.resolvedWxid delta:delta meters:meters note:note isAdd:YES];
-        } else {
-            draft = [cfg memberNoticeForKind:kind customer:self.resolvedWxid delta:delta meters:meters
-                                     preview:testMode referralCount:0 referralRate:0];
-        }
-    }
-    [self dismissViewControllerAnimated:NO completion:^{
-        if (draft.length) {
-            [WXInputHelper fillInputWithText:draft];
-        }
-    }];
+    [self commitLedgerRecordDelta:delta meters:meters kind:kind note:note effectiveDate:effectiveDate testMode:testMode];
 }
 
 - (void)openProfile {
@@ -1849,6 +2015,22 @@ static void WXLogRuntimeDiag(void) {
 }
 @end
 
+static BOOL WXIsPluginManagedViewController(UIViewController *vc) {
+    if (!vc) return NO;
+    NSString *clsName = NSStringFromClass(vc.class);
+    if ([clsName hasPrefix:@"WXMember"] || [clsName hasPrefix:@"WXSettings"] ||
+        [clsName hasPrefix:@"WXFreight"] || [clsName hasPrefix:@"WXRep"] ||
+        [clsName hasPrefix:@"WXChatQuick"] || [clsName hasPrefix:@"WXQuickCustomer"] ||
+        [clsName hasPrefix:@"WXWeeklyShop"]) {
+        return YES;
+    }
+    if (vc.navigationController) {
+        UIViewController *root = vc.navigationController.viewControllers.firstObject;
+        if (root && root != vc) return WXIsPluginManagedViewController(root);
+    }
+    return NO;
+}
+
 #pragma mark - 入口
 
 __attribute__((constructor)) static void WXInit(void) {
@@ -1870,6 +2052,15 @@ __attribute__((constructor)) static void WXInit(void) {
     [WXRepurchaseRouter setBallTapHandler:^BOOL {
         UIViewController *top = [WXUIHelper topViewController];
         if (!top || top.presentedViewController || [top isKindOfClass:[UIAlertController class]]) return NO;
+        // 已在插件页面内（如工作台/客户详情/复购页/透明抽屉）：不再重复叠弹第二层工作台
+        if (WXIsPluginManagedViewController(top)) {
+            if ([top isKindOfClass:[WXChatQuickDrawerVC class]]) {
+                [(WXChatQuickDrawerVC *)top dismissDrawer];
+            } else if (top.navigationController && top.navigationController.viewControllers.count > 1) {
+                [top.navigationController popToRootViewControllerAnimated:YES];
+            }
+            return YES;
+        }
         NSString *wxid = [WXContactHelper accountForChatController:top];
         // 非客户单聊（微信主页等）：单击悬浮球直接打开会员工作台（免去背单击/双击手势）
         if (!wxid.length || [wxid hasSuffix:@"@chatroom"]) {
