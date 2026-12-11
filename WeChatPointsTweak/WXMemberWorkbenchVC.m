@@ -1,6 +1,7 @@
 #import "WXMemberUI.h"
 #import "WXMemberWorkbenchVC.h"
 #import "WXAppLock.h"
+#import "WXFreightStore.h"
 #import "WXPluginBridge.h"
 #import "WXPointsStore.h"
 #import "WXSettings.h"
@@ -407,10 +408,15 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     return label;
 }
 
-static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value) {
+static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value, NSString *symbol) {
     UIView *card = [UIView new];
     WXUIStyleCard(card, nil);
-    UIStackView *stack = WXWorkbenchStack(@[caption, value], UILayoutConstraintAxisVertical, 4);
+    UIImageView *icon = [[UIImageView alloc] initWithImage:WXUIIconBadge(symbol, WXUIAccent())];
+    icon.accessibilityElementsHidden = YES;
+    UIStackView *stack = WXWorkbenchStack(@[icon, caption, value], UILayoutConstraintAxisVertical, 4);
+    stack.alignment = UIStackViewAlignmentLeading;
+    [caption.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
+    [value.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
     [card addSubview:stack];
     WXWorkbenchPinView(stack, card, 12);
     return card;
@@ -420,6 +426,7 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value) {
 @property (nonatomic, strong) UILabel *customerCount;
 @property (nonatomic, strong) UILabel *purchaseTotal;
 @property (nonatomic, strong) UILabel *pointsTotal;
+@property (nonatomic, strong) UILabel *freightTotal;
 @property (nonatomic, strong) UILabel *customerCaption;
 @property (nonatomic, strong) UILabel *purchaseCaption;
 @property (nonatomic, strong) UILabel *pointsCaption;
@@ -428,7 +435,7 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value) {
 @property (nonatomic, strong) UILabel *syncPillLabel;
 @property (nonatomic, strong) UIStackView *overviewMetrics;
 @property (nonatomic, strong) UIStackView *overviewHeader;
-@property (nonatomic, strong) UIStackView *shortcutGrid;
+@property (nonatomic, strong) NSArray<UIStackView *> *shortcutRows;
 @property (nonatomic, strong) NSArray<UIStackView *> *shortcutPairs;
 @property (nonatomic, strong) WXWorkbenchTile *followUp;
 @property (nonatomic, strong) WXWorkbenchTile *syncRow;
@@ -484,46 +491,68 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value) {
     [self.periodSwitch.heightAnchor constraintGreaterThanOrEqualToConstant:WXUIMinimumTarget].active = YES;
     [self.periodSwitch addTarget:self action:@selector(refreshLedger) forControlEvents:UIControlEventValueChanged];
 
-    self.customerCount = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, UIColor.labelColor);
-    self.purchaseTotal = WXWorkbenchLabel(@"", UIFontTextStyleLargeTitle, UIColor.whiteColor);
-    self.pointsTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle2, UIColor.labelColor);
-    self.customerCaption = WXWorkbenchLabel(@"会员人数", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
-    self.purchaseCaption = WXWorkbenchLabel(@"累计采购（米）", UIFontTextStyleSubheadline,
+    self.customerCount = WXWorkbenchLabel(@"", UIFontTextStyleLargeTitle, UIColor.whiteColor);
+    self.purchaseTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle3, UIColor.labelColor);
+    self.pointsTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle3, UIColor.labelColor);
+    self.freightTotal = WXWorkbenchLabel(@"", UIFontTextStyleTitle3, UIColor.labelColor);
+    self.customerCaption = WXWorkbenchLabel(@"会员人数", UIFontTextStyleSubheadline,
         [UIColor.whiteColor colorWithAlphaComponent:0.84]);
+    self.purchaseCaption = WXWorkbenchLabel(@"累计采购", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
     self.pointsCaption = WXWorkbenchLabel(@"当前总积分", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
-    UIView *members = WXWorkbenchMetric(self.customerCaption, self.customerCount);
-    UIView *points = WXWorkbenchMetric(self.pointsCaption, self.pointsTotal);
-    self.overviewMetrics = WXWorkbenchStack(@[members, points], UILayoutConstraintAxisHorizontal, 8);
-    UIStackView *purchase = WXWorkbenchStack(@[self.purchaseCaption, self.purchaseTotal], UILayoutConstraintAxisVertical, 4);
-    UIStackView *overviewContent = WXWorkbenchStack(@[self.overviewHeader, purchase], UILayoutConstraintAxisVertical, 16);
+    UILabel *freightCaption = WXWorkbenchLabel(@"运费总余额", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
+    UIView *purchase = WXWorkbenchMetric(self.purchaseCaption, self.purchaseTotal, @"cart");
+    UIView *points = WXWorkbenchMetric(self.pointsCaption, self.pointsTotal, @"circle.stack");
+    UIView *freight = WXWorkbenchMetric(freightCaption, self.freightTotal, @"truck.box");
+    self.overviewMetrics = WXWorkbenchStack(@[purchase, points, freight], UILayoutConstraintAxisHorizontal, 8);
+    UIStackView *members = WXWorkbenchStack(@[self.customerCaption, self.customerCount], UILayoutConstraintAxisVertical, 4);
+    UIStackView *overviewContent = WXWorkbenchStack(@[self.overviewHeader, members], UILayoutConstraintAxisVertical, 10);
     [overview addSubview:overviewContent];
     WXWorkbenchPinView(overviewContent, overview, 18);
 
     self.followUp = [[WXWorkbenchTile alloc] initWithTitle:@"今日跟进" summary:@"" symbol:@"calendar.badge.clock" tint:WXWorkbenchAccent()];
     [self.followUp addTarget:self action:@selector(openFollowUp) forControlEvents:UIControlEventTouchUpInside];
     WXWorkbenchTile *customers = [[WXWorkbenchTile alloc] initWithTitle:@"客户账本"
-        summary:@"查客户、米数与流水" symbol:@"person.2.fill" tint:[UIColor systemTealColor]];
+        summary:@"查客户、米数与流水" symbol:@"person.2" tint:WXUIAccent()];
     [customers addTarget:self action:@selector(openCustomers) forControlEvents:UIControlEventTouchUpInside];
     WXWorkbenchTile *shop = [[WXWorkbenchTile alloc] initWithTitle:@"商城榜单"
-        summary:@"周榜·月榜·年榜导出" symbol:@"chart.bar.fill" tint:[UIColor systemOrangeColor]];
+        summary:@"周榜·月榜·年榜导出" symbol:@"chart.bar" tint:WXUIAccent()];
     [shop addTarget:self action:@selector(openShopExport) forControlEvents:UIControlEventTouchUpInside];
     self.syncRow = [[WXWorkbenchTile alloc] initWithTitle:@"云端同步"
-        summary:@"上传记账 + 拉取商城" symbol:@"arrow.triangle.2.circlepath" tint:[UIColor systemBlueColor]];
+        summary:@"上传记账 + 拉取商城" symbol:@"arrow.triangle.2.circlepath" tint:WXUIAccent()];
     [self.syncRow addTarget:self action:@selector(syncNowTapped) forControlEvents:UIControlEventTouchUpInside];
 
+    WXWorkbenchTile *(^shortcut)(NSString *, NSString *, SEL) = ^WXWorkbenchTile *(NSString *title, NSString *symbol, SEL action) {
+        WXWorkbenchTile *tile = [[WXWorkbenchTile alloc] initWithTitle:title summary:@"" symbol:symbol tint:WXUIAccent()];
+        [tile addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+        return tile;
+    };
+    WXWorkbenchTile *levels = shortcut(@"会员等级", @"star.circle", @selector(openMemberLevels));
+    WXWorkbenchTile *freightSettings = shortcut(@"运费补贴", @"truck.box", @selector(openFreightManagement));
+    WXWorkbenchTile *notices = shortcut(@"通知设置", @"text.bubble", @selector(openCustomerNotice));
+    WXWorkbenchTile *memberSettings = shortcut(@"会员设置", @"gearshape", @selector(openSettings));
     self.shortcutPairs = @[
-        WXWorkbenchStack(@[self.followUp, customers], UILayoutConstraintAxisHorizontal, 0),
-        WXWorkbenchStack(@[shop, self.syncRow], UILayoutConstraintAxisHorizontal, 0)
+        WXWorkbenchStack(@[customers, levels], UILayoutConstraintAxisHorizontal, 0),
+        WXWorkbenchStack(@[freightSettings, notices], UILayoutConstraintAxisHorizontal, 0),
+        WXWorkbenchStack(@[self.followUp, shop], UILayoutConstraintAxisHorizontal, 0),
+        WXWorkbenchStack(@[self.syncRow, memberSettings], UILayoutConstraintAxisHorizontal, 0)
     ];
-    self.shortcutGrid = WXWorkbenchStack(self.shortcutPairs, UILayoutConstraintAxisHorizontal, 0);
+    self.shortcutRows = @[
+        WXWorkbenchStack([self.shortcutPairs subarrayWithRange:NSMakeRange(0, 2)], UILayoutConstraintAxisHorizontal, 0),
+        WXWorkbenchStack([self.shortcutPairs subarrayWithRange:NSMakeRange(2, 2)], UILayoutConstraintAxisHorizontal, 0)
+    ];
+    UIStackView *shortcutGrid = WXWorkbenchStack(self.shortcutRows, UILayoutConstraintAxisVertical, 6);
     UIView *shortcutCard = [UIView new];
     WXUIStyleCard(shortcutCard, nil);
-    [shortcutCard addSubview:self.shortcutGrid];
-    WXWorkbenchPinView(self.shortcutGrid, shortcutCard, 8);
+    [shortcutCard addSubview:shortcutGrid];
+    WXWorkbenchPinView(shortcutGrid, shortcutCard, 8);
     UIStackView *dailyGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"常用业务"), shortcutCard],
                                                UILayoutConstraintAxisVertical, 8);
-    UIStackView *status = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"业务动态"), self.followUp.summaryLabel,
+    UIStackView *statusContent = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"业务动态"), self.followUp.summaryLabel,
         self.syncRow.summaryLabel], UILayoutConstraintAxisVertical, 6);
+    UIView *status = [UIView new];
+    WXUIStyleCard(status, nil);
+    [status addSubview:statusContent];
+    WXWorkbenchPinView(statusContent, status, 14);
 
     self.pendingClaimRow = [[WXWorkbenchRow alloc] initWithTitle:@"待补发认领码"
         summary:@"暂无待补发的认领码" symbol:@"envelope"];
@@ -531,13 +560,9 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value) {
     WXWorkbenchRow *adminWeb = [[WXWorkbenchRow alloc] initWithTitle:@"网页管理后台"
         summary:@"一键进入后台 · 管理客户、榜单氛围与发奖" symbol:@"safari"];
     [adminWeb addTarget:self action:@selector(openAdminWebPanel) forControlEvents:UIControlEventTouchUpInside];
-    WXWorkbenchRow *settings = [[WXWorkbenchRow alloc] initWithTitle:@"会员设置"
-        summary:@"等级、通知、记账规则、同步密钥与备份" symbol:@"gearshape"];
-    [settings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
-
-    UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), adminWeb, self.pendingClaimRow, settings],
+    UIStackView *auxGroup = WXWorkbenchStack(@[WXWorkbenchSectionHeader(@"管理与配置"), adminWeb, self.pendingClaimRow],
                                              UILayoutConstraintAxisVertical, 10);
-    UIStackView *overviewGroup = WXWorkbenchStack(@[self.periodSwitch, overview, self.overviewMetrics],
+    UIStackView *overviewGroup = WXWorkbenchStack(@[overview, self.overviewMetrics, self.periodSwitch],
         UILayoutConstraintAxisVertical, 8);
     [self updateOverviewLayout];
     WXWorkbenchPlaceStack(WXWorkbenchStack(@[overviewGroup, dailyGroup, status, auxGroup],
@@ -632,9 +657,11 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value) {
     self.overviewHeader.alignment = largeText ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
     self.overviewMetrics.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     self.overviewMetrics.distribution = largeText ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
-    self.shortcutGrid.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    self.shortcutGrid.distribution = largeText ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
-    self.shortcutGrid.alignment = largeText ? UIStackViewAlignmentFill : UIStackViewAlignmentTop;
+    for (UIStackView *row in self.shortcutRows) {
+        row.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+        row.distribution = largeText ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
+        row.alignment = largeText ? UIStackViewAlignmentFill : UIStackViewAlignmentTop;
+    }
     for (UIStackView *pair in self.shortcutPairs) {
         pair.distribution = UIStackViewDistributionFillEqually;
         pair.alignment = UIStackViewAlignmentTop;
@@ -643,9 +670,13 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value) {
 
 - (void)refreshLedger {
     WXPointsStore *store = [WXPointsStore sharedStore];
+    NSDictionary *balances = [[WXFreightStore shared] balancesAt:NSDate.date];
+    NSInteger cents = 0;
+    for (NSNumber *balance in balances.allValues) cents += balance.integerValue;
+    self.freightTotal.text = balances ? [@"¥" stringByAppendingString:[WXFreightStore amountFromCents:cents]] : @"暂无法读取";
     if (self.periodSwitch && self.periodSwitch.selectedSegmentIndex == 1) {
         NSDictionary *ledger = [store ledgerSummaryForMonth:NSDate.date];
-        self.customerCaption.text = @"本月活跃（人）";
+        self.customerCaption.text = @"本月活跃客户";
         self.purchaseCaption.text = @"本月净采购（米）";
         self.pointsCaption.text = @"本月积分净增";
         self.customerCount.text = [NSNumberFormatter localizedStringFromNumber:ledger[@"monthlyActiveCustomers"] numberStyle:NSNumberFormatterDecimalStyle];
@@ -694,6 +725,18 @@ static UIView *WXWorkbenchMetric(UILabel *caption, UILabel *value) {
 
 - (void)openSettings {
     [self.navigationController pushViewController:[WXSettingsVC managementPageForCustomers:NO] animated:YES];
+}
+
+- (void)openMemberLevels {
+    [self.navigationController pushViewController:[WXSettingsVC memberLevelsPage] animated:YES];
+}
+
+- (void)openFreightManagement {
+    [self.navigationController pushViewController:[WXSettingsVC freightManagementPage] animated:YES];
+}
+
+- (void)openCustomerNotice {
+    [self.navigationController pushViewController:[WXSettingsVC customerNoticePage] animated:YES];
 }
 
 - (void)openAdminWebPanel {

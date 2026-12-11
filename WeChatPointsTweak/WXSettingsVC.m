@@ -1533,17 +1533,29 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     });
 }
 
++ (UIViewController *)memberLevelsPage {
+    return [self editorForTitle:@"会员等级" sections:@[@"会员等级", @"数据概览"]];
+}
+
++ (UIViewController *)freightManagementPage {
+    return [[WXFreightSettingsVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+}
+
++ (UIViewController *)customerNoticePage {
+    return [self editorForTitle:@"客户通知" sections:@[@"客户通知", @"自定义展示"]];
+}
+
 + (UIViewController *)managementPageForCustomers:(BOOL)customersOnly {
     if (!customersOnly) {
         NSArray *primary = @[
             [WXSettingsHubItem item:@"客户通知" detail:@"回填开关、通知模板和展示字段" icon:@"text.bubble" open:^{
-                return [self editorForTitle:@"客户通知" sections:@[@"客户通知", @"自定义展示"]];
+                return [self customerNoticePage];
             }],
             [WXSettingsHubItem item:@"会员等级" detail:@"晋级门槛、等级分布和会员权益" icon:@"star.circle" open:^{
-                return [self editorForTitle:@"会员等级" sections:@[@"会员等级", @"数据概览"]];
+                return [self memberLevelsPage];
             }],
             [WXSettingsHubItem item:@"运费补贴管理" detail:@"设置本机补贴的默认有效期" icon:@"truck.box" open:^{
-                return [[WXFreightSettingsVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+                return [self freightManagementPage];
             }],
             [WXSettingsHubItem item:@"记账指令" detail:@"指令前缀、重复确认和回执" icon:@"list.bullet.rectangle" open:^{
                 return [self editorForTitle:@"记账指令" sections:@[@"指令设置", @"行为开关"]];
