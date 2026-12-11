@@ -7,6 +7,7 @@ bundle="$work/MemberCenterSmoke.app"
 bundle_id=local.membercentersmoke
 diagnostics="${RUNNER_TEMP:-$work}/member-center-smoke-diagnostics"
 previews="${RUNNER_TEMP:-$work}/member-center-ui-preview"
+device=""
 container=""
 app_pid=""
 capture_names=(01-member-settings 05-member-ledger 06-weekly-ranking 14-workbench 14-workbench-dark 15-member-ledger-dark 16-customer-list 19-member-levels 22-customer-freight 27-freight-batch 28-freight-confirm)
@@ -53,9 +54,14 @@ collect_failure() {
     local result=$?
     if (( result == 0 )); then return; fi
     mkdir -p "$diagnostics"
-    cp "$work/simulator-boot.log" "$diagnostics/" 2>/dev/null || true
-    cp "$work/simctl-devices.stderr.log" "$diagnostics/" 2>/dev/null || true
-    cp "$work/simctl-devices.json" "$diagnostics/" 2>/dev/null || true
+    for f in simulator-boot.log simctl-devices.stderr.log simctl-devices.json launch.out launch.err; do
+        cp "$work/$f" "$diagnostics/" 2>/dev/null || true
+    done
+    [[ ! -s "$work/launch.out" ]] || { printf '--- launch.out ---\n' >&2; cat "$work/launch.out" >&2; }
+    [[ ! -s "$work/launch.err" ]] || { printf '--- launch.err ---\n' >&2; cat "$work/launch.err" >&2; }
+    if [[ -z "$container" && -n "$device" ]]; then
+        container="$(xcrun simctl get_app_container "$device" "$bundle_id" data 2>/dev/null || true)"
+    fi
     if [[ -n "$container" ]]; then
         local documents="$container/Documents"
         for name in member-center-progress.txt member-center-smoke.txt 07-audit-results.txt; do
@@ -66,11 +72,24 @@ collect_failure() {
         fi
         [[ ! -s "$documents/member-center-progress.txt" ]] || cat "$documents/member-center-progress.txt"
     fi
-    if [[ -n "$app_pid" ]]; then
-        run_bounded 10 sample "$app_pid" 3 -file "$diagnostics/thread-sample.txt" || true
-        run_bounded 20 xcrun simctl spawn "$device" log show --last 2m \
-            --predicate 'process == "MemberCenterSmoke"' > "$diagnostics/app.log" 2>&1 || true
+    local pid="$app_pid"
+    if [[ -z "$pid" ]]; then
+        pid="$(pgrep -f '/MemberCenterSmoke.app/MemberCenterSmoke' | head -n 1 || true)"
     fi
+    if [[ -n "$pid" ]]; then
+        run_bounded 15 sample "$pid" 3 -file "$diagnostics/thread-sample.txt" || true
+    else
+        printf 'MemberCenterSmoke process not found at failure\n' > "$diagnostics/thread-sample.txt"
+    fi
+    if [[ -n "$device" ]]; then
+        run_bounded 20 xcrun simctl spawn "$device" launchctl list > "$diagnostics/processes.txt" 2>&1 || true
+        run_bounded 25 xcrun simctl spawn "$device" log show --last 3m \
+            --predicate 'process == "MemberCenterSmoke"' > "$diagnostics/app.log" 2>&1 || true
+        [[ ! -s "$diagnostics/app.log" ]] || tail -n 60 "$diagnostics/app.log" >&2 || true
+    fi
+    for crash in "$HOME/Library/Logs/DiagnosticReports/"*MemberCenterSmoke*; do
+        [[ -f "$crash" ]] && cp "$crash" "$diagnostics/" || true
+    done
     printf 'Smoke diagnostics saved to %s\n' "$diagnostics" >&2
 }
 trap collect_failure EXIT
@@ -143,15 +162,29 @@ PLIST
 
 wait "$boot_pid" || { cat "$work/simulator-boot.log"; exit 1; }
 stage "Install the test app"
-run_bounded 60 xcrun simctl uninstall "$device" "$bundle_id" 2>/dev/null || true
-run_bounded 90 xcrun simctl install "$device" "$bundle"
-container="$(run_bounded 60 xcrun simctl get_app_container "$device" "$bundle_id" data)"
+xcrun simctl uninstall "$device" "$bundle_id" 2>/dev/null || true
+xcrun simctl install "$device" "$bundle"
 stage "Launch functional checks with ${#capture_names[@]} screenshots"
-started=$SECONDS
 export SIMCTL_CHILD_MEMBER_CENTER_SMOKE_PREVIEWS="${capture_names[*]}"
-launch_result="$(run_bounded 90 xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN)"
+launch_started=$SECONDS
+xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN \
+    > "$work/launch.out" 2> "$work/launch.err" &
+launch_pid=$!
+while kill -0 "$launch_pid" 2>/dev/null; do
+    if (( SECONDS - launch_started >= 180 )); then
+        stage "simctl launch timed out after 180s"
+        kill -9 "$launch_pid" 2>/dev/null || true
+        wait "$launch_pid" 2>/dev/null || true
+        exit 124
+    fi
+    sleep 1
+done
+wait "$launch_pid"
+launch_result="$(cat "$work/launch.out")"
 printf '%s\n' "$launch_result"
 if [[ "$launch_result" =~ :[[:space:]]+([0-9]+)$ ]]; then app_pid="${BASH_REMATCH[1]}"; fi
+container="$(xcrun simctl get_app_container "$device" "$bundle_id" data)"
+started=$SECONDS
 
 documents="$container/Documents"
 report="$documents/member-center-smoke.txt"
