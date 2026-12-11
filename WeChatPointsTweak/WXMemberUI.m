@@ -54,20 +54,26 @@ UIImage *WXUIIconBadge(NSString *symbol, UIColor *tint) {
         cache = [NSCache new];
         cache.countLimit = 160;
     });
-    UITraitCollection *light = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight];
-    UITraitCollection *dark = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark];
+    CGFloat scale = UITraitCollection.currentTraitCollection.displayScale;
+    if (scale <= 0) scale = UIScreen.mainScreen.scale;
+    UITraitCollection *scaleTrait = [UITraitCollection traitCollectionWithDisplayScale:scale];
+    UITraitCollection *light = [UITraitCollection traitCollectionWithTraitsFromCollections:@[
+        scaleTrait, [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight]]];
+    UITraitCollection *dark = [UITraitCollection traitCollectionWithTraitsFromCollections:@[
+        scaleTrait, [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]]];
     NSArray *key = @[symbol ?: @"circle", [color resolvedColorWithTraitCollection:light],
-        [color resolvedColorWithTraitCollection:dark]];
+        [color resolvedColorWithTraitCollection:dark], @(scale)];
     UIImage *cached = [cache objectForKey:key];
     if (cached) return cached;
     UIImage *glyph = WXUISymbol(symbol, 15, UIImageSymbolWeightMedium);
     UIImageAsset *asset = [UIImageAsset new];
     UIImage *lightImage = nil;
-    for (NSNumber *style in @[@(UIUserInterfaceStyleLight), @(UIUserInterfaceStyleDark)]) {
-        UITraitCollection *traits = [UITraitCollection traitCollectionWithUserInterfaceStyle:style.integerValue];
+    for (UITraitCollection *traits in @[light, dark]) {
         UIColor *resolved = [color resolvedColorWithTraitCollection:traits];
         CGSize size = CGSizeMake(30, 30);
-        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+        format.scale = scale;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
         UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
             [[resolved colorWithAlphaComponent:0.13] setFill];
             [[UIBezierPath bezierPathWithRoundedRect:(CGRect){CGPointZero, size} cornerRadius:8] fill];
