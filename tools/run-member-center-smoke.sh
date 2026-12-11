@@ -9,14 +9,14 @@ diagnostics="${RUNNER_TEMP:-$work}/member-center-smoke-diagnostics"
 previews="${RUNNER_TEMP:-$work}/member-center-ui-preview"
 container=""
 app_pid=""
-capture_names=(05-member-ledger 14-workbench 16-customer-list 19-member-levels 22-customer-freight 27-freight-batch 28-freight-confirm)
+capture_names=(01-member-settings 05-member-ledger 06-weekly-ranking 14-workbench 14-workbench-dark 15-member-ledger-dark 16-customer-list 19-member-levels 22-customer-freight 27-freight-batch 28-freight-confirm)
 case "${1:-core}" in
     core) ;;
     full)
         capture_names=(01-member-settings 02-repurchase-settings 03-follow-up 04-repurchase-queue
             05-member-ledger 06-weekly-ranking 07-role-editor 08-weekly-large-type 09-follow-up-two-drafts
             10-member-level-editor 11-shipping-import 12-repurchase-customer-list 13-notice-placeholder-copy
-            14-workbench 15-member-ledger-dark 16-customer-list 17-freight-settings 18-notice-settings
+            14-workbench 14-workbench-dark 15-member-ledger-dark 16-customer-list 17-freight-settings 18-notice-settings
             19-member-levels 20-purchase-history 21-points-account 22-customer-freight 23-freight-ledger
             24-freight-grant 25-freight-debit 26-freight-restore 27-freight-batch 28-freight-confirm
             29-notice-template-editor 30-notice-preview 31-freight-custom-expiry 32-customer-level-groups)
@@ -54,6 +54,8 @@ collect_failure() {
     if (( result == 0 )); then return; fi
     mkdir -p "$diagnostics"
     cp "$work/simulator-boot.log" "$diagnostics/" 2>/dev/null || true
+    cp "$work/simctl-devices.stderr.log" "$diagnostics/" 2>/dev/null || true
+    cp "$work/simctl-devices.json" "$diagnostics/" 2>/dev/null || true
     if [[ -n "$container" ]]; then
         local documents="$container/Documents"
         for name in member-center-progress.txt member-center-smoke.txt 07-audit-results.txt; do
@@ -74,7 +76,14 @@ collect_failure() {
 trap collect_failure EXIT
 
 stage "Find iPhone simulator (runner architecture: $(uname -m))"
-device="$(run_bounded 30 xcrun simctl list devices available -j | python3 -c '
+simctl_start=$SECONDS
+if ! run_bounded 90 xcrun simctl list devices available -j > "$work/simctl-devices.json" 2> "$work/simctl-devices.stderr.log"; then
+    stage "simctl device enumeration failed after $((SECONDS - simctl_start))s"
+    cat "$work/simctl-devices.stderr.log" >&2 || true
+    exit 1
+fi
+stage "simctl device enumeration completed in $((SECONDS - simctl_start))s"
+device="$(python3 -c '
 import json, sys
 devices = [(runtime, d) for runtime, group in json.load(sys.stdin)["devices"].items()
            if "SimRuntime.iOS-" in runtime
@@ -85,7 +94,7 @@ if not devices:
 runtime, selected = devices[0]
 print(runtime.rsplit(".", 1)[-1], selected["name"], file=sys.stderr)
 print(selected["udid"])
-')"
+' < "$work/simctl-devices.json")"
 stage "Boot iPhone simulator in parallel with the test build"
 run_bounded 180 xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log" 2>&1 &
 boot_pid=$!

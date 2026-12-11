@@ -9,6 +9,7 @@
 //
 
 #import "WXSyncService.h"
+#import "WXMemberUI.h"
 #import "WXConfig.h"
 #import "WXPointsStore.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -203,6 +204,9 @@ static NSString * const kWXCustomAdminURLDefaultsKey = @"WXCustomAdminPanelURL";
         if (sfCls && [sfCls instancesRespondToSelector:@selector(initWithURL:)] && fromVC) {
             UIViewController *sf = [[sfCls alloc] initWithURL:url];
             if (sf) {
+                if ([sf respondsToSelector:NSSelectorFromString(@"setPreferredControlTintColor:")]) {
+                    [sf setValue:WXUIAccent() forKey:@"preferredControlTintColor"];
+                }
                 [fromVC presentViewController:sf animated:YES completion:nil];
                 return;
             }

@@ -369,45 +369,48 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
                     }
                 }
                 CGFloat topInset = hostWin.safeAreaInsets.top;
-                CGFloat w = hostWin.bounds.size.width - 24.0;
-                WXAddressPasteBanner *banner = [[WXAddressPasteBanner alloc] initWithFrame:CGRectMake(12.0, MAX(44.0, topInset) + 8.0, w, 90.0)];
+                CGFloat inset = WXUIAdaptivePageInset(hostWin.bounds.size.width);
+                CGFloat w = hostWin.bounds.size.width - inset * 2.0;
+                WXAddressPasteBanner *banner = [[WXAddressPasteBanner alloc] initWithFrame:CGRectMake(inset, MAX(44.0, topInset) + 8.0, w, 102.0)];
                 banner.tag = 90581;
-                banner.backgroundColor = [UIColor colorWithRed:0.06 green:0.24 blue:0.18 alpha:0.96];
-                banner.layer.cornerRadius = 14.0;
-                banner.layer.borderWidth = 1.0;
-                banner.layer.borderColor = [UIColor colorWithRed:0.85 green:0.68 blue:0.30 alpha:0.65].CGColor;
-                banner.layer.shadowColor = [UIColor blackColor].CGColor;
-                banner.layer.shadowOpacity = 0.25;
-                banner.layer.shadowRadius = 10.0;
+                banner.backgroundColor = UIColor.clearColor;
 
-                UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(14.0, 10.0, w - 28.0, 22.0)];
-                lbl.font = [UIFont boldSystemFontOfSize:13.5];
-                lbl.textColor = [UIColor whiteColor];
+                WXUILiquidGlassView *glass = [[WXUILiquidGlassView alloc] initWithCornerRadius:22.0 circular:NO];
+                glass.frame = banner.bounds;
+                glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [banner addSubview:glass];
+                UIView *glassContent = [glass glassContentView];
+
+                UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 12.0, w - 32.0, 24.0)];
+                lbl.font = WXUIFont(14.0, UIFontWeightSemibold);
+                lbl.textColor = UIColor.labelColor;
                 lbl.text = hasSavedArea
                     ? @"已记账 · 若换了新地址，复制后点【粘贴更新】"
                     : @"已记账 · 请复制客户地址后点【粘贴并生成通知】";
-                [banner addSubview:lbl];
+                [glassContent addSubview:lbl];
                 banner.titleLabel = lbl;
 
                 UIButton *pasteBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-                pasteBtn.frame = CGRectMake(14.0, 42.0, w - 106.0, 36.0);
-                pasteBtn.backgroundColor = [UIColor colorWithRed:0.85 green:0.68 blue:0.30 alpha:1.0];
+                pasteBtn.frame = CGRectMake(16.0, 44.0, MAX(120.0, w - 122.0), 44.0);
+                pasteBtn.backgroundColor = WXUIDeepGreen();
                 [pasteBtn setTitle:(hasSavedArea ? @"粘贴更新地址" : @"粘贴地址并生成通知") forState:UIControlStateNormal];
-                [pasteBtn setTitleColor:[UIColor colorWithRed:0.08 green:0.18 blue:0.13 alpha:1.0] forState:UIControlStateNormal];
-                pasteBtn.titleLabel.font = [UIFont boldSystemFontOfSize:13.5];
-                pasteBtn.layer.cornerRadius = 9.0;
+                [pasteBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+                pasteBtn.titleLabel.font = WXUIFont(14.0, UIFontWeightSemibold);
+                pasteBtn.layer.cornerCurve = kCACornerCurveContinuous;
+                pasteBtn.layer.cornerRadius = 14.0;
                 [pasteBtn addTarget:banner action:@selector(handlePaste) forControlEvents:UIControlEventTouchUpInside];
-                [banner addSubview:pasteBtn];
+                [glassContent addSubview:pasteBtn];
 
                 UIButton *skipBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-                skipBtn.frame = CGRectMake(w - 82.0, 42.0, 68.0, 36.0);
-                skipBtn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+                skipBtn.frame = CGRectMake(w - 94.0, 44.0, 78.0, 44.0);
+                skipBtn.backgroundColor = WXUIAccentSurface();
                 [skipBtn setTitle:(hasSavedArea ? @"关闭" : @"跳过") forState:UIControlStateNormal];
-                [skipBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-                skipBtn.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
-                skipBtn.layer.cornerRadius = 9.0;
+                [skipBtn setTitleColor:WXUIAccent() forState:UIControlStateNormal];
+                skipBtn.titleLabel.font = WXUIFont(14.0, UIFontWeightSemibold);
+                skipBtn.layer.cornerCurve = kCACornerCurveContinuous;
+                skipBtn.layer.cornerRadius = 14.0;
                 [skipBtn addTarget:banner action:@selector(handleSkip) forControlEvents:UIControlEventTouchUpInside];
-                [banner addSubview:skipBtn];
+                [glassContent addSubview:skipBtn];
 
                 __block BOOL bannerHandled = NO;
                 void (^dismissAndFinish)(WXAddressPasteBanner *) = ^(WXAddressPasteBanner *b) {

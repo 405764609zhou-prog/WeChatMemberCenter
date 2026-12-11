@@ -298,6 +298,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [t dequeueReusableCellWithIdentifier:@"blk" forIndexPath:ip];
+    WXUIStyleCell(c);
     NSMutableDictionary *b = self.blocks[ip.row];
     NSString *text = b[@"text"] ?: @"";
     c.textLabel.text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
@@ -404,6 +405,7 @@ static void WXPopOrDismiss(UIViewController *vc) {
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [t dequeueReusableCellWithIdentifier:@"sec" forIndexPath:ip];
+    WXUIStyleCell(c);
     c.textLabel.text = self.order[ip.row];
     c.textLabel.numberOfLines = 0;
     c.showsReorderControl = YES;
@@ -465,21 +467,22 @@ static void WXPopOrDismiss(UIViewController *vc) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    UITableViewCell *c = [t dequeueReusableCellWithIdentifier:@"tpl" forIndexPath:ip];
+    UITableViewCell *cell = [t dequeueReusableCellWithIdentifier:@"tpl" forIndexPath:ip];
+    WXUIStyleCell(cell);
     if (ip.row == [self templates].count) {
-        c.textLabel.text = @"当前拿货通知";
-        c.textLabel.textColor = UIColor.labelColor;
-        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return c;
+        cell.textLabel.text = @"当前拿货通知";
+        cell.textLabel.textColor = UIColor.labelColor;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
     }
     NSDictionary *tpl = [self templates][ip.row];
     NSString *name = tpl[@"name"] ?: @"（未命名）";
     BOOL active = !self.cfg.memberNoticeTemplates[WXMemberPurchaseKind].length &&
         [name isEqualToString:(self.cfg.activeTemplateName ?: @"")];
-    c.textLabel.text = active ? [NSString stringWithFormat:@"✓ %@", name] : name;
-    c.textLabel.textColor = active ? [UIColor systemBlueColor] : [UIColor labelColor];
-    c.accessoryType = UITableViewCellAccessoryDetailButton;
-    return c;
+    cell.textLabel.text = active ? [NSString stringWithFormat:@"✓ %@", name] : name;
+    cell.textLabel.textColor = active ? WXUIAccent() : [UIColor labelColor];
+    cell.accessoryType = UITableViewCellAccessoryDetailButton;
+    return cell;
 }
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
@@ -754,7 +757,7 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"tier-customer"] ?:
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"tier-customer"];
-    cell.backgroundColor = WXUISurface();
+    WXUIStyleCell(cell);
     cell.accessoryView = nil;
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -858,21 +861,31 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     hint.textColor = UIColor.secondaryLabelColor;
     hint.numberOfLines = 0;
     hint.text = @"升级预告留空时，沿用当前会员福利。调整门槛后，现有会员会按新门槛重新判级。";
-    UILabel *levelName = WXUILabel(self.level[@"name"] ?: @"新会员等级", UIFontTextStyleTitle3, UIColor.whiteColor);
-    UILabel *rule = WXUILabel(@"累计采购米数决定会员等级", UIFontTextStyleFootnote, UIColor.whiteColor);
-    UIImageView *icon = [[UIImageView alloc] initWithImage:WXUISymbol(@"crown", 26, UIImageSymbolWeightMedium)];
-    icon.tintColor = [UIColor colorWithRed:0.98 green:0.87 blue:0.62 alpha:1.0];
-    icon.contentMode = UIViewContentModeLeft;
-    UIView *hero = WXUICardWithContent(WXUIStack(@[icon, levelName, rule], UILayoutConstraintAxisVertical, 6),
-        WXUIDeepGreen(), 16);
-    UIView *basics = WXUICardWithContent(WXUIStack(@[[self label:@"等级名称"], self.name,
-        [self label:@"升级门槛（米）"], self.threshold], UILayoutConstraintAxisVertical, 8), nil, 14);
-    UIView *benefits = WXUICardWithContent(WXUIStack(@[[self label:@"当前会员福利"], self.benefit,
-        [self label:@"升级后可享文案"], self.upgrade], UILayoutConstraintAxisVertical, 8), nil, 14);
+    UIImageView *icon = [[UIImageView alloc] initWithImage:WXUISymbol(@"crown.fill", 24, UIImageSymbolWeightMedium)];
+    icon.tintColor = WXUIHonor();
+    icon.backgroundColor = [WXUIHonor() colorWithAlphaComponent:0.14];
+    icon.contentMode = UIViewContentModeCenter;
+    icon.layer.cornerRadius = 14.0;
+    [icon.widthAnchor constraintEqualToConstant:44].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:44].active = YES;
+    UILabel *levelName = WXUILabel(self.level[@"name"] ?: @"新会员等级", UIFontTextStyleTitle3, UIColor.labelColor);
+    levelName.font = WXUIFont(20.0, UIFontWeightBold);
+    UILabel *rule = WXUILabel(@"累计采购米数决定会员等级", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
+    UIView *hero = WXUICardWithContent(WXUIStack(@[
+        WXUIStack(@[icon, WXUIStack(@[levelName, rule], UILayoutConstraintAxisVertical, 4)], UILayoutConstraintAxisHorizontal, 12)
+    ], UILayoutConstraintAxisVertical, 6), nil, 16);
+    UIView *basics = WXUICardWithContent(WXUIStack(@[
+        [WXMemberUI formInputFieldContainerWithTitle:@"等级名称" required:YES field:self.name],
+        [WXMemberUI formInputFieldContainerWithTitle:@"升级门槛（米）" required:YES field:self.threshold]
+    ], UILayoutConstraintAxisVertical, 12), nil, 16);
+    UIView *benefits = WXUICardWithContent(WXUIStack(@[
+        [WXMemberUI formInputFieldContainerWithTitle:@"当前会员福利" required:NO field:self.benefit],
+        [WXMemberUI formInputFieldContainerWithTitle:@"升级后可享文案" required:NO field:self.upgrade]
+    ], UILayoutConstraintAxisVertical, 12), nil, 16);
     UIButton *save = WXUIAction(@"保存等级", @"checkmark", YES);
     [save addTarget:self action:@selector(save) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = WXUIStack(@[hero, [self label:@"基础设置"], basics, [self label:@"会员福利"],
-        benefits, WXUICardWithContent(hint, WXUIAccentSurface(), 12), save], UILayoutConstraintAxisVertical, 12);
+    UIStackView *stack = WXUIStack(@[hero, WXUISectionHeader(@"基础设置"), basics, WXUISectionHeader(@"会员福利"),
+        benefits, WXUICardWithContent(hint, WXUIAccentSurface(), 14), save], UILayoutConstraintAxisVertical, 12);
     if (self.deleteLevel) {
         UIButton *delete = [UIButton buttonWithType:UIButtonTypeSystem];
         [delete setTitle:@"删除此等级" forState:UIControlStateNormal];
@@ -892,13 +905,9 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     return label;
 }
 - (UITextField *)field:(NSString *)text label:(NSString *)label {
-    UITextField *field = [UITextField new];
+    UITextField *field = [WXMemberUI styledTextFieldWithPlaceholder:@""];
     field.text = text;
     field.accessibilityLabel = label;
-    field.borderStyle = UITextBorderStyleRoundedRect;
-    field.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    field.adjustsFontForContentSizeCategory = YES;
-    [field.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     return field;
 }
 - (UITextView *)text:(NSString *)text label:(NSString *)label {
@@ -907,11 +916,10 @@ static UIImage *WXSettingsRowIcon(NSString *symbol, UIColor *tint);
     view.accessibilityLabel = label;
     view.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     view.adjustsFontForContentSizeCategory = YES;
-    view.layer.cornerRadius = 12;
-    view.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
-    view.layer.borderColor = UIColor.separatorColor.CGColor;
-    view.backgroundColor = WXUISurface();
-    view.textContainerInset = UIEdgeInsetsMake(12, 10, 12, 10);
+    view.layer.cornerCurve = kCACornerCurveContinuous;
+    view.layer.cornerRadius = 14;
+    view.backgroundColor = WXUISecondarySurface();
+    view.textContainerInset = UIEdgeInsetsMake(12, 12, 12, 12);
     [view.heightAnchor constraintEqualToConstant:112].active = YES;
     return view;
 }
@@ -995,60 +1003,120 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 #pragma mark - 客户列表自布局 Cell
 
 @interface WXCustomerRowCell : UITableViewCell
-@property (nonatomic, strong) UIView *tierBar;
+@property (nonatomic, strong) UILabel *avatarLabel;
 @property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong) UILabel *tierLabel;
+@property (nonatomic, strong) UIView *tierPill;
 @property (nonatomic, strong) UILabel *detailLabel;
 @property (nonatomic, strong) UIStackView *accounts;
+@property (nonatomic, strong) WXUIBentoGridCard *metricsCard;
+@property (nonatomic, strong) WXUIBentoMetricView *metersMetric;
+@property (nonatomic, strong) WXUIBentoMetricView *pointsMetric;
+@property (nonatomic, strong) WXUIBentoMetricView *freightMetric;
 @property (nonatomic, strong) UIButton *manageButton;
+- (void)configureName:(NSString *)name level:(NSString *)level detail:(NSString *)detail tierColor:(UIColor *)tierColor
+               meters:(NSInteger)meters points:(NSInteger)points freight:(NSString *)freight;
 @end
 
 @implementation WXCustomerRowCell
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if (self = [super initWithStyle:style reuseIdentifier:reuseIdentifier]) {
-        _tierBar = [UIView new];
-        _tierBar.translatesAutoresizingMaskIntoConstraints = NO;
-        _tierBar.layer.cornerRadius = 2.0;
-        [self.contentView addSubview:_tierBar];
+        self.backgroundColor = WXUISurface();
+        _avatarLabel = [UILabel new];
+        _avatarLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _avatarLabel.font = WXUIFont(16.0, UIFontWeightBold);
+        _avatarLabel.textAlignment = NSTextAlignmentCenter;
+        _avatarLabel.layer.cornerRadius = 20.0;
+        _avatarLabel.clipsToBounds = YES;
+        [_avatarLabel.widthAnchor constraintEqualToConstant:40.0].active = YES;
+        [_avatarLabel.heightAnchor constraintEqualToConstant:40.0].active = YES;
 
         _nameLabel = [UILabel new];
-        _nameLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        _nameLabel.font = WXUIFont(17.0, UIFontWeightSemibold);
         _nameLabel.adjustsFontForContentSizeCategory = YES;
         _nameLabel.textColor = [UIColor labelColor];
         _nameLabel.numberOfLines = 0;
+        [_nameLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+        UILabel *tLbl = nil;
+        _tierPill = WXUIStatusPill(@"会员", nil, WXUIHonor(), [WXUIHonor() colorWithAlphaComponent:0.14], &tLbl, NULL);
+        _tierLabel = tLbl;
+
+        UIStackView *titleRow = WXUIStack(@[_nameLabel, _tierPill], UILayoutConstraintAxisHorizontal, 8.0);
+        titleRow.alignment = UIStackViewAlignmentCenter;
 
         _detailLabel = [UILabel new];
-        _detailLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        _detailLabel.font = WXUIFont(13.0, UIFontWeightRegular);
         _detailLabel.adjustsFontForContentSizeCategory = YES;
         _detailLabel.textColor = [UIColor secondaryLabelColor];
         _detailLabel.numberOfLines = 0;
 
+        UIStackView *nameCol = WXUIStack(@[titleRow, _detailLabel], UILayoutConstraintAxisVertical, 4.0);
+        UIStackView *topRow = WXUIStack(@[_avatarLabel, nameCol], UILayoutConstraintAxisHorizontal, 12.0);
+        topRow.alignment = UIStackViewAlignmentCenter;
+
+        _metersMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"累计采购" symbol:@"shippingbox.fill" tint:WXUIAccent()];
+        _pointsMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"可用积分" symbol:@"star.fill" tint:WXUIAccent()];
+        _freightMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"运费补贴" symbol:@"truck.box.fill" tint:WXUIAccent()];
+        _metricsCard = [[WXUIBentoGridCard alloc] initWithMetrics:@[_metersMetric, _pointsMetric, _freightMetric] title:nil];
+        _metricsCard.embedded = YES;
+
         _accounts = WXUIStack(@[], UILayoutConstraintAxisHorizontal, 6);
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _detailLabel, _accounts]];
+        _accounts.hidden = YES;
+
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, _metricsCard]];
         stack.translatesAutoresizingMaskIntoConstraints = NO;
         stack.axis = UILayoutConstraintAxisVertical;
-        stack.spacing = 6;
+        stack.spacing = 4;
         [self.contentView addSubview:stack];
 
         _manageButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        _manageButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        _manageButton.titleLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
         _manageButton.titleLabel.adjustsFontForContentSizeCategory = YES;
-        _manageButton.frame = CGRectMake(0, 0, 48, 44);
+        _manageButton.tintColor = WXUIAccent();
+        _manageButton.backgroundColor = WXUIAccentSurface();
+        _manageButton.layer.cornerCurve = kCACornerCurveContinuous;
+        _manageButton.layer.cornerRadius = 14.0;
+        _manageButton.frame = CGRectMake(0, 0, 52, 44);
         [_manageButton setTitle:@"管理" forState:UIControlStateNormal];
 
         [NSLayoutConstraint activateConstraints:@[
-            [_tierBar.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:10],
-            [_tierBar.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10],
-            [_tierBar.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-10],
-            [_tierBar.widthAnchor constraintEqualToConstant:4],
-
-            [stack.leadingAnchor constraintEqualToAnchor:_tierBar.trailingAnchor constant:10],
+            [stack.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
             [stack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
-            [stack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:12],
-            [stack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-12],
+            [stack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
+            [stack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8],
         ]];
     }
     return self;
+}
+
+- (void)configureName:(NSString *)name level:(NSString *)level detail:(NSString *)detail tierColor:(UIColor *)tierColor
+               meters:(NSInteger)meters points:(NSInteger)points freight:(NSString *)freight {
+    self.avatarLabel.text = name.length > 0 ? [name substringToIndex:1] : @"会";
+    self.avatarLabel.textColor = WXUIAccent();
+    self.avatarLabel.backgroundColor = WXUIAccentSurface();
+    self.nameLabel.text = name;
+    self.tierLabel.text = level ?: @"普通会员";
+    UIColor *tc = tierColor ?: WXUIAccent();
+    self.tierLabel.textColor = tc;
+    self.tierPill.backgroundColor = [tc colorWithAlphaComponent:0.14];
+    self.detailLabel.text = detail;
+
+    static NSNumberFormatter *fmt;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fmt = [NSNumberFormatter new];
+        fmt.numberStyle = NSNumberFormatterDecimalStyle;
+    });
+    [self.metersMetric setValue:[fmt stringFromNumber:@(meters)] ?: @"0" unit:@"米" accentColor:UIColor.labelColor fontSize:18.0];
+    [self.pointsMetric setValue:[fmt stringFromNumber:@(points)] ?: @"0" unit:@"分" accentColor:UIColor.labelColor fontSize:18.0];
+    if ([freight hasSuffix:@" 元"]) {
+        NSString *num = [freight substringToIndex:freight.length - 2];
+        [self.freightMetric setValue:num unit:@"元" accentColor:UIColor.labelColor fontSize:18.0];
+    } else {
+        [self.freightMetric setValue:(freight ?: @"—") unit:@"" accentColor:UIColor.secondaryLabelColor fontSize:15.0];
+    }
 }
 
 @end
@@ -1091,6 +1159,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ScopeCell"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ScopeCell"];
+    WXUIStyleCell(cell);
     NSDictionary *action = kWXProtectedActions[indexPath.row];
     NSString *key = action[@"key"];
     BOOL on = [self.cfg.protectedActions[key] boolValue];
@@ -1187,6 +1256,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    WXUIStyleCell(cell);
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     UITextField *field = nil;
     if (indexPath.section == 0) {
@@ -1198,6 +1268,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         cell.detailTextLabel.text = self.backupEnabled ? @"已生成，保存时请抄写留存" : @"开启后生成 12 位一次性备用码";
         cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
         UISwitch *sw = [UISwitch new];
+        sw.onTintColor = WXUIAccent();
         sw.on = self.backupEnabled;
         [sw addTarget:self action:@selector(toggleBackup:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = sw;
@@ -1206,7 +1277,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.textLabel.text = self.generatedBackupCode;
         cell.textLabel.font = [UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
-        cell.textLabel.textColor = [UIColor systemBlueColor];
+        cell.textLabel.textColor = WXUIAccent();
         cell.detailTextLabel.text = @"点击可复制备用码，请务必妥善抄写保存";
         cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
         return cell;
@@ -1373,23 +1444,25 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 - (void)refreshOverview {
     NSDictionary *overview = [WXFreightStore.shared overviewAt:NSDate.date];
-    NSString *(^money)(NSString *) = ^NSString *(NSString *key) {
-        return overview ? [@"¥" stringByAppendingString:[WXFreightStore amountFromCents:[overview[key] integerValue]]] : @"—";
+    NSString *(^numStr)(NSString *) = ^NSString *(NSString *key) {
+        return overview ? [WXFreightStore amountFromCents:[overview[key] integerValue]] : @"—";
     };
+    WXUIBentoMetricView *balanceHero = [[WXUIBentoMetricView alloc] initWithTitle:@"运费补贴总余额" symbol:@"truck.box.fill" tint:WXUIAccent()];
+    [balanceHero setValue:numStr(@"balance") unit:(overview ? @"元" : @"") accentColor:UIColor.labelColor fontSize:30.0];
     UIView *hero = WXUICardWithContent(WXUIStack(@[
-        WXUILabel(@"运费补贴总余额", UIFontTextStyleHeadline, UIColor.whiteColor),
-        WXUILabel(overview ? money(@"balance") : @"暂无法读取", UIFontTextStyleLargeTitle, UIColor.whiteColor),
+        balanceHero,
         WXUILabel(overview ? [NSString stringWithFormat:@"%@ 位客户有余额", overview[@"customers"]] : @"稍后返回重试",
-            UIFontTextStyleFootnote, UIColor.whiteColor)
-    ], UILayoutConstraintAxisVertical, 6), WXUIDeepGreen(), 16);
-    BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
-    UIStackView *totals = WXUIStack(@[WXUIStat(@"本月发放", money(@"granted"), @"plus.circle"),
-        WXUIStat(@"本月扣除", money(@"used"), @"minus.circle"),
-        WXUIStat(@"本月过期", money(@"expired"), @"hourglass")],
-        large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal, 8);
-    totals.distribution = large ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
-    WXUISetTableHeader(self.tableView, WXUIStack(@[hero, WXUICardWithContent(totals, nil, 12)],
-        UILayoutConstraintAxisVertical, 8));
+            UIFontTextStyleFootnote, UIColor.secondaryLabelColor)
+    ], UILayoutConstraintAxisVertical, 8), nil, 16);
+
+    WXUIBentoMetricView *grantedM = [[WXUIBentoMetricView alloc] initWithTitle:@"本月发放" symbol:@"plus.circle.fill" tint:WXUIAccent()];
+    WXUIBentoMetricView *usedM    = [[WXUIBentoMetricView alloc] initWithTitle:@"本月扣除" symbol:@"minus.circle.fill" tint:WXUIAccent()];
+    WXUIBentoMetricView *expiredM = [[WXUIBentoMetricView alloc] initWithTitle:@"本月过期" symbol:@"hourglass" tint:WXUIHonor()];
+    [grantedM setValue:numStr(@"granted") unit:(overview ? @"元" : @"") accentColor:UIColor.labelColor];
+    [usedM    setValue:numStr(@"used")    unit:(overview ? @"元" : @"") accentColor:UIColor.labelColor];
+    [expiredM setValue:numStr(@"expired") unit:(overview ? @"元" : @"") accentColor:UIColor.labelColor];
+    WXUIBentoGridCard *totalsCard = [[WXUIBentoGridCard alloc] initWithMetrics:@[grantedM, usedM, expiredM] title:nil];
+    WXUISetTableHeader(self.tableView, WXUIStack(@[hero, totalsCard], UILayoutConstraintAxisVertical, 12));
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 2; }
@@ -1533,6 +1606,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
 @implementation WXCommandGuideVC
 
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    WXUIStylePage(self);
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.groups.count; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.groups[section].count; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -1542,6 +1620,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"command"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"command"];
+    WXUIStyleCell(cell);
     NSArray *row = self.groups[path.section][path.row];
     cell.textLabel.text = row[0];
     cell.detailTextLabel.text = row[1];
@@ -1643,103 +1722,69 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         BOOL pwdSet = [WXAppLock shared].isPasswordSet;
 
         UIView *healthCard = [UIView new];
-        healthCard.backgroundColor = [UIColor colorWithRed:0.08 green:0.26 blue:0.22 alpha:1.0];
-        healthCard.layer.cornerRadius = 18;
+        WXUIStyleCard(healthCard, nil);
         healthCard.clipsToBounds = YES;
 
-        UILabel *idLbl = [UILabel new];
-        idLbl.text = identity;
-        idLbl.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
-        idLbl.textColor = [UIColor whiteColor];
-        idLbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        UIImageView *appIcon = [[UIImageView alloc] initWithImage:WXUISymbol(@"crown.fill", 22.0, UIImageSymbolWeightSemibold)];
+        appIcon.tintColor = WXUIAccent();
+        appIcon.backgroundColor = WXUIAccentSurface();
+        appIcon.contentMode = UIViewContentModeCenter;
+        appIcon.layer.cornerCurve = kCACornerCurveContinuous;
+        appIcon.layer.cornerRadius = 15.0;
+        [appIcon.widthAnchor constraintEqualToConstant:48.0].active = YES;
+        [appIcon.heightAnchor constraintEqualToConstant:48.0].active = YES;
 
-        UIView *stPill = [UIView new];
-        stPill.translatesAutoresizingMaskIntoConstraints = NO;
-        stPill.backgroundColor = healthy
-            ? [UIColor colorWithRed:0.20 green:0.78 blue:0.50 alpha:0.24]
-            : [UIColor colorWithRed:0.95 green:0.65 blue:0.20 alpha:0.26];
-        stPill.layer.cornerRadius = 11;
-        UILabel *stLbl = [UILabel new];
-        stLbl.translatesAutoresizingMaskIntoConstraints = NO;
-        stLbl.text = statusTxt;
-        stLbl.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
-        stLbl.textColor = healthy
-            ? [UIColor colorWithRed:0.62 green:0.96 blue:0.78 alpha:1.0]
-            : [UIColor colorWithRed:1.0 green:0.86 blue:0.56 alpha:1.0];
-        [stPill addSubview:stLbl];
-        [NSLayoutConstraint activateConstraints:@[
-            [stLbl.leadingAnchor constraintEqualToAnchor:stPill.leadingAnchor constant:9],
-            [stLbl.trailingAnchor constraintEqualToAnchor:stPill.trailingAnchor constant:-9],
-            [stLbl.topAnchor constraintEqualToAnchor:stPill.topAnchor constant:4],
-            [stLbl.bottomAnchor constraintEqualToAnchor:stPill.bottomAnchor constant:-4],
-        ]];
-        [stPill setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [stPill setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        UILabel *pluginTitleLbl = WXUILabel(@"微信会员管理插件", UIFontTextStyleHeadline, UIColor.labelColor);
+        pluginTitleLbl.font = WXUIFont(17.0, UIFontWeightBold);
+        UILabel *versionLbl = WXUILabel([NSString stringWithFormat:@"版本 v%@ · %@", kWXPluginVersion, identity],
+            UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
+        versionLbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        UIStackView *titleCol = WXUIStack(@[pluginTitleLbl, versionLbl], UILayoutConstraintAxisVertical, 2.0);
+        [titleCol setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
-        UIStackView *topBar = [[UIStackView alloc] initWithArrangedSubviews:@[idLbl, stPill]];
+        UIColor *stColor = healthy ? WXUIAccent() : WXUIWarningColor();
+        UIColor *stBg = healthy ? WXUIAccentSurface() : [WXUIWarningColor() colorWithAlphaComponent:0.14];
+        UIView *stPill = WXUIStatusPill([statusTxt stringByReplacingOccurrencesOfString:@"● " withString:@""],
+            stColor, stColor, stBg, NULL, NULL);
+
+        UIStackView *topBar = [[UIStackView alloc] initWithArrangedSubviews:@[appIcon, titleCol, stPill]];
         topBar.axis = UILayoutConstraintAxisHorizontal;
         topBar.alignment = UIStackViewAlignmentCenter;
-        topBar.spacing = 8;
+        topBar.spacing = 12;
 
-        UIView *(^makeCol)(NSString *, NSString *, NSString *) = ^UIView *(NSString *val, NSString *sub, NSString *cap) {
-            UIStackView *col = [UIStackView new];
-            col.axis = UILayoutConstraintAxisVertical;
-            col.alignment = UIStackViewAlignmentLeading;
-            col.spacing = 2;
-            UILabel *vl = [UILabel new];
-            vl.text = val;
-            vl.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightBold];
-            vl.textColor = [UIColor whiteColor];
-            vl.adjustsFontSizeToFitWidth = YES;
-            vl.minimumScaleFactor = 0.78;
-            UILabel *sl = [UILabel new];
-            sl.text = sub;
-            sl.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
-            sl.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
-            sl.adjustsFontSizeToFitWidth = YES;
-            sl.minimumScaleFactor = 0.78;
-            UILabel *cl = [UILabel new];
-            cl.text = cap;
-            cl.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
-            cl.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.58];
-            [col addArrangedSubview:vl];
-            [col addArrangedSubview:sl];
-            [col addArrangedSubview:cl];
-            return col;
-        };
-        UIStackView *cols = [[UIStackView alloc] initWithArrangedSubviews:@[
-            makeCol(sMin, sHr, @"自动同步"),
-            makeCol(pending == 0 ? @"全部已传" : [NSString stringWithFormat:@"待传 %lu 条", (unsigned long)pending],
-                    sync.hasRepKey ? @"双向同步已启用" : @"请在数据与安全配置", @"同步状态"),
-            makeCol(pwdSet ? @"已开启 🔒" : @"未设置",
-                    pwdSet ? @"敏感操作受保护" : @"建议在数据与安全开启", @"管理密码")
-        ]];
-        cols.axis = UILayoutConstraintAxisHorizontal;
-        cols.distribution = UIStackViewDistributionFillEqually;
-        cols.spacing = 8;
+        WXUIBentoMetricView *autoCol = [[WXUIBentoMetricView alloc] initWithTitle:@"自动同步" symbol:@"arrow.triangle.2.circlepath" tint:WXUIAccent()];
+        [autoCol setValue:sMin unit:@"" accentColor:UIColor.labelColor fontSize:15.0];
+        WXUIBentoMetricView *syncCol = [[WXUIBentoMetricView alloc] initWithTitle:sHr symbol:@"icloud.and.arrow.up" tint:WXUIAccent()];
+        [syncCol setValue:(pending == 0 ? @"全部已传" : [NSString stringWithFormat:@"待传 %lu 条", (unsigned long)pending])
+                     unit:@"" accentColor:UIColor.labelColor fontSize:15.0];
+        WXUIBentoMetricView *pwdCol = [[WXUIBentoMetricView alloc] initWithTitle:@"管理密码" symbol:@"lock.shield.fill" tint:WXUIAccent()];
+        [pwdCol setValue:(pwdSet ? @"已开启" : @"未设置") unit:@"" accentColor:UIColor.labelColor fontSize:15.0];
+        WXUIBentoGridCard *colsCard = [[WXUIBentoGridCard alloc] initWithMetrics:@[autoCol, syncCol, pwdCol] title:nil];
+        colsCard.embedded = YES;
 
         UIView *sep = [UIView new];
-        sep.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.15];
-        [sep.heightAnchor constraintEqualToConstant:0.6].active = YES;
+        sep.backgroundColor = WXUISeparator();
+        [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
 
         UILabel *ruleSummary = [UILabel new];
         ruleSummary.text = [NSString stringWithFormat:@"指令前缀 %@ · 下单通知%@ · 支持多手机云端双向汇总",
             cfg.prefix.length ? cfg.prefix : @"#",
             cfg.autoFillNotice ? @"自动回填" : @"手动复制"];
-        ruleSummary.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
-        ruleSummary.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.82];
+        ruleSummary.font = WXUIFont(12.5, UIFontWeightRegular);
+        ruleSummary.adjustsFontForContentSizeCategory = YES;
+        ruleSummary.textColor = UIColor.secondaryLabelColor;
         ruleSummary.numberOfLines = 0;
 
-        UIStackView *cardStack = [[UIStackView alloc] initWithArrangedSubviews:@[topBar, cols, sep, ruleSummary]];
+        UIStackView *cardStack = [[UIStackView alloc] initWithArrangedSubviews:@[topBar, colsCard, sep, ruleSummary]];
         cardStack.translatesAutoresizingMaskIntoConstraints = NO;
         cardStack.axis = UILayoutConstraintAxisVertical;
-        cardStack.spacing = 11;
+        cardStack.spacing = 10;
         [healthCard addSubview:cardStack];
         [NSLayoutConstraint activateConstraints:@[
-            [cardStack.topAnchor constraintEqualToAnchor:healthCard.topAnchor constant:14],
+            [cardStack.topAnchor constraintEqualToAnchor:healthCard.topAnchor constant:16],
             [cardStack.leadingAnchor constraintEqualToAnchor:healthCard.leadingAnchor constant:16],
             [cardStack.trailingAnchor constraintEqualToAnchor:healthCard.trailingAnchor constant:-16],
-            [cardStack.bottomAnchor constraintEqualToAnchor:healthCard.bottomAnchor constant:-14],
+            [cardStack.bottomAnchor constraintEqualToAnchor:healthCard.bottomAnchor constant:-16],
         ]];
 
         hub.customHeaderView = healthCard;
@@ -1976,28 +2021,30 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     NSDictionary *month = [WXPointsStore.sharedStore ledgerSummaryForMonth:NSDate.date];
     NSUInteger balances = 0;
     for (NSNumber *amount in self.listFreightBalances.allValues) if (amount.integerValue > 0) balances++;
-    UILabel *title = WXUILabel(@"全部客户", UIFontTextStyleSubheadline, UIColor.whiteColor);
-    UILabel *value = WXUILabel([NSString stringWithFormat:@"%lu 人", (unsigned long)count],
-        UIFontTextStyleLargeTitle, UIColor.whiteColor);
-    UILabel *detail = WXUILabel([NSString stringWithFormat:@"本月有采购 %@ 人 · 有运费余额 %@",
-        month[@"monthlyActiveCustomers"] ?: @0,
-        self.listFreightBalances ? [NSString stringWithFormat:@"%lu 人", (unsigned long)balances] : @"暂不可读"],
-        UIFontTextStyleFootnote, [UIColor.whiteColor colorWithAlphaComponent:0.84]);
-    WXUISetTableHeader(self.tableView, WXUICardWithContent(
-        WXUIStack(@[title, value, detail], UILayoutConstraintAxisVertical, 4), WXUIDeepGreen(), 14));
+
+    WXUIBentoMetricView *totalM = [[WXUIBentoMetricView alloc] initWithTitle:@"全部客户" symbol:@"person.2.fill" tint:WXUIAccent()];
+    WXUIBentoMetricView *monthM = [[WXUIBentoMetricView alloc] initWithTitle:@"本月活跃" symbol:@"cart.fill" tint:WXUIAccent()];
+    WXUIBentoMetricView *freightM = [[WXUIBentoMetricView alloc] initWithTitle:@"有运费余额" symbol:@"truck.box.fill" tint:WXUIAccent()];
+    [totalM setValue:[NSString stringWithFormat:@"%lu", (unsigned long)count] unit:@"人" accentColor:UIColor.labelColor];
+    [monthM setValue:[NSString stringWithFormat:@"%@", month[@"monthlyActiveCustomers"] ?: @0] unit:@"人" accentColor:UIColor.labelColor];
+    [freightM setValue:(self.listFreightBalances ? [NSString stringWithFormat:@"%lu", (unsigned long)balances] : @"—")
+                unit:(self.listFreightBalances ? @"人" : @"") accentColor:UIColor.labelColor];
+    WXUIBentoGridCard *card = [[WXUIBentoGridCard alloc] initWithMetrics:@[totalM, monthM, freightM] title:nil];
+    WXUISetTableHeader(self.tableView, card);
 }
 
 - (void)updateLevelOverview {
     NSArray *levels = self.cfg.levels;
     NSInteger highest = 0;
     for (NSDictionary *level in levels) highest = MAX(highest, [level[@"min"] integerValue]);
-    UILabel *title = WXUILabel(@"会员等级体系", UIFontTextStyleTitle3, UIColor.whiteColor);
-    UILabel *summary = WXUILabel([NSString stringWithFormat:@"%lu 个等级 · 最高门槛 %ld 米",
-        (unsigned long)levels.count, (long)highest], UIFontTextStyleSubheadline,
-        [UIColor.whiteColor colorWithAlphaComponent:0.84]);
-    UILabel *rule = WXUILabel(@"按累计采购米数判级", UIFontTextStyleCaption1, UIColor.whiteColor);
-    WXUISetTableHeader(self.tableView, WXUICardWithContent(
-        WXUIStack(@[title, summary, rule], UILayoutConstraintAxisVertical, 6), WXUIDeepGreen(), 14));
+    WXUIBentoMetricView *countM = [[WXUIBentoMetricView alloc] initWithTitle:@"会员等级体系" symbol:@"crown.fill" tint:WXUIHonor()];
+    WXUIBentoMetricView *highM  = [[WXUIBentoMetricView alloc] initWithTitle:@"最高门槛" symbol:@"arrow.up.right.circle.fill" tint:WXUIAccent()];
+    [countM setValue:[NSString stringWithFormat:@"%lu", (unsigned long)levels.count] unit:@"档" accentColor:UIColor.labelColor];
+    [highM  setValue:[NSNumberFormatter localizedStringFromNumber:@(highest) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0"
+                unit:@"米" accentColor:UIColor.labelColor];
+    WXUIBentoGridCard *card = [[WXUIBentoGridCard alloc] initWithMetrics:@[countM, highM] title:nil];
+    [card setFooterView:WXUILabel(@"按累计采购米数自动判级", UIFontTextStyleFootnote, UIColor.secondaryLabelColor)];
+    WXUISetTableHeader(self.tableView, card);
 }
 
 - (NSArray<NSString *> *)customerList {
@@ -2276,27 +2323,29 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 48)];
     v.backgroundColor = [UIColor clearColor];
 
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(16, 4, MAX(100, w - 32), 40)];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(20, 4, MAX(100, w - 40), 42)];
     card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    card.backgroundColor = [UIColor tertiarySystemBackgroundColor];
-    card.layer.cornerRadius = 10;
+    card.backgroundColor = WXUISurface();
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.cornerRadius = 14;
+    [WXMemberUI applyHairlineBorderToLayer:card.layer traitCollection:self.traitCollection];
     [v addSubview:card];
 
     NSString *title = (section >= 0 && section < (NSInteger)self.displayOrder.count)
         ? self.displayOrder[section] : @"";
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(14, 0, MAX(60, card.bounds.size.width - 48), 40)];
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, MAX(60, card.bounds.size.width - 52), 42)];
     label.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     label.text = title;
-    label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    label.font = WXUIFont(15.0, UIFontWeightSemibold);
     label.textColor = [UIColor labelColor];
     [card addSubview:label];
 
     UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold];
     UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:sym]];
     chevron.tag = 9201;
-    chevron.tintColor = [UIColor secondaryLabelColor];
+    chevron.tintColor = WXUIAccent();
     chevron.contentMode = UIViewContentModeScaleAspectFit;
-    chevron.frame = CGRectMake(card.bounds.size.width - 28, 13, 14, 14);
+    chevron.frame = CGRectMake(card.bounds.size.width - 30, 14, 14, 14);
     chevron.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     chevron.transform = [self isCollapsed:section] ? CGAffineTransformIdentity : CGAffineTransformMakeRotation((CGFloat)M_PI_2);
     [card addSubview:chevron];
@@ -2340,6 +2389,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                       reuseIdentifier:@"cell"];
     }
+    WXUIStyleCell(cell);
     cell.textLabel.text = @"";
     cell.detailTextLabel.text = @"";
     cell.imageView.image = nil;
@@ -2812,11 +2862,11 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         }
     }
     else if (sec == 8) {
-        // 客户管理：使用纯 Auto Layout Cell，避免旧 Subtitle Cell 与竖条约束冲突导致行高坍塌
         WXCustomerRowCell *cCell = [tableView dequeueReusableCellWithIdentifier:@"CustomerRowCell"];
         if (!cCell) {
             cCell = [[WXCustomerRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"CustomerRowCell"];
         }
+        cCell.backgroundColor = WXUISurface();
         NSString *wxid = [self customerList][row];
         WXPointsStore *store = [WXPointsStore sharedStore];
         NSString *name = [store aliasForWxid:wxid];
@@ -2824,21 +2874,12 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         NSInteger meters = [store metersForWxid:wxid];
         NSInteger points = [store pointsForWxid:wxid];
         NSString *levelName = [self.cfg levelForMeters:meters][@"name"] ?: @"普通会员";
-
-        cCell.tierBar.backgroundColor = WXTierColorForLevelName(levelName);
-        cCell.nameLabel.text = name;
         NSString *tagText = tags.count > 0 ? [tags componentsJoinedByString:@" / "] : @"无标签";
-        cCell.detailLabel.text = [NSString stringWithFormat:@"%@ · %@", levelName, tagText];
         NSString *freight = self.listFreightBalances
             ? [NSString stringWithFormat:@"%@ 元", [WXFreightStore amountFromCents:[self.listFreightBalances[wxid] integerValue]]]
             : @"暂不可读";
-        for (UIView *metric in cCell.accounts.arrangedSubviews) [metric removeFromSuperview];
-        BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(cCell.traitCollection.preferredContentSizeCategory);
-        cCell.accounts.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-        cCell.accounts.distribution = largeText ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
-        [cCell.accounts addArrangedSubview:WXUIStat(@"累计采购", [NSString stringWithFormat:@"%ld 米", (long)meters], @"shippingbox")];
-        [cCell.accounts addArrangedSubview:WXUIStat(@"可用积分", [NSString stringWithFormat:@"%ld 分", (long)points], @"cylinder")];
-        [cCell.accounts addArrangedSubview:WXUIStat(@"运费补贴", freight, @"truck.box")];
+        [cCell configureName:name level:levelName detail:tagText tierColor:WXTierColorForLevelName(levelName)
+                      meters:meters points:points freight:freight];
         if (self.customersOnly) {
             cCell.manageButton.accessibilityLabel = [NSString stringWithFormat:@"管理%@", name];
             cCell.manageButton.tag = row;

@@ -26,14 +26,20 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 - (instancetype)initWithFrame:(CGRect)f {
     if (self = [super initWithFrame:f]) {
         self.backgroundColor = [WXRepTheme cardAlt];
+        self.layer.cornerCurve = kCACornerCurveContinuous;
         self.layer.cornerRadius = [WXRepTheme smallRadius];
         _bar = [UIView new];
         _bar.layer.cornerRadius = 1.5;
         [self addSubview:_bar];
         _valueL = [WXRepTheme label:@""
-                               font:[UIFont systemFontOfSize:24 weight:UIFontWeightBold]
+                               font:[UIFont monospacedDigitSystemFontOfSize:24 weight:UIFontWeightBold]
                               color:[WXRepTheme ink]];
         _valueL.textAlignment = NSTextAlignmentCenter;
+        _valueL.numberOfLines = 1;
+        _valueL.adjustsFontSizeToFitWidth = YES;
+        _valueL.minimumScaleFactor = 0.55;
+        _valueL.allowsDefaultTighteningForTruncation = YES;
+        _valueL.lineBreakMode = NSLineBreakByClipping;
         [self addSubview:_valueL];
         _titleL = [WXRepTheme label:@"" font:[WXRepTheme f11] color:[WXRepTheme ink3]];
         _titleL.textAlignment = NSTextAlignmentCenter;
@@ -68,6 +74,7 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 - (instancetype)initWithFrame:(CGRect)f {
     if (self = [super initWithFrame:f]) {
         self.backgroundColor = [WXRepTheme card];
+        self.layer.cornerCurve = kCACornerCurveContinuous;
         self.layer.cornerRadius = [WXRepTheme smallRadius];
         self.layer.shadowColor = WXRGB(30, 40, 60, 1.0).CGColor;
         self.layer.shadowOpacity = 0.06;
@@ -77,8 +84,13 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
         _bar.layer.cornerRadius = 2;
         [self addSubview:_bar];
         _valueL = [WXRepTheme label:@""
-                               font:[UIFont systemFontOfSize:28 weight:UIFontWeightBold]
+                               font:[UIFont monospacedDigitSystemFontOfSize:28 weight:UIFontWeightBold]
                               color:[WXRepTheme ink]];
+        _valueL.numberOfLines = 1;
+        _valueL.adjustsFontSizeToFitWidth = YES;
+        _valueL.minimumScaleFactor = 0.55;
+        _valueL.allowsDefaultTighteningForTruncation = YES;
+        _valueL.lineBreakMode = NSLineBreakByClipping;
         [self addSubview:_valueL];
         _titleL = [WXRepTheme label:@"" font:[WXRepTheme f12] color:[WXRepTheme ink3]];
         [self addSubview:_titleL];
@@ -104,14 +116,14 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 // v1.4.1 视觉回退：恢复 v1.3.0 橙红体系（用户真机反馈青绿版不如上一版好看）
 + (UIColor *)pageBg      { return WXUIBackground(); }
 + (UIColor *)card        { return WXUISurface(); }
-+ (UIColor *)cardAlt     { return UIColor.tertiarySystemGroupedBackgroundColor; }
++ (UIColor *)cardAlt     { return WXUISecondarySurface(); }
 + (UIColor *)ink         { return UIColor.labelColor; }
 + (UIColor *)ink2        { return UIColor.secondaryLabelColor; }
 + (UIColor *)ink3        { return UIColor.tertiaryLabelColor; }
-+ (UIColor *)line        { return UIColor.separatorColor; }
++ (UIColor *)line        { return WXUISeparator(); }
 + (UIColor *)accent      { return WXRGB(242, 106, 61, 1.0); }   // 提醒强调色（角标/紧迫提示）
 + (UIColor *)accentDeep  { return WXRGB(224, 78, 42, 1.0); }
-+ (UIColor *)accentSoft  { return WXRGB(255, 240, 233, 1.0); }
++ (UIColor *)accentSoft  { return [WXRGB(242, 106, 61, 1.0) colorWithAlphaComponent:0.14]; }
 + (UIColor *)brand       { return WXUIAccent(); }     // 全局统一品牌墨绿主色
 + (UIColor *)brandDeep   { return WXUIDeepGreen(); }
 + (UIColor *)brandSoft   { return WXUIAccentSurface(); }
@@ -143,14 +155,7 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 }
 
 + (UIColor *)stateSoft:(WXRepState)s {
-    switch (s) {
-        case WXRepStateActive:   return WXRGB(231, 247, 239, 1.0);
-        case WXRepStateNear:     return WXRGB(255, 246, 226, 1.0);
-        case WXRepStateDue:      return WXRGB(255, 238, 230, 1.0);
-        case WXRepStateSleeping: return WXRGB(253, 234, 234, 1.0);
-        case WXRepStateNewVisit: return WXRGB(233, 240, 255, 1.0);
-    }
-    return [self cardAlt];
+    return [[self stateColor:s] colorWithAlphaComponent:0.14];
 }
 
 #pragma mark - 字体层级
@@ -168,9 +173,9 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 #pragma mark - 尺寸
 
 + (CGFloat)pad         { return WXUIPageInset; }
-+ (CGFloat)gap         { return 10.0; }
++ (CGFloat)gap         { return WXUISpacing; }
 + (CGFloat)radius      { return WXUICardRadius; }
-+ (CGFloat)smallRadius { return 10.0; }
++ (CGFloat)smallRadius { return WXUIControlRadius; }
 
 #pragma mark - 组件工厂
 
@@ -287,11 +292,11 @@ static UIColor *WXRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     UIView *v = [[UIView alloc] initWithFrame:f];
     CGFloat cx = f.size.width / 2.0;
     UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(cx - 32, 18, 64, 64)];
-    ring.backgroundColor = WXRGB(231, 247, 239, 1.0);
+    ring.backgroundColor = WXUIAccentSurface();
     ring.layer.cornerRadius = 32;
     [v addSubview:ring];
     UILabel *tick = [self label:@"✓" font:[UIFont systemFontOfSize:30 weight:UIFontWeightSemibold]
-                          color:WXRGB(38, 166, 116, 1.0)];
+                          color:WXUIAccent()];
     tick.textAlignment = NSTextAlignmentCenter;
     tick.frame = CGRectMake(cx - 32, 18, 64, 64);
     [v addSubview:tick];

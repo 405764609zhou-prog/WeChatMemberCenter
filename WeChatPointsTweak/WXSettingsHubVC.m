@@ -75,8 +75,7 @@ static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
         UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(320, self.view.bounds.size.width), 92)];
         UIView *card = [UIView new];
         card.translatesAutoresizingMaskIntoConstraints = NO;
-        card.backgroundColor = accent;
-        card.layer.cornerRadius = 16;
+        WXUIStyleCard(card, accent);
         [wrapper addSubview:card];
 
         UIImageView *iconView = nil;
@@ -179,6 +178,9 @@ static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
     content.imageToTextPadding = 14;
     content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(13, 16, 13, 13);
     cell.contentConfiguration = content;
+    UIBackgroundConfiguration *bg = [UIBackgroundConfiguration listGroupedCellConfiguration];
+    bg.backgroundColor = WXUISurface();
+    cell.backgroundConfiguration = bg;
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }

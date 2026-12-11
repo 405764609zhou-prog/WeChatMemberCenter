@@ -9,6 +9,7 @@
 #import "../WeChatPointsTweak/WXInputHelper.h"
 #import "../WeChatPointsTweak/WXContactHelper.h"
 #import "../WeChatPointsTweak/WXUIHelper.h"
+#import "../WeChatPointsTweak/WXMemberUI.h"
 #import "../WeChatPointsTweak/WXSyncService.h"
 #import "../WeChatPointsTweak/WXAppLock.h"
 #import "../WeChatPointsTweak/WXFreightStore.h"
@@ -214,7 +215,42 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     }
 }
 
+- (void)verifyBentoMetricLayout {
+    [self recordStage:@"Check numeric and unit layout at three widths"];
+    NSArray<NSString *> *values = @[@"100", @"10,000", @"100,000", @"1,000,000", @"10,000,000", @"100,000,000"];
+    NSArray<NSString *> *titles = @[@"会员人数", @"累计采购", @"当前总积分"];
+    NSArray<NSString *> *units = @[@"人", @"米", @"分"];
+    for (NSNumber *width in @[@280, @335, @390]) {
+        NSMutableArray<WXUIBentoMetricView *> *metrics = [NSMutableArray array];
+        for (NSString *title in titles) {
+            [metrics addObject:[[WXUIBentoMetricView alloc] initWithTitle:title symbol:@"chart.bar" tint:nil]];
+        }
+        WXUIBentoGridCard *card = [[WXUIBentoGridCard alloc] initWithMetrics:metrics title:@"累计概览"];
+        card.frame = CGRectMake(0, 0, width.doubleValue, 420);
+        for (NSString *value in values) {
+            for (NSUInteger index = 0; index < metrics.count; index++) {
+                [metrics[index] setValue:value unit:units[index] accentColor:nil];
+            }
+            [card setNeedsLayout];
+            [card layoutIfNeeded];
+            for (NSUInteger index = 0; index < metrics.count; index++) {
+                UILabel *label = metrics[index].valueLabel;
+                NSAttributedString *text = label.attributedText;
+                NSString *display = [text.string stringByReplacingOccurrencesOfString:@"\u00A0" withString:@" "];
+                NSString *expected = [NSString stringWithFormat:@"%@ %@", value, units[index]];
+                CGFloat minimumWidth = text.size.width * (label.adjustsFontSizeToFitWidth ? label.minimumScaleFactor : 1.0);
+                CGFloat availableWidth = CGRectGetWidth(label.bounds);
+                [self check:[display isEqualToString:expected] && label.numberOfLines == 1 &&
+                    availableWidth > 0 && minimumWidth <= availableWidth + 1.0
+                    message:[NSString stringWithFormat:@"Bento metric %@ does not fit at %@pt (needs %.1fpt, has %.1fpt)",
+                        expected, width, minimumWidth, availableWidth]];
+            }
+        }
+    }
+}
+
 - (void)exerciseMemberCenter {
+    [self verifyBentoMetricLayout];
     [self recordStage:@"Ledger, order notices, freight and data fixtures"];
     [self savePreview:@"14-workbench"];
     UIAlertController *query = [WXUIHelper queryResultAlertWithTitle:@"客户积分" message:@"当前积分：100"
@@ -573,6 +609,12 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [home.view layoutIfNeeded];
     [self check:[home.title isEqualToString:@"会员工作台"] && CGRectGetWidth(home.view.bounds) > 0
         message:@"Member home did not lay out"];
+    [self savePreview:@"14-workbench"];
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [self.window layoutIfNeeded];
+    [self savePreview:@"14-workbench-dark"];
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+    [self.window layoutIfNeeded];
     UIControl *followUp = FollowUpControlInView(home.view);
     [self check:followUp && CGRectGetHeight(followUp.bounds) >= 44
         message:@"The follow-up row did not reach the mobile touch target"];

@@ -529,15 +529,15 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
         }]];
     };
     if ([c.valueTier isEqualToString:@"高价值"]) {
-        appendTag(@"⭐ 高价值大客", [UIColor colorWithRed:0.68 green:0.44 blue:0.08 alpha:1]);
+        appendTag(@"⭐ 高价值大客", WXUIHonor());
     }
     if (c.nearUpgradeGap > 0 && c.nearUpgradeTarget.length) {
         appendTag([NSString stringWithFormat:@"🔥 差 %ld 米升%@", (long)c.nearUpgradeGap, c.nearUpgradeTarget],
-                  [UIColor colorWithRed:0.80 green:0.32 blue:0.10 alpha:1]);
+                  WXUIWarningColor());
     }
     if (c.redeemReady) {
         appendTag([NSString stringWithFormat:@"🎁 %ld分够换礼", (long)c.points],
-                  [UIColor colorWithRed:0.08 green:0.44 blue:0.34 alpha:1]);
+                  WXUIAccent());
     }
     if (tagAttr.length > 0) {
         NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
@@ -589,38 +589,47 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (self = [super initWithFrame:frame]) {
-        self.backgroundColor = [[WXRepTheme ink] colorWithAlphaComponent:0.38];
+        self.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.28];
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onMaskTap:)];
         tap.cancelsTouchesInView = NO;
         [self addGestureRecognizer:tap];
 
-        _card = [WXRepTheme cardWithFrame:CGRectZero];
+        _card = [UIView new];
+        _card.layer.cornerCurve = kCACornerCurveContinuous;
+        _card.layer.cornerRadius = WXUICardRadius;
+        _card.clipsToBounds = NO;
+        WXUILiquidGlassView *glassBg = [[WXUILiquidGlassView alloc] initWithCornerRadius:WXUICardRadius circular:NO];
+        glassBg.tag = 8100;
+        glassBg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        glassBg.userInteractionEnabled = NO;
+        [_card addSubview:glassBg];
         [self addSubview:_card];
 
         UIView *grabber = [UIView new];
         grabber.tag = 8101;
-        grabber.backgroundColor = [WXRepTheme line];
-        grabber.layer.cornerRadius = 2;
+        grabber.backgroundColor = WXUISeparator();
+        grabber.layer.cornerRadius = 2.5;
         [_card addSubview:grabber];
 
-        _titleL = [WXRepTheme label:@"今日待跟进" font:[WXRepTheme f20b] color:[WXRepTheme ink]];
+        _titleL = [WXRepTheme label:@"今日待跟进" font:WXUIFont(20.0, UIFontWeightBold) color:[WXRepTheme ink]];
         [_card addSubview:_titleL];
 
-        _subL = [WXRepTheme label:@"按跟进优先级排序" font:[WXRepTheme f12] color:[WXRepTheme ink3]];
+        _subL = [WXRepTheme label:@"按跟进优先级排序" font:WXUIFont(13.0, UIFontWeightRegular) color:[WXRepTheme ink3]];
         [_card addSubview:_subL];
 
         UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
         close.tag = 8102;
         [close setTitle:@"关闭" forState:UIControlStateNormal];
-        close.titleLabel.font = [WXRepTheme f15];
+        close.tintColor = WXUIAccent();
+        close.titleLabel.font = WXUIFont(15.0, UIFontWeightSemibold);
         [close addTarget:self action:@selector(closeAll) forControlEvents:UIControlEventTouchUpInside];
         [_card addSubview:close];
 
         UIButton *allBtn = [UIButton buttonWithType:UIButtonTypeSystem];
         allBtn.tag = 8103;
         [allBtn setTitle:@"全部客户 ›" forState:UIControlStateNormal];
-        allBtn.titleLabel.font = [WXRepTheme f13];
-        allBtn.tintColor = [WXRepTheme accent];
+        allBtn.titleLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
+        allBtn.tintColor = WXUIAccent();
         allBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
         [allBtn addTarget:self action:@selector(openAllCustomers) forControlEvents:UIControlEventTouchUpInside];
         [_card addSubview:allBtn];
@@ -643,16 +652,17 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     CGFloat cardH = MIN(h * 0.72, 620);
     _card.frame = CGRectMake(12, h - cardH - 16, w - 24, cardH);
+    [_card viewWithTag:8100].frame = _card.bounds;
     CGFloat cw = _card.bounds.size.width;
     UIView *grabber = [_card viewWithTag:8101];
     grabber.frame = CGRectMake(cw / 2.0 - 20, 8, 40, 4);
     UIButton *close = (UIButton *)[_card viewWithTag:8102];
-    close.frame = CGRectMake(cw - 66, 14, 54, 34);
+    close.frame = CGRectMake(cw - 66, 10, 54, 44);
     UIButton *allBtn = (UIButton *)[_card viewWithTag:8103];
-    allBtn.frame = CGRectMake(cw - 114, 60, 102, 30);
+    allBtn.frame = CGRectMake(cw - 118, 52, 106, 44);
     _titleL.frame = CGRectMake([WXRepTheme pad], 18, cw - 100, 26);
-    _subL.frame = CGRectMake([WXRepTheme pad], 48, MAX(0, cw - 138), 18);
-    _table.frame = CGRectMake(8, 96, cw - 16, cardH - 104);
+    _subL.frame = CGRectMake([WXRepTheme pad], 48, MAX(0, cw - 142), 18);
+    _table.frame = CGRectMake(8, 98, cw - 16, cardH - 106);
 }
 
 - (void)reload {
@@ -728,7 +738,7 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     WXUIStylePage(self);
-    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    self.view.backgroundColor = WXUIBackground();
     self.title = @"编辑跟进草稿";
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"取消"
         style:UIBarButtonItemStylePlain target:self action:@selector(closeEditor)];
@@ -750,9 +760,11 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
     self.editor.text = self.draft;
     self.editor.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     self.editor.adjustsFontForContentSizeCategory = YES;
-    self.editor.backgroundColor = [UIColor secondarySystemBackgroundColor];
-    self.editor.layer.cornerRadius = 12;
-    self.editor.textContainerInset = UIEdgeInsetsMake(12, 12, 12, 12);
+    self.editor.backgroundColor = WXUISurface();
+    self.editor.layer.cornerCurve = kCACornerCurveContinuous;
+    self.editor.layer.cornerRadius = WXUICardRadius;
+    [WXMemberUI applyHairlineBorderToLayer:self.editor.layer traitCollection:self.traitCollection];
+    self.editor.textContainerInset = UIEdgeInsetsMake(14, 14, 14, 14);
     [self.view addSubview:self.editor];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     self.editorBottom = [self.editor.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16];
@@ -869,9 +881,9 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
         name.isAccessibilityElement = NO;
         UIButton *chatHint = [UIButton buttonWithType:UIButtonTypeSystem];
         [chatHint setTitle:@"去聊天 ›" forState:UIControlStateNormal];
-        chatHint.tintColor = [UIColor colorWithRed:0.08 green:0.32 blue:0.26 alpha:1];
-        chatHint.backgroundColor = [[UIColor systemGreenColor] colorWithAlphaComponent:0.10];
-        chatHint.layer.cornerRadius = 8;
+        chatHint.tintColor = WXUIAccent();
+        chatHint.backgroundColor = WXUIAccentSurface();
+        chatHint.layer.cornerRadius = 10;
         chatHint.contentEdgeInsets = UIEdgeInsetsMake(0, 10, 0, 10);
         chatHint.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
         [chatHint addTarget:self action:@selector(onOpenChat) forControlEvents:UIControlEventTouchUpInside];
@@ -902,10 +914,10 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
 
         UIView *summaryCard = [UIView new];
         summaryCard.tag = 8452;
-        summaryCard.backgroundColor = [WXRepTheme brandSoft];
-        summaryCard.layer.cornerRadius = 12;
-        summaryCard.layer.borderWidth = 0.8;
-        summaryCard.layer.borderColor = [[WXRepTheme brand] colorWithAlphaComponent:0.18].CGColor;
+        summaryCard.backgroundColor = WXUISecondarySurface();
+        summaryCard.layer.cornerCurve = kCACornerCurveContinuous;
+        summaryCard.layer.cornerRadius = 18;
+        [WXMemberUI applyHairlineBorderToLayer:summaryCard.layer traitCollection:self.traitCollection];
         summaryCard.clipsToBounds = YES;
 
         UIStackView *kpiRow = [UIStackView new];
@@ -953,7 +965,7 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
         aiAction.tag = 8454;
         aiAction.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
         aiAction.accessibilityIdentifier = @"follow-up-ai-action";
-        aiAction.tintColor = [UIColor colorWithRed:0.08 green:0.32 blue:0.26 alpha:1];
+        aiAction.tintColor = WXUIAccent();
         aiAction.titleLabel.adjustsFontForContentSizeCategory = YES;
         aiAction.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
         [aiAction addTarget:self action:@selector(onAIAction) forControlEvents:UIControlEventTouchUpInside];
@@ -1011,11 +1023,12 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
         self.draftButtons = draftButtons;
 
         UIButton *done = [WXRepTheme primaryButton:@"记录跟进结果"];
-        [done setTitleColor:[UIColor colorWithWhite:1 alpha:0.75] forState:UIControlStateHighlighted];
+        [done setTitleColor:[UIColor colorWithWhite:1 alpha:0.80] forState:UIControlStateHighlighted];
         done.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
         done.titleLabel.adjustsFontForContentSizeCategory = YES;
-        done.backgroundColor = [UIColor colorWithRed:0.08 green:0.32 blue:0.26 alpha:1];
-        done.layer.cornerRadius = 11;
+        done.backgroundColor = WXUIDeepGreen();
+        done.layer.cornerCurve = kCACornerCurveContinuous;
+        done.layer.cornerRadius = 16;
         done.accessibilityIdentifier = @"follow-up-complete";
         done.tag = 8601;
         [done addTarget:self action:@selector(onFollow) forControlEvents:UIControlEventTouchUpInside];
@@ -1857,10 +1870,10 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
     }
 
     UIView *box = [UIView new];
-    box.backgroundColor = [WXRepTheme card];
-    box.layer.cornerRadius = 14;
-    box.layer.borderWidth = 1;
-    box.layer.borderColor = [WXRepTheme line].CGColor;
+    box.backgroundColor = WXUISurface();
+    box.layer.cornerCurve = kCACornerCurveContinuous;
+    box.layer.cornerRadius = WXUICardRadius;
+    [WXMemberUI applyHairlineBorderToLayer:box.layer traitCollection:self.traitCollection];
 
     UITextView *tv = [UITextView new];
     tv.translatesAutoresizingMaskIntoConstraints = NO;
@@ -3695,24 +3708,18 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if (self = [super initWithFrame:frame]) {
         self.monthOnly = YES;
-        self.backgroundColor = [WXRepTheme brand];
-        self.layer.cornerRadius = 18;
+        WXUIStyleCard(self, nil);
         self.clipsToBounds = YES;
 
         UILabel *titleL = [UILabel new];
         titleL.text = @"复购效果复盘";
-        titleL.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-        titleL.textColor = [UIColor whiteColor];
+        titleL.font = WXUIFont(16.0, UIFontWeightSemibold);
+        titleL.textColor = UIColor.labelColor;
 
-        UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"本月", @"近30天"]];
+        UISegmentedControl *seg = [WXMemberUI styledSegmentedControlWithItems:@[@"本月", @"近30天"]];
         seg.selectedSegmentIndex = 0;
-        seg.selectedSegmentTintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.24];
-        seg.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.18];
-        [seg setTitleTextAttributes:@{NSForegroundColorAttributeName: [[UIColor whiteColor] colorWithAlphaComponent:0.78], NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
-        [seg setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor whiteColor], NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]} forState:UIControlStateSelected];
         [seg addTarget:self action:@selector(onTogglePeriod:) forControlEvents:UIControlEventValueChanged];
-        [seg.widthAnchor constraintEqualToConstant:118].active = YES;
-        [seg.heightAnchor constraintEqualToConstant:26].active = YES;
+        [seg.widthAnchor constraintGreaterThanOrEqualToConstant:124].active = YES;
         self.periodSeg = seg;
 
         UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[titleL, seg]];
@@ -3720,40 +3727,54 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         topRow.alignment = UIStackViewAlignmentCenter;
         topRow.distribution = UIStackViewDistributionEqualSpacing;
 
-        UIStackView *kpiRow = [UIStackView new];
-        kpiRow.axis = UILayoutConstraintAxisHorizontal;
-        kpiRow.distribution = UIStackViewDistributionFillEqually;
-        kpiRow.spacing = 6;
         NSArray<NSString *> *caps = @[@"已跟进", @"7日回单", @"转化率", @"拉回米数"];
         NSMutableArray<UILabel *> *vals = [NSMutableArray array];
+        NSMutableArray<UIView *> *tiles = [NSMutableArray array];
         for (NSInteger i = 0; i < 4; i++) {
+            UIView *tile = [UIView new];
+            WXUIStyleInsetCard(tile);
             UIStackView *col = [UIStackView new];
+            col.translatesAutoresizingMaskIntoConstraints = NO;
             col.axis = UILayoutConstraintAxisVertical;
-            col.alignment = UIStackViewAlignmentCenter;
-            col.spacing = 3;
+            col.alignment = UIStackViewAlignmentLeading;
+            col.spacing = 4;
             UILabel *vl = [UILabel new];
-            vl.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
-            vl.textColor = (i == 3) ? [UIColor colorWithRed:0.62 green:0.95 blue:0.77 alpha:1] : [UIColor whiteColor];
+            vl.font = [UIFont monospacedDigitSystemFontOfSize:20 weight:UIFontWeightBold];
+            vl.textColor = UIColor.labelColor;
+            vl.numberOfLines = 1;
             vl.adjustsFontSizeToFitWidth = YES;
-            vl.minimumScaleFactor = 0.72;
+            vl.minimumScaleFactor = 0.55;
+            vl.lineBreakMode = NSLineBreakByClipping;
             UILabel *cl = [UILabel new];
             cl.text = caps[i];
-            cl.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
-            cl.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.74];
-            [col addArrangedSubview:vl];
+            cl.font = WXUIFont(13.0, UIFontWeightMedium);
+            cl.textColor = UIColor.secondaryLabelColor;
             [col addArrangedSubview:cl];
-            [kpiRow addArrangedSubview:col];
+            [col addArrangedSubview:vl];
+            [tile addSubview:col];
+            [NSLayoutConstraint activateConstraints:@[
+                [col.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:12],
+                [col.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-12],
+                [col.topAnchor constraintEqualToAnchor:tile.topAnchor constant:10],
+                [col.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-10],
+            ]];
+            [tiles addObject:tile];
             [vals addObject:vl];
         }
         self.valueLabels = vals;
+        UIStackView *row1 = WXUIStack(@[tiles[0], tiles[1]], UILayoutConstraintAxisHorizontal, 10.0);
+        row1.distribution = UIStackViewDistributionFillEqually;
+        UIStackView *row2 = WXUIStack(@[tiles[2], tiles[3]], UILayoutConstraintAxisHorizontal, 10.0);
+        row2.distribution = UIStackViewDistributionFillEqually;
+        UIStackView *kpiRow = WXUIStack(@[row1, row2], UILayoutConstraintAxisVertical, 10.0);
 
         UIView *sep = [UIView new];
-        sep.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.15];
-        [sep.heightAnchor constraintEqualToConstant:0.6].active = YES;
+        sep.backgroundColor = WXUISeparator();
+        [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
 
         UILabel *ins = [UILabel new];
-        ins.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
-        ins.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.86];
+        ins.font = WXUIFont(13.0, UIFontWeightRegular);
+        ins.textColor = UIColor.secondaryLabelColor;
         ins.numberOfLines = 0;
         self.insightLabel = ins;
 
@@ -4464,9 +4485,8 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     self.navigationItem.rightBarButtonItem = settingsItem;
 
     self.page = self.initialPage;
-    UISegmentedControl *segment = [[UISegmentedControl alloc] initWithItems:@[@"今日", @"冲级", @"大客", @"全部", @"记录"]];
+    UISegmentedControl *segment = [WXMemberUI styledSegmentedControlWithItems:@[@"今日", @"冲级", @"大客", @"全部", @"记录"]];
     segment.selectedSegmentIndex = self.initialPage;
-    segment.selectedSegmentTintColor = [WXRepTheme card];
     [segment addTarget:self action:@selector(onSegment:) forControlEvents:UIControlEventValueChanged];
     [segment.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     self.segment = segment;

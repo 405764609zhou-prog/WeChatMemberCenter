@@ -56,12 +56,11 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     WXUIStylePage(self);
-    UILabel *scope = WXUILabel(self.scopeText, UIFontTextStyleHeadline, UIColor.whiteColor);
-    NSMutableArray *intro = [NSMutableArray arrayWithObject:scope];
+    NSMutableArray *intro = [NSMutableArray arrayWithObject:WXUILabel(self.scopeText, UIFontTextStyleHeadline, UIColor.labelColor)];
     if (self.balanceText.length) {
-        [intro addObject:WXUILabel(self.balanceText, UIFontTextStyleTitle2, UIColor.whiteColor)];
+        [intro addObject:WXUILabel(self.balanceText, UIFontTextStyleTitle2, WXUIAccent())];
     }
-    UIView *hero = WXUICardWithContent(WXUIStack(intro, UILayoutConstraintAxisVertical, 8), WXUIDeepGreen(), 16);
+    UIView *hero = WXUICardWithContent(WXUIStack(intro, UILayoutConstraintAxisVertical, 6), nil, 16);
 
     self.amount = [self fieldWithLabel:self.batchCount ? @"每位客户操作金额" : @"操作金额"];
     self.amount.accessibilityIdentifier = @"freight-form-amount";
@@ -70,23 +69,23 @@
     [self.amount addTarget:self action:@selector(updatePreview) forControlEvents:UIControlEventEditingChanged];
     self.note = [self fieldWithLabel:@"操作备注"];
     self.note.placeholder = @"选填";
-    UIStackView *fields = WXUIStack(@[
-        WXUILabel(self.batchCount ? @"每位客户金额（元）" : @"操作金额（元）", UIFontTextStyleHeadline, nil),
-        self.amount,
-        WXUILabel(@"操作备注", UIFontTextStyleHeadline, nil),
-        self.note
-    ], UILayoutConstraintAxisVertical, 8);
+    NSMutableArray *fieldItems = [NSMutableArray arrayWithObjects:
+        [WXMemberUI formInputFieldContainerWithTitle:(self.batchCount ? @"每位客户金额（元）" : @"操作金额（元）")
+                                            required:YES field:self.amount],
+        [WXMemberUI formInputFieldContainerWithTitle:@"操作备注" required:NO field:self.note],
+        nil];
     if (self.expiryText.length) {
-        [fields addArrangedSubview:WXUILabel(@"有效期限", UIFontTextStyleHeadline, nil)];
-        [fields addArrangedSubview:WXUILabel(self.expiryText, UIFontTextStyleSubheadline, UIColor.secondaryLabelColor)];
+        [fieldItems addObject:[WXMemberUI formInputFieldContainerWithTitle:@"有效期限" required:NO
+            field:WXUILabel(self.expiryText, UIFontTextStyleSubheadline, UIColor.secondaryLabelColor)]];
     }
-    UIStackView *content = WXUIStack(@[hero, WXUICardWithContent(fields, nil, 14)], UILayoutConstraintAxisVertical, 14);
+    UIStackView *fields = WXUIStack(fieldItems, UILayoutConstraintAxisVertical, 14);
+    UIStackView *content = WXUIStack(@[hero, WXUICardWithContent(fields, nil, 16)], UILayoutConstraintAxisVertical, 14);
     if (self.batchCount) {
         self.estimate = WXUILabel(nil, UIFontTextStyleTitle3, WXUIAccent());
         self.estimate.accessibilityIdentifier = @"freight-batch-estimate";
         UIView *preview = WXUICardWithContent(WXUIStack(@[
-            WXUILabel(@"执行预览", UIFontTextStyleHeadline, nil), self.estimate
-        ], UILayoutConstraintAxisVertical, 6), WXUIAccentSurface(), 14);
+            WXUILabel(@"执行预览", UIFontTextStyleHeadline, UIColor.labelColor), self.estimate
+        ], UILayoutConstraintAxisVertical, 6), WXUIAccentSurface(), 16);
         [content addArrangedSubview:preview];
     }
     UIButton *button = WXUIAction(self.actionTitle, @"checkmark", YES);
@@ -98,12 +97,8 @@
 }
 
 - (UITextField *)fieldWithLabel:(NSString *)label {
-    UITextField *field = [UITextField new];
-    field.borderStyle = UITextBorderStyleRoundedRect;
-    field.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    field.adjustsFontForContentSizeCategory = YES;
+    UITextField *field = [WXMemberUI styledTextFieldWithPlaceholder:@""];
     field.accessibilityLabel = label;
-    [field.heightAnchor constraintGreaterThanOrEqualToConstant:WXUIMinimumTarget].active = YES;
     return field;
 }
 

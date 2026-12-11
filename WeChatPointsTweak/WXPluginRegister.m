@@ -111,19 +111,40 @@ static BOOL gWxPluginRegistered = NO;
         [[UIBarButtonItem alloc] initWithTitle:@"插件" style:UIBarButtonItemStylePlain
                                         target:nil action:nil];
 
-    self.tipLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 120,
-                                                  self.view.bounds.size.width - 48, 120)];
-    self.tipLabel.text = @"正在打开会员工作台…";
+    self.tipLabel = WXUILabel(@"正在打开会员工作台…", UIFontTextStyleBody, UIColor.secondaryLabelColor);
+    self.tipLabel.font = WXUIFont(15.0, UIFontWeightMedium);
     self.tipLabel.textAlignment = NSTextAlignmentCenter;
-    self.tipLabel.textColor = [UIColor secondaryLabelColor];
-    self.tipLabel.numberOfLines = 0;
-    [self.view addSubview:self.tipLabel];
+
+    UIImageView *icon = [[UIImageView alloc] initWithImage:WXUISymbol(@"crown.fill", 24.0, UIImageSymbolWeightSemibold)];
+    icon.tintColor = WXUIAccent();
+    icon.backgroundColor = WXUIAccentSurface();
+    icon.contentMode = UIViewContentModeCenter;
+    icon.layer.cornerCurve = kCACornerCurveContinuous;
+    icon.layer.cornerRadius = 16.0;
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    [icon.widthAnchor constraintEqualToConstant:52.0].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:52.0].active = YES;
+
+    UIStackView *col = WXUIStack(@[icon, self.tipLabel], UILayoutConstraintAxisVertical, 14.0);
+    col.alignment = UIStackViewAlignmentCenter;
+    UIView *card = WXUICardWithContent(col, nil, 24.0);
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:card];
+    CGFloat inset = WXUIAdaptivePageInset(CGRectGetWidth(UIScreen.mainScreen.bounds));
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [card.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor constant:-24.0],
+        [card.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:inset],
+        [card.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-inset],
+        [card.heightAnchor constraintGreaterThanOrEqualToConstant:120.0],
+    ]];
 
     // 若面板关闭后用户又回到这个跳板页，提供手动重试入口，避免卡死
+    card.userInteractionEnabled = YES;
     self.tipLabel.userInteractionEnabled = YES;
     UITapGestureRecognizer *tap =
         [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tipTapped)];
-    [self.tipLabel addGestureRecognizer:tap];
+    [card addGestureRecognizer:tap];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(panelClosed:)

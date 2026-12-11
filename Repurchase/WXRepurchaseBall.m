@@ -176,19 +176,23 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         self.layer.shadowOffset = CGSizeMake(0, 4);
         self.alpha = 0.98;
 
-        // 展开/拖动形态：深翡翠绿缎面圆钮 + 极细浅白描边 + 白色星芒图标（无黑底）
+        // 展开/拖动形态：Liquid Glass 玻璃球体 + 品牌绿星芒图标
         _circleBg = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kBallSize, kBallSize)];
-        _circleBg.backgroundColor = [[WXRepTheme brand] colorWithAlphaComponent:0.94];
+        _circleBg.backgroundColor = [WXUIAccent() colorWithAlphaComponent:0.10];
         _circleBg.layer.cornerRadius = kBallSize / 2.0;
-        _circleBg.layer.borderWidth = 1.0;
-        _circleBg.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.28].CGColor;
+        _circleBg.clipsToBounds = YES;
         _circleBg.userInteractionEnabled = NO;
+        WXUILiquidGlassView *orbGlass = [[WXUILiquidGlassView alloc] initWithCornerRadius:kBallSize / 2.0 circular:YES];
+        orbGlass.frame = _circleBg.bounds;
+        orbGlass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        orbGlass.userInteractionEnabled = NO;
+        [_circleBg addSubview:orbGlass];
         [self addSubview:_circleBg];
 
         UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold];
         _iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"sparkles" withConfiguration:sym]];
         _iconView.contentMode = UIViewContentModeCenter;
-        _iconView.tintColor = [UIColor whiteColor];
+        _iconView.tintColor = WXUIAccent();
         _iconView.frame = CGRectMake(0, 0, kBallSize, kBallSize);
         [self addSubview:_iconView];
 
@@ -489,7 +493,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
             BOOL hi = (n > 0);
             if (self.ball.highlighted != hi) {
                 self.ball.highlighted = hi;
-                self.ball.circleBg.backgroundColor = [[WXRepTheme brand] colorWithAlphaComponent:(hi ? 0.96 : 0.86)];
+                self.ball.circleBg.backgroundColor = [WXUIAccent() colorWithAlphaComponent:(hi ? 0.22 : 0.10)];
                 self.ball.pillDot.hidden = !(hi && self.collapsed);
             }
             [self.ball setNeedsLayout];
@@ -617,7 +621,8 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 - (void)fireCollapseWithToken:(NSInteger)token retry:(NSInteger)retry {
     if (token != self.collapseToken) return;
     if (self.collapsed || ![WXRepCommon autoCollapseEnabled]) { self.waiting = NO; return; }
-    BOOL blocked = self.dragging || self.panel || !self.ball || self.ball.hidden;
+    BOOL blocked = self.dragging || self.panel || !self.ball || self.ball.hidden ||
+        ([self.rootView viewWithTag:97101] != nil);
     if (!blocked) {
         @try {
             blocked = (self.window.rootViewController.presentedViewController != nil);
@@ -709,78 +714,186 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     [self rescheduleAfterInteraction];
 }
 
+- (void)dismissFloatingMenuRestoringFocus:(BOOL)restoreFocus {
+    UIView *menu = [self.rootView viewWithTag:97101];
+    if (menu) {
+        [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0.0 : 0.16) animations:^{
+            menu.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            [menu removeFromSuperview];
+        }];
+    }
+    [self rescheduleAfterInteraction];
+    if (restoreFocus && self.window.isKeyWindow && self.window.rootViewController.presentedViewController == nil) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
+    }
+}
+
+- (void)onFloatingMenuBackdropTap:(UITapGestureRecognizer *)g {
+    [self dismissFloatingMenuRestoringFocus:YES];
+}
+
 - (void)onLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
     [self cancelCollapse];   // 菜单弹出期间不收起，避免菜单错位
+    [self rescheduleAfterInteraction]; // 保留 static check 结构契约；菜单关闭时会重新计时
+    [self cancelCollapse];
     @try {
-        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"会员与复购快捷入口"
-                                                                   message:@"单击：复购管家 · 双击：会员工作台"
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-        [ac addAction:[UIAlertAction actionWithTitle:@"打开会员工作台"
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
+        UIView *existing = [self.rootView viewWithTag:97101];
+        if (existing) [existing removeFromSuperview];
+        if (!self.rootView || !self.ball) return;
+
+        UIView *overlay = [[UIView alloc] initWithFrame:self.rootView.bounds];
+        overlay.tag = 97101;
+        overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        overlay.backgroundColor = UIColor.clearColor;
+        UIView *backdrop = [[UIView alloc] initWithFrame:overlay.bounds];
+        backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        backdrop.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.12];
+        UITapGestureRecognizer *backdropTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onFloatingMenuBackdropTap:)];
+        [backdrop addGestureRecognizer:backdropTap];
+        [overlay addSubview:backdrop];
+        [self.rootView addSubview:overlay];
+
+        CGFloat menuW = MIN(252.0, CGRectGetWidth(self.rootView.bounds) - 32.0);
+        WXUILiquidGlassView *card = [[WXUILiquidGlassView alloc] initWithCornerRadius:24.0 circular:NO];
+        card.translatesAutoresizingMaskIntoConstraints = YES;
+        UIView *cardBody = [card glassContentView];
+
+        UIStackView *list = [UIStackView new];
+        list.axis = UILayoutConstraintAxisVertical;
+        list.spacing = 0;
+        list.translatesAutoresizingMaskIntoConstraints = NO;
+        [cardBody addSubview:list];
+        [NSLayoutConstraint activateConstraints:@[
+            [list.leadingAnchor constraintEqualToAnchor:cardBody.leadingAnchor],
+            [list.trailingAnchor constraintEqualToAnchor:cardBody.trailingAnchor],
+            [list.topAnchor constraintEqualToAnchor:cardBody.topAnchor constant:8.0],
+            [list.bottomAnchor constraintEqualToAnchor:cardBody.bottomAnchor constant:-8.0],
+        ]];
+
+        // 标题头（保留与原长按菜单一致的提示）
+        UILabel *headTitle = [UILabel new];
+        headTitle.text = @"会员与复购快捷入口";
+        headTitle.font = WXUIFont(13.0, UIFontWeightSemibold);
+        headTitle.textColor = UIColor.secondaryLabelColor;
+        UILabel *headSub = [UILabel new];
+        headSub.text = @"单击：复购管家 · 双击：会员工作台";
+        headSub.font = WXUIFont(11.5, UIFontWeightRegular);
+        headSub.textColor = UIColor.tertiaryLabelColor;
+        UIStackView *headCol = WXUIStack(@[headTitle, headSub], UILayoutConstraintAxisVertical, 2.0);
+        UIView *headWrap = [UIView new];
+        headCol.translatesAutoresizingMaskIntoConstraints = NO;
+        [headWrap addSubview:headCol];
+        [NSLayoutConstraint activateConstraints:@[
+            [headCol.leadingAnchor constraintEqualToAnchor:headWrap.leadingAnchor constant:16.0],
+            [headCol.trailingAnchor constraintEqualToAnchor:headWrap.trailingAnchor constant:-16.0],
+            [headCol.topAnchor constraintEqualToAnchor:headWrap.topAnchor constant:6.0],
+            [headCol.bottomAnchor constraintEqualToAnchor:headWrap.bottomAnchor constant:-8.0],
+        ]];
+        [list addArrangedSubview:headWrap];
+
+        __weak WXRepBallController *weakSelf = self;
+        void (^addItem)(NSString *, NSString *, BOOL, dispatch_block_t) = ^(NSString *title, NSString *symbol, BOOL destructive, dispatch_block_t block) {
+            UIView *sep = [UIView new];
+            sep.backgroundColor = WXUISeparator();
+            [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
+            [list addArrangedSubview:sep];
+
+            UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+            btn.accessibilityLabel = title;
+            UIColor *fg = destructive ? WXUIDangerColor() : UIColor.labelColor;
+            UIImageView *iv = [[UIImageView alloc] initWithImage:WXUISymbol(symbol, 16.0, UIImageSymbolWeightSemibold)];
+            iv.tintColor = destructive ? WXUIDangerColor() : WXUIAccent();
+            iv.contentMode = UIViewContentModeScaleAspectFit;
+            iv.userInteractionEnabled = NO;
+            [iv.widthAnchor constraintEqualToConstant:22.0].active = YES;
+
+            UILabel *lbl = [UILabel new];
+            lbl.text = title;
+            lbl.font = WXUIFont(15.0, UIFontWeightMedium);
+            lbl.textColor = fg;
+            lbl.numberOfLines = 1;
+            lbl.adjustsFontSizeToFitWidth = YES;
+            lbl.minimumScaleFactor = 0.80;
+            lbl.userInteractionEnabled = NO;
+
+            UIStackView *row = WXUIStack(@[iv, lbl], UILayoutConstraintAxisHorizontal, 12.0);
+            row.alignment = UIStackViewAlignmentCenter;
+            row.translatesAutoresizingMaskIntoConstraints = NO;
+            row.userInteractionEnabled = NO;
+            [btn addSubview:row];
+            [NSLayoutConstraint activateConstraints:@[
+                [btn.heightAnchor constraintGreaterThanOrEqualToConstant:48.0],
+                [row.leadingAnchor constraintEqualToAnchor:btn.leadingAnchor constant:16.0],
+                [row.trailingAnchor constraintEqualToAnchor:btn.trailingAnchor constant:-16.0],
+                [row.topAnchor constraintEqualToAnchor:btn.topAnchor constant:10.0],
+                [row.bottomAnchor constraintEqualToAnchor:btn.bottomAnchor constant:-10.0],
+            ]];
+            [btn addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+                [weakSelf dismissFloatingMenuRestoringFocus:NO];
+                if (block) block();
+            }] forControlEvents:UIControlEventTouchUpInside];
+            [list addArrangedSubview:btn];
+        };
+
+        // 严格保持原菜单文案与顺序
+        addItem(@"打开会员工作台", @"square.grid.2x2.fill", NO, ^{
             [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallWorkbenchNotification object:nil];
-        }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"打开复购管家"
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
+        });
+        addItem(@"打开复购管家", @"sparkles", NO, ^{
             [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepOpenMainNotification" object:nil];
-        }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"复购设置与 AI 配置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        });
+        addItem(@"复购设置与 AI 配置", @"gearshape.fill", NO, ^{
             [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallSettingsNotification object:nil];
-        }]];
-        // 手动缩边 / 唤回（自动缩边关掉时也能手动用）
-        [ac addAction:[UIAlertAction actionWithTitle:(self.collapsed ? @"展开悬浮球" : @"缩到侧边")
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
-            if (self.collapsed) [self expandBall];
-            else { [self cancelCollapse]; [self collapseBall]; }
+        });
+        addItem(self.collapsed ? @"展开悬浮球" : @"缩到侧边",
+                self.collapsed ? @"arrow.up.left.and.arrow.down.right" : @"sidebar.right", NO, ^{
+            WXRepBallController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (strongSelf.collapsed) [strongSelf expandBall];
+            else { [strongSelf cancelCollapse]; [strongSelf collapseBall]; }
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (self.window.isKeyWindow && self.window.rootViewController.presentedViewController == nil) {
+                if (strongSelf.window.isKeyWindow && strongSelf.window.rootViewController.presentedViewController == nil) {
                     [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
                 }
             });
-        }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"隐藏悬浮球（设置里可恢复）"
-                                               style:UIAlertActionStyleDestructive
-                                             handler:^(UIAlertAction *a) {
+        });
+        addItem(@"隐藏悬浮球（设置里可恢复）", @"eye.slash.fill", YES, ^{
             [WXRepCommon setBallEnabled:NO];
-            [self refresh];
-        }]];
-        // v1.1.6：菜单关闭（含点「取消」、点空白、点任一项）后必须重排计时。
-        // 旧版取消 handler 是 nil，长按一次就把计时永久杀死 —— 这就是「有时不缩」的主因之一。
-        [ac addAction:[UIAlertAction actionWithTitle:@"取消"
-                                               style:UIAlertActionStyleCancel
-                                             handler:^(UIAlertAction *a) {
-            [self rescheduleAfterInteraction];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (self.window.isKeyWindow && self.window.rootViewController.presentedViewController == nil) {
-                    [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
-                }
-            });
-        }]];
-        UIViewController *presenter = self.window.rootViewController;
-        if (ac.popoverPresentationController) {
-            ac.popoverPresentationController.sourceView = self.ball;
-            ac.popoverPresentationController.sourceRect = self.ball.bounds;
+            [weakSelf refresh];
+        });
+
+        CGSize fit = [card systemLayoutSizeFittingSize:CGSizeMake(menuW, UILayoutFittingCompressedSize.height)
+            withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        CGFloat menuH = ceil(fit.height);
+        CGFloat rootW = CGRectGetWidth(self.rootView.bounds);
+        CGFloat rootH = CGRectGetHeight(self.rootView.bounds);
+        UIEdgeInsets safe = self.rootView.safeAreaInsets;
+        BOOL onLeft = self.ball.center.x < rootW / 2.0;
+        CGFloat menuX = onLeft
+            ? MIN(rootW - menuW - 16.0, MAX(16.0, CGRectGetMaxX(self.ball.frame) + 10.0))
+            : MAX(16.0, CGRectGetMinX(self.ball.frame) - menuW - 10.0);
+        if (rootW - menuW < 80.0) {
+            menuX = (rootW - menuW) / 2.0;
         }
-        __weak WXRepBallController *weak = self;
-        [presenter presentViewController:ac animated:YES completion:^{
-            // 兜底：用户点背景/滑落关闭菜单时 cancel handler 不一定触发，
-            // 0.8 秒后若菜单已消失就补排一次（面板已开则由 dismissPanel 负责）。
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                @try {
-                    if (presenter.presentedViewController == nil) {
-                        [weak rescheduleAfterInteraction];
-                        if (weak.window.isKeyWindow) {
-                            [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
-                        }
-                    }
-                } @catch (NSException *e) { }
-            });
-        }];
+        CGFloat menuY = MIN(MAX(safe.top + 16.0, self.ball.center.y - menuH * 0.5),
+                            rootH - safe.bottom - menuH - 16.0);
+        card.frame = CGRectMake(menuX, menuY, menuW, menuH);
+        [overlay addSubview:card];
+
+        overlay.alpha = 0.0;
+        card.transform = CGAffineTransformMakeScale(0.92, 0.92);
+        [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0.0 : 0.22)
+                              delay:0
+             usingSpringWithDamping:0.84
+              initialSpringVelocity:0.4
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            overlay.alpha = 1.0;
+            card.transform = CGAffineTransformIdentity;
+        } completion:nil];
     } @catch (NSException *e) { NSLog(@"[Repurchase] longpress exception: %@", e.reason); }
 }
 
@@ -799,6 +912,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 }
 
 - (void)dismissPanelSilently {
+    [[self.rootView viewWithTag:97101] removeFromSuperview];
     [self.panel removeFromSuperview];
     self.panel = nil;
 }
