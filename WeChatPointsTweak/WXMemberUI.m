@@ -257,12 +257,16 @@ UIView *WXUIStatusPill(NSString *text, UIColor *dotColor, UIColor *textColor, UI
     label.font = WXUIFont(12.5, UIFontWeightSemibold);
     label.numberOfLines = 1;
     label.lineBreakMode = NSLineBreakByTruncatingTail;
+    [label setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [label setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [items addObject:label];
     if (outLabel) *outLabel = label;
 
     UIStackView *row = WXUIStack(items, UILayoutConstraintAxisHorizontal, 6.0);
     row.translatesAutoresizingMaskIntoConstraints = NO;
     row.alignment = UIStackViewAlignmentCenter;
+    [row setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [row setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [pill addSubview:row];
     [NSLayoutConstraint activateConstraints:@[
         [row.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:11.0],
@@ -589,7 +593,11 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
         _titleLabel.font = WXUIFont(13.0, UIFontWeightMedium);
         _titleLabel.adjustsFontForContentSizeCategory = YES;
         _titleLabel.textColor = UIColor.secondaryLabelColor;
-        _titleLabel.numberOfLines = 2;
+        _titleLabel.numberOfLines = 1;
+        _titleLabel.adjustsFontSizeToFitWidth = YES;
+        _titleLabel.minimumScaleFactor = 0.76;
+        _titleLabel.allowsDefaultTighteningForTruncation = YES;
+        _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
         _valueLabel = [UILabel new];
         _valueLabel.numberOfLines = 1;
@@ -604,14 +612,21 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
         [col setCustomSpacing:6.0 afterView:_titleLabel];
         [self addSubview:col];
         [NSLayoutConstraint activateConstraints:@[
-            [col.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12.0],
-            [col.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12.0],
+            [col.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:10.0],
+            [col.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10.0],
             [col.topAnchor constraintEqualToAnchor:self.topAnchor constant:12.0],
             [col.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12.0],
         ]];
         [self setValue:@"—" unit:@"" accentColor:UIColor.labelColor fontSize:24.0];
     }
     return self;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    self.titleLabel.numberOfLines = largeText ? 2 : 1;
+    self.titleLabel.adjustsFontSizeToFitWidth = !largeText;
 }
 
 - (CGFloat)requiredValueWidth {
@@ -792,7 +807,7 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
     NSUInteger maxCols = MIN(3, self.metrics.count);
     for (NSUInteger cols = maxCols; cols >= 2; cols--) {
         CGFloat tileW = (gridW - (cols - 1) * 10.0) / (CGFloat)cols;
-        CGFloat labelAvailW = tileW - 24.0;
+        CGFloat labelAvailW = tileW - 20.0;
         if (labelAvailW < 56.0) continue;
         // 确保在不低于 0.65 缩放比例时，真实数字+单位字符串完整放得下且不裁剪
         if (maxReqWidth * 0.65 <= labelAvailW) {
@@ -823,6 +838,211 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
     [self invalidateIntrinsicContentSize];
     return YES;
 }
+@end
+
+#pragma mark - WXUIConfirmModalVC (Apple-Native 24pt Card Confirmation Dialog)
+
+@interface WXUIConfirmModalVC ()
+@property (nonatomic, copy, readwrite) NSString *message;
+@property (nonatomic, copy) NSString *confirmTitle;
+@property (nonatomic, copy) NSString *cancelTitle;
+@property (nonatomic, assign) BOOL destructive;
+@property (nonatomic, copy) dispatch_block_t onConfirm;
+@property (nonatomic, strong) UIView *cardView;
+@end
+
+@implementation WXUIConfirmModalVC
+
++ (instancetype)confirmWithTitle:(NSString *)title
+                         message:(NSString *)message
+                    confirmTitle:(NSString *)confirmTitle
+                     cancelTitle:(NSString *)cancelTitle
+                     destructive:(BOOL)destructive
+                       onConfirm:(dispatch_block_t)onConfirm {
+    WXUIConfirmModalVC *vc = [WXUIConfirmModalVC new];
+    vc.title = title ?: @"请确认";
+    vc.message = message ?: @"";
+    vc.confirmTitle = confirmTitle.length ? confirmTitle : @"确认";
+    vc.cancelTitle = cancelTitle.length ? cancelTitle : @"取消";
+    vc.destructive = destructive;
+    vc.onConfirm = onConfirm;
+    vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    vc.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    return vc;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.36];
+
+    UIControl *backdrop = [UIControl new];
+    backdrop.translatesAutoresizingMaskIntoConstraints = NO;
+    backdrop.backgroundColor = UIColor.clearColor;
+    [backdrop addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:backdrop];
+
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    WXUIStyleCard(card, nil);
+    card.layer.shadowColor = UIColor.blackColor.CGColor;
+    card.layer.shadowOpacity = 0.14;
+    card.layer.shadowRadius = 22.0;
+    card.layer.shadowOffset = CGSizeMake(0, 10);
+    [self.view addSubview:card];
+    self.cardView = card;
+
+    UILabel *titleLbl = WXUILabel(self.title, UIFontTextStyleHeadline, UIColor.labelColor);
+    titleLbl.font = WXUIFont(19.0, UIFontWeightBold);
+    titleLbl.textAlignment = NSTextAlignmentLeft;
+    [titleLbl setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+    WXUIGlassButton *closeBtn = [WXUIGlassButton circleButtonWithSymbol:@"xmark"
+                                                     accessibilityLabel:@"关闭"
+                                                                 target:self
+                                                                 action:@selector(cancelTapped)];
+    UIStackView *headerRow = WXUIStack(@[titleLbl, closeBtn], UILayoutConstraintAxisHorizontal, 8.0);
+    headerRow.alignment = UIStackViewAlignmentCenter;
+
+    NSMutableArray<UIView *> *sections = [NSMutableArray arrayWithObject:headerRow];
+    if (self.message.length > 0) {
+        UIStackView *infoStack = WXUIStack(@[], UILayoutConstraintAxisVertical, 0.0);
+        NSArray<NSString *> *rawLines = [self.message componentsSeparatedByString:@"\n"];
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        for (NSString *line in rawLines) {
+            NSString *trimmed = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (trimmed.length > 0) [lines addObject:trimmed];
+        }
+        for (NSUInteger i = 0; i < lines.count; i++) {
+            NSString *line = lines[i];
+            NSRange colon = [line rangeOfString:@"："];
+            UIView *rowView = nil;
+            if (colon.location != NSNotFound && colon.location > 0 && colon.location <= 8 && colon.location + 1 < line.length) {
+                NSString *k = [line substringToIndex:colon.location];
+                NSString *v = [[line substringFromIndex:colon.location + 1]
+                    stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                UILabel *kLbl = WXUILabel(k, UIFontTextStyleSubheadline, UIColor.secondaryLabelColor);
+                kLbl.font = WXUIFont(14.0, UIFontWeightMedium);
+                kLbl.textAlignment = NSTextAlignmentLeft;
+                kLbl.numberOfLines = 1;
+                [kLbl setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+                [kLbl setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+                UILabel *vLbl = WXUILabel(v, UIFontTextStyleSubheadline, UIColor.labelColor);
+                vLbl.font = [UIFont monospacedDigitSystemFontOfSize:14.5 weight:UIFontWeightSemibold];
+                vLbl.textAlignment = NSTextAlignmentRight;
+                vLbl.numberOfLines = 0;
+                [vLbl setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+                UIStackView *kv = WXUIStack(@[kLbl, vLbl], UILayoutConstraintAxisHorizontal, 12.0);
+                kv.alignment = UIStackViewAlignmentFirstBaseline;
+                rowView = kv;
+            } else {
+                UILabel *plain = WXUILabel(line, UIFontTextStyleSubheadline, UIColor.labelColor);
+                plain.font = WXUIFont(14.5, UIFontWeightRegular);
+                plain.textAlignment = NSTextAlignmentLeft;
+                plain.numberOfLines = 0;
+                rowView = plain;
+            }
+            UIView *wrap = [UIView new];
+            rowView.translatesAutoresizingMaskIntoConstraints = NO;
+            [wrap addSubview:rowView];
+            [NSLayoutConstraint activateConstraints:@[
+                [rowView.leadingAnchor constraintEqualToAnchor:wrap.leadingAnchor],
+                [rowView.trailingAnchor constraintEqualToAnchor:wrap.trailingAnchor],
+                [rowView.topAnchor constraintEqualToAnchor:wrap.topAnchor constant:8.0],
+                [rowView.bottomAnchor constraintEqualToAnchor:wrap.bottomAnchor constant:-8.0],
+            ]];
+            [infoStack addArrangedSubview:wrap];
+            if (i + 1 < lines.count) {
+                UIView *sep = [UIView new];
+                sep.backgroundColor = WXUISeparator();
+                [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
+                [infoStack addArrangedSubview:sep];
+            }
+        }
+        UIView *infoBox = [UIView new];
+        WXUIStyleInsetCard(infoBox);
+        infoStack.translatesAutoresizingMaskIntoConstraints = NO;
+        [infoBox addSubview:infoStack];
+        [NSLayoutConstraint activateConstraints:@[
+            [infoStack.leadingAnchor constraintEqualToAnchor:infoBox.leadingAnchor constant:14.0],
+            [infoStack.trailingAnchor constraintEqualToAnchor:infoBox.trailingAnchor constant:-14.0],
+            [infoStack.topAnchor constraintEqualToAnchor:infoBox.topAnchor constant:4.0],
+            [infoStack.bottomAnchor constraintEqualToAnchor:infoBox.bottomAnchor constant:-4.0],
+        ]];
+        [sections addObject:infoBox];
+    }
+
+    UIButton *cancelBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cancelBtn setTitle:self.cancelTitle forState:UIControlStateNormal];
+    [cancelBtn setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
+    cancelBtn.titleLabel.font = WXUIFont(16.0, UIFontWeightSemibold);
+    cancelBtn.titleLabel.adjustsFontForContentSizeCategory = YES;
+    cancelBtn.backgroundColor = WXUISecondarySurface();
+    cancelBtn.layer.cornerCurve = kCACornerCurveContinuous;
+    cancelBtn.layer.cornerRadius = WXUIControlRadius;
+    [cancelBtn.heightAnchor constraintGreaterThanOrEqualToConstant:48.0].active = YES;
+    [cancelBtn addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    UIButton *confirmBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [confirmBtn setTitle:self.confirmTitle forState:UIControlStateNormal];
+    [confirmBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    confirmBtn.titleLabel.font = WXUIFont(16.0, UIFontWeightSemibold);
+    confirmBtn.titleLabel.adjustsFontForContentSizeCategory = YES;
+    confirmBtn.backgroundColor = self.destructive ? WXUIDangerColor() : WXUIDeepGreen();
+    confirmBtn.layer.cornerCurve = kCACornerCurveContinuous;
+    confirmBtn.layer.cornerRadius = WXUIControlRadius;
+    [confirmBtn.heightAnchor constraintGreaterThanOrEqualToConstant:48.0].active = YES;
+    [confirmBtn addTarget:self action:@selector(confirmTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *actions = WXUIStack(@[cancelBtn, confirmBtn], UILayoutConstraintAxisHorizontal, 12.0);
+    actions.distribution = UIStackViewDistributionFillEqually;
+    [sections addObject:actions];
+
+    UIStackView *outer = WXUIStack(sections, UILayoutConstraintAxisVertical, 16.0);
+    outer.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:outer];
+
+    CGFloat inset = WXUIAdaptivePageInset(CGRectGetWidth(UIScreen.mainScreen.bounds));
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *prefW = [card.widthAnchor constraintEqualToConstant:340.0];
+    prefW.priority = UILayoutPriorityRequired - 1;
+    [NSLayoutConstraint activateConstraints:@[
+        [backdrop.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [backdrop.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [backdrop.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [backdrop.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [card.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+        [card.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:inset],
+        [card.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-inset],
+        [card.widthAnchor constraintLessThanOrEqualToConstant:360.0],
+        prefW,
+        [outer.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
+        [outer.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
+        [outer.topAnchor constraintEqualToAnchor:card.topAnchor constant:16.0],
+        [outer.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
+    ]];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (self.cardView) {
+        [WXMemberUI applyHairlineBorderToLayer:self.cardView.layer traitCollection:self.traitCollection];
+    }
+}
+
+- (void)cancelTapped {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)confirmTapped {
+    dispatch_block_t handler = self.onConfirm;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (handler) handler();
+    }];
+}
+
 @end
 
 #pragma mark - WXMemberUI Factories

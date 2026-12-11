@@ -44,7 +44,14 @@
 3. **iOS 26 SDK 编译兼容隐患**：将 `WXUICreateLiquidGlassEffect` 的 `@available(iOS 26.0, *)` 改为运行时 `operatingSystemVersion.majorVersion >= 26` + `NSClassFromString(@"UIGlassEffect")`，避免 Xcode 16.4 产生任何 SDK 版本告警。
 4. **触控热区与手势隔离**：将 `WXMemberUI styledSegmentedControlWithItems:` 与 `WXRepTodayPanel`「关闭」「全部客户」按钮触控高度补齐至 `>= 44pt`；`WXRepurchaseBall` 长按浮层拆出独立 `backdrop` 遮罩层，避免点击菜单头部或缝隙触发误关闭。
 5. **复购数值排版与深色适配**：`WXRepMetricCard`、`WXRepBoardCard` 补齐等宽数字与单行自适应防截断，`WXRepTheme stateSoft:` 与 `emptyStateWithFrame:` 升级为深色安全动态色。
-6. **模拟器设备枚举超时防护**：`tools/run-member-center-smoke.sh` 将 `xcrun simctl list` 上限由 `30s` 放宽至 `90s`，先校验退出码再解析 JSON，并将枚举日志/JSON 纳入失败诊断包。
+6. **模拟器设备枚举与启动稳定性**：`tools/run-member-center-smoke.sh` 恢复直连 `simctl launch`、放宽 `xcrun` 上限并补齐失败诊断收集。
+7. **基于真机/模拟器首轮实拍图的 6 项精修**：
+   - 客户列表 `WXCustomerRowCell` 重构为 `02-customer-list.png` 风格紧凑等宽指标条，等级胶囊 `WXUIStatusPill` 固定抗压缩与抗拉伸；
+   - 工作台「经营概览」右侧状态胶囊补弹性占位，保持紧凑自宽；
+   - 新增 `WXUIConfirmModalVC`（24pt 圆角卡片 + 左对齐键值/分行信息块 + Liquid Glass 关闭钮 + 等宽 48pt 操作钮），替换批量发放/运费指令/全量重推/撤销流水等系统 `UIAlert` 确认弹窗；
+   - `WXUIBentoMetricView` 指标标题支持单行自适应缩字（非 AX 下），解决工作台「本月积分净增」与客户详情「本机本月采购」折行错位；
+   - 客户详情升级进度条下方「还差 390 米升至『银牌会员』」与福利标签单行自适应对齐；
+   - 会员设置健康卡副标题改为紧凑「版本 v0.21.4 · 未配密钥」并单行自适应防折行。
 
 ## 五、待用户授权后在 ARM Runner 完成的验收事项
 1. **单次 ARM64 构建与模拟器实跑**：经用户明确授权推送分支 `ui/member-design-upgrade` 后，仅用 `macos-15` (ARM) 触发一次 `build-arm64.yml`，验证编译、未签名 `WeChatMemberCenter.dylib` 产出、全部 `MemberCenterSmoke.m` 断言（含 `verifyBentoMetricLayout` 六档数值三宽度校验）并下载真实运行截图，见 [`UI_TEST_REPORT.md`](./UI_TEST_REPORT.md)。

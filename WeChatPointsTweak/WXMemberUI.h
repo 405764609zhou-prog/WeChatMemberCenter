@@ -77,6 +77,17 @@ FOUNDATION_EXPORT void WXUISafePresent(UIViewController *presenter, UIViewContro
 - (void)setFooterView:(UIView *)footerView;
 @end
 
+/// 设计规范化 24pt 圆角卡片确认弹窗（信息左对齐分行，兼容 title / message 查询）
+@interface WXUIConfirmModalVC : UIViewController
+@property (nonatomic, copy, readonly) NSString *message;
++ (instancetype)confirmWithTitle:(NSString *)title
+                         message:(NSString *)message
+                    confirmTitle:(NSString *)confirmTitle
+                     cancelTitle:(NSString *)cancelTitle
+                     destructive:(BOOL)destructive
+                       onConfirm:(dispatch_block_t)onConfirm;
+@end
+
 /// 规范化的 04 风格底部/表单编辑卡片头与输入容器工厂
 @interface WXMemberUI : NSObject
 + (UIAlertController *)alertControllerWithTitle:(NSString *)title message:(NSString *)message

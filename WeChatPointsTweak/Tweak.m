@@ -545,25 +545,27 @@ static void WXHandleFreightCommand(NSString *text, NSString *kind, NSString *wxi
         NSString *operation = NSUUID.UUID.UUIDString;
         WXPointsStore *ledger = WXPointsStore.sharedStore;
         NSString *customer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
-        NSString *detail = [NSString stringWithFormat:@"%@\n%@", [ledger aliasForWxid:customer], text];
-        UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"确认运费操作"
-            message:detail preferredStyle:UIAlertControllerStyleAlert];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"确认记账" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            NSDate *now = NSDate.date;
-            NSDate *until = [WXFreightStore defaultExpirationFromDate:now];
-            NSString *currentCustomer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
-            if (![currentCustomer isEqualToString:customer]) { WXShowText(@"运费补贴", @"客户档案已变化，请重新操作。"); return; }
-            NSDictionary *result = [freight apply:kind cents:cents customer:customer expiresAt:until source:@"command"
-                note:nil operation:operation batch:nil at:now];
-            if (result[@"error"]) { WXShowText(@"运费补贴", result[@"error"]); return; }
-            NSString *draft = [settings freightNoticeForEntry:result[@"entry"] customer:customer];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UIViewController *top = [WXUIHelper topViewController];
-                [top presentViewController:[WXUIHelper copyAlertWithTitle:@"运费通知草稿" message:draft
-                    copyText:draft copyButtonTitle:@"复制通知"] animated:YES completion:nil];
-            });
-        }]];
+        NSString *detail = [NSString stringWithFormat:@"客户：%@\n指令：%@", [ledger aliasForWxid:customer], text];
+        WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"确认运费操作"
+            message:detail
+            confirmTitle:@"确认记账"
+            cancelTitle:@"取消"
+            destructive:NO
+            onConfirm:^{
+                NSDate *now = NSDate.date;
+                NSDate *until = [WXFreightStore defaultExpirationFromDate:now];
+                NSString *currentCustomer = [ledger resolvedWxidForWxid:wxid] ?: wxid;
+                if (![currentCustomer isEqualToString:customer]) { WXShowText(@"运费补贴", @"客户档案已变化，请重新操作。"); return; }
+                NSDictionary *result = [freight apply:kind cents:cents customer:customer expiresAt:until source:@"command"
+                    note:nil operation:operation batch:nil at:now];
+                if (result[@"error"]) { WXShowText(@"运费补贴", result[@"error"]); return; }
+                NSString *draft = [settings freightNoticeForEntry:result[@"entry"] customer:customer];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIViewController *top = [WXUIHelper topViewController];
+                    [top presentViewController:[WXUIHelper copyAlertWithTitle:@"运费通知草稿" message:draft
+                        copyText:draft copyButtonTitle:@"复制通知"] animated:YES completion:nil];
+                });
+            }];
         [presenter presentViewController:confirm animated:YES completion:nil];
     });
 }

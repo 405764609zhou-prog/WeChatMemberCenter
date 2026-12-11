@@ -808,8 +808,21 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     [bar.heightAnchor constraintEqualToConstant:6].active = YES;
 
     UILabel *progLabel = WXUILabel(progressText, UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
+    progLabel.numberOfLines = largeText ? 0 : 1;
+    progLabel.adjustsFontSizeToFitWidth = !largeText;
+    progLabel.minimumScaleFactor = 0.78;
+    progLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [progLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [progLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+
     UILabel *benLabel = WXUILabel(benefitText, UIFontTextStyleCaption1, WXUIAccent());
+    benLabel.numberOfLines = largeText ? 0 : 1;
+    benLabel.adjustsFontSizeToFitWidth = !largeText;
+    benLabel.minimumScaleFactor = 0.80;
     benLabel.textAlignment = largeText ? NSTextAlignmentLeft : NSTextAlignmentRight;
+    [benLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [benLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
     UIStackView *progFoot = WXUIStack(benefitText.length ? @[progLabel, benLabel] : @[progLabel],
         largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal, 8.0);
     UIStackView *progBox = WXUIStack(@[bar, progFoot], UILayoutConstraintAxisVertical, 6.0);
@@ -1288,25 +1301,26 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     if ([action hasPrefix:@"reverse:"]) {
         NSString *recordID = [action substringFromIndex:8];
         NSString *summary = self.sections[indexPath.section][indexPath.row][1];
-        UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"撤销这笔流水？"
-            message:[NSString stringWithFormat:@"%@\n\n确认后将自动回退对应积分、米数、兑换/推荐统计并标记为已撤销。", summary]
-            preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"撤销记账" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-            void (^reverse)(void) = ^{
-                NSError *error = nil;
-                if ([[WXPointsStore sharedStore] reverseRecord:recordID forWxid:self.wxid error:&error]) [self reloadCustomer];
-                else {
-                    UIAlertController *failure = [WXMemberUI alertControllerWithTitle:@"未能撤销"
-                        message:error.localizedDescription ?: @"请刷新账本后再试。" preferredStyle:UIAlertControllerStyleAlert];
-                    [failure addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-                    dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:failure animated:YES completion:nil]; });
-                }
-            };
-            if ([[WXSettings shared] isActionProtected:@"undo"]) {
-                [[WXAppLock shared] verifyWithCompletion:^(BOOL ok) { if (ok) dispatch_async(dispatch_get_main_queue(), reverse); }];
-            } else reverse();
-        }]];
+        WXUIConfirmModalVC *alert = [WXUIConfirmModalVC confirmWithTitle:@"撤销这笔流水？"
+            message:[NSString stringWithFormat:@"%@\n确认后将自动回退对应积分、米数、兑换/推荐统计并标记为已撤销。", summary]
+            confirmTitle:@"撤销记账"
+            cancelTitle:@"取消"
+            destructive:YES
+            onConfirm:^{
+                void (^reverse)(void) = ^{
+                    NSError *error = nil;
+                    if ([[WXPointsStore sharedStore] reverseRecord:recordID forWxid:self.wxid error:&error]) [self reloadCustomer];
+                    else {
+                        UIAlertController *failure = [WXMemberUI alertControllerWithTitle:@"未能撤销"
+                            message:error.localizedDescription ?: @"请刷新账本后再试。" preferredStyle:UIAlertControllerStyleAlert];
+                        [failure addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                        dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:failure animated:YES completion:nil]; });
+                    }
+                };
+                if ([[WXSettings shared] isActionProtected:@"undo"]) {
+                    [[WXAppLock shared] verifyWithCompletion:^(BOOL ok) { if (ok) dispatch_async(dispatch_get_main_queue(), reverse); }];
+                } else reverse();
+            }];
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }

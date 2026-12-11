@@ -583,14 +583,18 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     }
 
     UILabel *overviewTitle = WXUISectionHeader(@"经营概览");
-    [overviewTitle setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [overviewTitle setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIView *headerSpacer = [UIView new];
+    [headerSpacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+    [headerSpacer setContentCompressionResistancePriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
 
     UILabel *pillLabel = nil;
     UIView *pillDot = nil;
     UIView *syncPill = WXUIStatusPill(@"检查同步中", WXUIAccent(), WXUIAccent(), WXUIAccentSurface(), &pillLabel, &pillDot);
     self.syncPillLabel = pillLabel;
     self.syncDot = pillDot;
-    self.overviewHeader = WXWorkbenchStack(@[overviewTitle, syncPill], UILayoutConstraintAxisHorizontal, 8.0);
+    self.overviewHeader = WXWorkbenchStack(@[overviewTitle, headerSpacer, syncPill], UILayoutConstraintAxisHorizontal, 8.0);
     self.overviewHeader.alignment = UIStackViewAlignmentCenter;
 
     self.allMembersMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"会员人数" symbol:@"person.2.fill" tint:WXUIAccent()];
@@ -754,6 +758,9 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
     BOOL largeText = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
     self.overviewHeader.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     self.overviewHeader.alignment = largeText ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
+    if (self.overviewHeader.arrangedSubviews.count == 3) {
+        self.overviewHeader.arrangedSubviews[1].hidden = largeText;
+    }
 }
 
 - (void)refreshLedger {
@@ -1073,13 +1080,13 @@ static UILabel *WXWorkbenchSectionHeader(NSString *text) {
 /// 全量重推：二次确认后把本地全部账本记录按 100 条一批重新推一遍
 ///（后端按 (record_id, kind) 去重；认领码与专链不走这条重推，各有补推通道）。
 - (void)resyncTapped {
-    UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"全量重推"
-        message:@"把本地全部账本记录重新推给后端一遍（按 100 条一批，后端按记录去重，不会重复记账）。\n\n先推掉待补发的认领码 / 专链 / 积压事件，再重推全部记录。确定要重推吗？"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
-    [confirm addAction:[UIAlertAction actionWithTitle:@"确认重推" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *action) { [weakSelf runResync]; }]];
+    WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"全量重推"
+        message:@"把本地全部账本记录重新推给后端一遍（按 100 条一批，后端按记录去重，不会重复记账）。\n先推掉待补发的认领码 / 专链 / 积压事件，再重推全部记录。确定要重推吗？"
+        confirmTitle:@"确认重推"
+        cancelTitle:@"取消"
+        destructive:NO
+        onConfirm:^{ [weakSelf runResync]; }];
     [self presentViewController:confirm animated:YES completion:nil];
 }
 

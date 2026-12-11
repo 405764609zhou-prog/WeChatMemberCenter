@@ -1008,11 +1008,8 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 @property (nonatomic, strong) UILabel *tierLabel;
 @property (nonatomic, strong) UIView *tierPill;
 @property (nonatomic, strong) UILabel *detailLabel;
-@property (nonatomic, strong) UIStackView *accounts;
-@property (nonatomic, strong) WXUIBentoGridCard *metricsCard;
-@property (nonatomic, strong) WXUIBentoMetricView *metersMetric;
-@property (nonatomic, strong) WXUIBentoMetricView *pointsMetric;
-@property (nonatomic, strong) WXUIBentoMetricView *freightMetric;
+@property (nonatomic, strong) UILabel *metricsPrimaryLabel;
+@property (nonatomic, strong) UILabel *metricsFreightLabel;
 @property (nonatomic, strong) UIButton *manageButton;
 - (void)configureName:(NSString *)name level:(NSString *)level detail:(NSString *)detail tierColor:(UIColor *)tierColor
                meters:(NSInteger)meters points:(NSInteger)points freight:(NSString *)freight;
@@ -1033,43 +1030,51 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [_avatarLabel.heightAnchor constraintEqualToConstant:40.0].active = YES;
 
         _nameLabel = [UILabel new];
-        _nameLabel.font = WXUIFont(17.0, UIFontWeightSemibold);
+        _nameLabel.font = WXUIFont(16.0, UIFontWeightSemibold);
         _nameLabel.adjustsFontForContentSizeCategory = YES;
         _nameLabel.textColor = [UIColor labelColor];
-        _nameLabel.numberOfLines = 0;
-        [_nameLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        _nameLabel.numberOfLines = 1;
+        _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [_nameLabel setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+        [_nameLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
         UILabel *tLbl = nil;
-        _tierPill = WXUIStatusPill(@"会员", nil, WXUIHonor(), [WXUIHonor() colorWithAlphaComponent:0.14], &tLbl, NULL);
+        _tierPill = WXUIStatusPill(@"普通会员", nil, WXUIHonor(), [WXUIHonor() colorWithAlphaComponent:0.14], &tLbl, NULL);
         _tierLabel = tLbl;
 
-        UIStackView *titleRow = WXUIStack(@[_nameLabel, _tierPill], UILayoutConstraintAxisHorizontal, 8.0);
+        UIView *titleSpacer = [UIView new];
+        [titleSpacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+        [titleSpacer setContentCompressionResistancePriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+
+        UIStackView *titleRow = WXUIStack(@[_nameLabel, _tierPill, titleSpacer], UILayoutConstraintAxisHorizontal, 8.0);
         titleRow.alignment = UIStackViewAlignmentCenter;
 
         _detailLabel = [UILabel new];
-        _detailLabel.font = WXUIFont(13.0, UIFontWeightRegular);
+        _detailLabel.font = WXUIFont(12.5, UIFontWeightRegular);
         _detailLabel.adjustsFontForContentSizeCategory = YES;
         _detailLabel.textColor = [UIColor secondaryLabelColor];
-        _detailLabel.numberOfLines = 0;
+        _detailLabel.numberOfLines = 1;
+        _detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
-        UIStackView *nameCol = WXUIStack(@[titleRow, _detailLabel], UILayoutConstraintAxisVertical, 4.0);
-        UIStackView *topRow = WXUIStack(@[_avatarLabel, nameCol], UILayoutConstraintAxisHorizontal, 12.0);
-        topRow.alignment = UIStackViewAlignmentCenter;
+        _metricsPrimaryLabel = [UILabel new];
+        _metricsPrimaryLabel.numberOfLines = 0;
+        _metricsPrimaryLabel.adjustsFontForContentSizeCategory = YES;
 
-        _metersMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"累计采购" symbol:@"shippingbox.fill" tint:WXUIAccent()];
-        _pointsMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"可用积分" symbol:@"star.fill" tint:WXUIAccent()];
-        _freightMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"运费补贴" symbol:@"truck.box.fill" tint:WXUIAccent()];
-        _metricsCard = [[WXUIBentoGridCard alloc] initWithMetrics:@[_metersMetric, _pointsMetric, _freightMetric] title:nil];
-        _metricsCard.embedded = YES;
+        _metricsFreightLabel = [UILabel new];
+        _metricsFreightLabel.numberOfLines = 1;
+        _metricsFreightLabel.adjustsFontSizeToFitWidth = YES;
+        _metricsFreightLabel.minimumScaleFactor = 0.78;
+        _metricsFreightLabel.lineBreakMode = NSLineBreakByClipping;
 
-        _accounts = WXUIStack(@[], UILayoutConstraintAxisHorizontal, 6);
-        _accounts.hidden = YES;
+        UIStackView *infoCol = WXUIStack(@[titleRow, _detailLabel, _metricsPrimaryLabel, _metricsFreightLabel],
+                                         UILayoutConstraintAxisVertical, 4.0);
+        [infoCol setCustomSpacing:6.0 afterView:_detailLabel];
+        [infoCol setCustomSpacing:2.0 afterView:_metricsPrimaryLabel];
 
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, _metricsCard]];
-        stack.translatesAutoresizingMaskIntoConstraints = NO;
-        stack.axis = UILayoutConstraintAxisVertical;
-        stack.spacing = 4;
-        [self.contentView addSubview:stack];
+        UIStackView *row = WXUIStack(@[_avatarLabel, infoCol], UILayoutConstraintAxisHorizontal, 12.0);
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        row.alignment = UIStackViewAlignmentCenter;
+        [self.contentView addSubview:row];
 
         _manageButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _manageButton.titleLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
@@ -1082,10 +1087,10 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         [_manageButton setTitle:@"管理" forState:UIControlStateNormal];
 
         [NSLayoutConstraint activateConstraints:@[
-            [stack.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
-            [stack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
-            [stack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
-            [stack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8],
+            [row.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+            [row.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-10],
+            [row.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:13],
+            [row.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-13],
         ]];
     }
     return self;
@@ -1102,6 +1107,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     self.tierLabel.textColor = tc;
     self.tierPill.backgroundColor = [tc colorWithAlphaComponent:0.14];
     self.detailLabel.text = detail;
+    self.detailLabel.hidden = (detail.length == 0 || [detail isEqualToString:@"无标签"]);
 
     static NSNumberFormatter *fmt;
     static dispatch_once_t once;
@@ -1109,14 +1115,30 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         fmt = [NSNumberFormatter new];
         fmt.numberStyle = NSNumberFormatterDecimalStyle;
     });
-    [self.metersMetric setValue:[fmt stringFromNumber:@(meters)] ?: @"0" unit:@"米" accentColor:UIColor.labelColor fontSize:18.0];
-    [self.pointsMetric setValue:[fmt stringFromNumber:@(points)] ?: @"0" unit:@"分" accentColor:UIColor.labelColor fontSize:18.0];
-    if ([freight hasSuffix:@" 元"]) {
-        NSString *num = [freight substringToIndex:freight.length - 2];
-        [self.freightMetric setValue:num unit:@"元" accentColor:UIColor.labelColor fontSize:18.0];
-    } else {
-        [self.freightMetric setValue:(freight ?: @"—") unit:@"" accentColor:UIColor.secondaryLabelColor fontSize:15.0];
-    }
+    NSDictionary *capAttr = @{
+        NSFontAttributeName: WXUIFont(12.5, UIFontWeightRegular),
+        NSForegroundColorAttributeName: UIColor.secondaryLabelColor
+    };
+    NSDictionary *valAttr = @{
+        NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightSemibold],
+        NSForegroundColorAttributeName: UIColor.labelColor
+    };
+    NSDictionary *sepAttr = @{
+        NSFontAttributeName: WXUIFont(12.0, UIFontWeightRegular),
+        NSForegroundColorAttributeName: UIColor.tertiaryLabelColor
+    };
+    NSMutableAttributedString *line1 = [NSMutableAttributedString new];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"累计采购 " attributes:capAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@ 米", [fmt stringFromNumber:@(meters)] ?: @"0"] attributes:valAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"  |  " attributes:sepAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:@"可用积分 " attributes:capAttr]];
+    [line1 appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@ 分", [fmt stringFromNumber:@(points)] ?: @"0"] attributes:valAttr]];
+    self.metricsPrimaryLabel.attributedText = line1;
+
+    NSMutableAttributedString *line2 = [NSMutableAttributedString new];
+    [line2 appendAttributedString:[[NSAttributedString alloc] initWithString:@"运费补贴 " attributes:capAttr]];
+    [line2 appendAttributedString:[[NSAttributedString alloc] initWithString:(freight ?: @"—") attributes:valAttr]];
+    self.metricsFreightLabel.attributedText = line2;
 }
 
 @end
@@ -1548,43 +1570,45 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
     NSString *message = [NSString stringWithFormat:@"发放范围：全部本机客户\n客户人数：%lu\n每人金额：%@ 元\n预计总额：%@ 元\n有效期限：%@%@%@",
         (unsigned long)customers.count, [WXFreightStore amountFromCents:cents], total, time, note.length ? @"\n备注：" : @"", note];
     NSString *batch = NSUUID.UUID.UUIDString;
-    UIAlertController *confirm = [WXMemberUI alertControllerWithTitle:@"确认批量发放"
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak WXFreightFormVC *weakPage = page;
-    [confirm addAction:[UIAlertAction actionWithTitle:@"确认发放" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        WXFreightFormVC *form = weakPage;
-        if (!form) return;
-        if ([WXSettings shared].testMode ||
-            ![[NSSet setWithArray:customers] isEqualToSet:[NSSet setWithArray:[WXPointsStore.sharedStore allWxidsSortedByPoints]]]) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [form showMessage:@"本批未入账" detail:@"客户范围或记账模式有变化，请返回后重新核对。"]; });
-            return;
-        }
-        NSDictionary *result = [[WXFreightStore shared] grantBatch:batch customers:customers cents:cents
-            expiresAt:expiry note:note at:NSDate.date];
-        if (result[@"error"]) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [form showMessage:@"发放未完成" detail:result[@"error"]]; });
-            return;
-        }
-        NSString *summary = [NSString stringWithFormat:@"成功 %@ 人 · 失败 %@ 人 · 跳过 %@ 人\n实际发放 %@ 元",
-            result[@"success"], result[@"failed"], result[@"skipped"],
-            [WXFreightStore amountFromCents:[result[@"total"] integerValue]]];
-        UIAlertController *done = [WXMemberUI alertControllerWithTitle:@"批量发放完成"
-            message:summary preferredStyle:UIAlertControllerStyleAlert];
-        [done addAction:[UIAlertAction actionWithTitle:@"查看通知草稿" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            WXFreightBatchNoticesVC *notices = [[WXFreightBatchNoticesVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
-            notices.batch = batch;
-            notices.customers = result[@"customers"];
-            NSMutableArray *path = [form.navigationController.viewControllers mutableCopy];
-            [path removeLastObject];
-            [path addObject:notices];
-            [form.navigationController setViewControllers:path animated:YES];
-        }]];
-        [done addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-            [form.navigationController popViewControllerAnimated:YES];
-        }]];
-        dispatch_async(dispatch_get_main_queue(), ^{ [form presentViewController:done animated:YES completion:nil]; });
-    }]];
+    WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"确认批量发放"
+        message:message
+        confirmTitle:@"确认发放"
+        cancelTitle:@"取消"
+        destructive:NO
+        onConfirm:^{
+            WXFreightFormVC *form = weakPage;
+            if (!form) return;
+            if ([WXSettings shared].testMode ||
+                ![[NSSet setWithArray:customers] isEqualToSet:[NSSet setWithArray:[WXPointsStore.sharedStore allWxidsSortedByPoints]]]) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [form showMessage:@"本批未入账" detail:@"客户范围或记账模式有变化，请返回后重新核对。"]; });
+                return;
+            }
+            NSDictionary *result = [[WXFreightStore shared] grantBatch:batch customers:customers cents:cents
+                expiresAt:expiry note:note at:NSDate.date];
+            if (result[@"error"]) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [form showMessage:@"发放未完成" detail:result[@"error"]]; });
+                return;
+            }
+            NSString *summary = [NSString stringWithFormat:@"成功 %@ 人 · 失败 %@ 人 · 跳过 %@ 人\n实际发放 %@ 元",
+                result[@"success"], result[@"failed"], result[@"skipped"],
+                [WXFreightStore amountFromCents:[result[@"total"] integerValue]]];
+            UIAlertController *done = [WXMemberUI alertControllerWithTitle:@"批量发放完成"
+                message:summary preferredStyle:UIAlertControllerStyleAlert];
+            [done addAction:[UIAlertAction actionWithTitle:@"查看通知草稿" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                WXFreightBatchNoticesVC *notices = [[WXFreightBatchNoticesVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+                notices.batch = batch;
+                notices.customers = result[@"customers"];
+                NSMutableArray *path = [form.navigationController.viewControllers mutableCopy];
+                [path removeLastObject];
+                [path addObject:notices];
+                [form.navigationController setViewControllers:path animated:YES];
+            }]];
+            [done addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+                [form.navigationController popViewControllerAnimated:YES];
+            }]];
+            dispatch_async(dispatch_get_main_queue(), ^{ [form presentViewController:done animated:YES completion:nil]; });
+        }];
     [page presentViewController:confirm animated:YES completion:nil];
 }
 
@@ -1711,7 +1735,7 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
         NSString *identity = sync.hasRepKey
             ? (repName.length && repId.length ? [NSString stringWithFormat:@"%@ · %@", repName, repId]
                : (repName.length ? repName : (repId.length ? repId : @"已配置客服密钥")))
-            : @"未配置同步密钥";
+            : @"未配密钥";
         NSUInteger pending = [sync pendingCount];
         BOOL healthy = sync.hasRepKey && pending == 0;
         NSString *statusTxt = !sync.hasRepKey ? @"● 待配置" : (pending > 0 ? [NSString stringWithFormat:@"● 待传 %lu 条", (unsigned long)pending] : @"● 云端正常");
@@ -1736,9 +1760,15 @@ static UIColor *WXTierColorForLevelName(NSString *name) {
 
         UILabel *pluginTitleLbl = WXUILabel(@"微信会员管理插件", UIFontTextStyleHeadline, UIColor.labelColor);
         pluginTitleLbl.font = WXUIFont(17.0, UIFontWeightBold);
+        pluginTitleLbl.numberOfLines = 1;
+        pluginTitleLbl.adjustsFontSizeToFitWidth = YES;
+        pluginTitleLbl.minimumScaleFactor = 0.80;
         UILabel *versionLbl = WXUILabel([NSString stringWithFormat:@"版本 v%@ · %@", kWXPluginVersion, identity],
             UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
-        versionLbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        versionLbl.numberOfLines = 1;
+        versionLbl.adjustsFontSizeToFitWidth = YES;
+        versionLbl.minimumScaleFactor = 0.78;
+        versionLbl.lineBreakMode = NSLineBreakByTruncatingTail;
         UIStackView *titleCol = WXUIStack(@[pluginTitleLbl, versionLbl], UILayoutConstraintAxisVertical, 2.0);
         [titleCol setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
