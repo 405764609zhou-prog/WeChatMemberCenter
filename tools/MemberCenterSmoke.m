@@ -1745,7 +1745,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)verifyRedesignedSubpages:(UINavigationController *)navigation {
-    NSString *customer = @"fixture-member-center";
+    NSString *customer = [WXPointsStore.sharedStore resolvedWxidForWxid:@"fixture-member-center"];
     WXFreightStore *freight = WXFreightStore.shared;
     NSDate *now = NSDate.date;
     NSDate *expiry = [WXFreightStore expirationFromDate:now preset:@"nextMonth" customDay:nil];
