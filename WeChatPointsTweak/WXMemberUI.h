@@ -21,6 +21,7 @@ FOUNDATION_EXPORT UIColor *WXUIWarningColor(void);
 FOUNDATION_EXPORT UIColor *WXUIDangerColor(void);
 
 FOUNDATION_EXPORT CGFloat WXUIAdaptivePageInset(CGFloat containerWidth);
+FOUNDATION_EXPORT NSString *WXUIFirstCharacter(NSString *text, NSString *fallback);
 FOUNDATION_EXPORT UIFont *WXUIFont(CGFloat size, UIFontWeight weight);
 FOUNDATION_EXPORT UIFont *WXUIMonospacedFont(CGFloat size, UIFontWeight weight);
 FOUNDATION_EXPORT UILabel *WXUILabel(NSString *text, UIFontTextStyle style, UIColor *color);
@@ -108,4 +109,5 @@ FOUNDATION_EXPORT void WXUISafePresent(UIViewController *presenter, UIViewContro
 + (UIToolbar *)keyboardDoneToolbarWithTarget:(id)target action:(SEL)action;
 + (UIColor *)translucentGlassCardBackground;
 + (UIColor *)translucentGlassBorderColor;
++ (void)showToast:(NSString *)message;
 @end

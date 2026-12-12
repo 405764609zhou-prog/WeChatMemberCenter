@@ -522,6 +522,28 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         [[[freight summaryForCustomer:customer at:expiry] objectForKey:@"balance"] integerValue] == 0
         message:@"Freight account merge did not transfer balance to target customer"];
 
+    [self check:[freight recentBatches].count >= 2
+        message:@"Freight store recentBatches did not retain grant and debit batches"];
+
+    // R6: 一键全量打包备份 (.wxbackup) 导出与导入还原回归
+    NSError *bkErr = nil;
+    WXPointsStore *ps = [WXPointsStore sharedStore];
+    NSString *pkgPath = [ps exportFullBackupPackagePath:&bkErr];
+    [self check:pkgPath.length > 0 && !bkErr && [pkgPath hasSuffix:@".wxbackup"]
+        message:[NSString stringWithFormat:@"Full backup package export failed: %@", bkErr.localizedDescription]];
+    if (pkgPath.length) {
+        BOOL imported = [ps importFullBackupPackageFromURL:[NSURL fileURLWithPath:pkgPath] error:&bkErr];
+        [self check:imported && !bkErr
+            message:[NSString stringWithFormat:@"Full backup package import failed: %@", bkErr.localizedDescription]];
+        [[NSFileManager defaultManager] removeItemAtPath:pkgPath.stringByDeletingLastPathComponent error:NULL];
+    }
+
+    // R5: WXPointsRecord.stamp 字段与聚焦搜索客户列表入口回归
+    WXPointsRecord *anyRec = [ps recordsForWxid:@"fixture-member-center" limit:1].firstObject;
+    [self check:!anyRec || anyRec.stamp > 0 message:@"WXPointsRecord.stamp was not populated"];
+    UIViewController *searchList = [WXSettingsVC customerListPageFocusingSearch:YES];
+    [self check:searchList != nil message:@"customerListPageFocusingSearch: returned nil"];
+
     UITableViewCell *all = [management.tableView.dataSource tableView:management.tableView
         cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
     [self check:[all.accessibilityIdentifier isEqualToString:@"freight-grant-all"]
@@ -1021,30 +1043,17 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)verifyRoleEditor:(UINavigationController *)navigation {
-    UIViewController *editor = [NSClassFromString(@"WXRepRoleEditorVC") new];
-    NSString *original = @"先核对客户上次购买的布料。\n明天跟进时确认样布需求。\n最后提醒自己检查语气。";
-    [editor setValue:@[@"验证角色", original] forKey:@"role"];
-    [navigation pushViewController:editor animated:NO];
-    [editor.view layoutIfNeeded];
-    UITextView *focus = (UITextView *)FirstViewOfClass(editor.view, UITextView.class);
-    [self check:focus && [focus.text isEqualToString:original] && CGRectGetHeight(focus.bounds) >= 200 &&
-        CGRectGetWidth(focus.bounds) >= CGRectGetWidth(editor.view.bounds) - 44
-        message:@"Role editor did not display the full original text in a wide multiline field"];
-    NSString *changed = [original stringByAppendingString:@"\n补充换行后的说明。"];
-    focus.text = changed;
+    UIViewController *webAI = [NSClassFromString(@"WXRepWebAIVC") new];
+    UIViewController *personas = [NSClassFromString(@"WXRepPersonaListVC") new];
+    [self check:webAI != nil && personas != nil message:@"WXRepWebAIVC or WXRepPersonaListVC class missing"];
+    if (!personas) return;
+    [navigation pushViewController:personas animated:NO];
+    [personas.view layoutIfNeeded];
+    UITableView *tbl = (UITableView *)FirstViewOfClass(personas.view, UITableView.class);
+    [self check:tbl && tbl.numberOfSections >= 1 message:@"Persona list did not render sections"];
     [self savePreview:@"07-role-editor"];
-    UIBarButtonItem *save = editor.navigationItem.rightBarButtonItem;
-    [UIApplication.sharedApplication sendAction:save.action to:save.target from:save forEvent:nil];
-    [self check:[[WXRepCommon readOwnStore][@"draftRoleFocus"] isEqualToString:changed]
-        message:@"Saving the AI role lost part of the multiline text"];
-    UIViewController *reopened = [NSClassFromString(@"WXRepRoleEditorVC") new];
-    NSDictionary *saved = [WXRepCommon readOwnStore];
-    [reopened setValue:@[saved[@"draftRole"] ?: @"", saved[@"draftRoleFocus"] ?: @""] forKey:@"role"];
-    [reopened loadViewIfNeeded];
-    UITextView *fullText = (UITextView *)FirstViewOfClass(reopened.view, UITextView.class);
-    [self check:[fullText.text isEqualToString:changed] message:@"Reopening the role did not restore the saved text"];
+    [navigation popViewControllerAnimated:NO];
 }
-
 - (void)auditSettingsRoutes:(NSMutableString *)audit {
     NSArray<UITableViewController *> *hubs = @[
         (UITableViewController *)[WXSettingsVC managementPageForCustomers:NO],
@@ -1375,37 +1384,6 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         ![allText containsString:@"暂时无法读取客户数据"]
         message:@"R1-1: WXRepurchaseMainVC empty state did not surface WXRepTodayEmptyReason counts"];
 
-    UIView *panel = [[NSClassFromString(@"WXRepTodayPanel") alloc] initWithFrame:CGRectMake(0, 0, 375, 667)];
-    [panel setNeedsLayout];
-    [panel layoutIfNeeded];
-    UITableView *panelTable = (UITableView *)FirstViewOfClass(panel, UITableView.class);
-    [panelTable reloadData];
-    [panelTable layoutIfNeeded];
-    NSMutableArray<UILabel *> *panelLabels = [NSMutableArray array];
-    CollectLabelsInView(panel, panelLabels);
-    NSMutableString *panelText = [NSMutableString string];
-    for (UILabel *l in panelLabels) {
-        if (l.text.length) [panelText appendFormat:@"%@\n", l.text];
-    }
-    UITableViewCell *panelEmptyCell = [panelTable cellForRowAtIndexPath:emptyPath]
-        ?: [panelTable.dataSource tableView:panelTable cellForRowAtIndexPath:emptyPath];
-    NSMutableArray<UILabel *> *panelEmptyLabels = [NSMutableArray array];
-    CollectLabelsInView(panelEmptyCell.contentView, panelEmptyLabels);
-    NSMutableString *panelEmptyText = [NSMutableString string];
-    for (UILabel *l in panelEmptyLabels) {
-        if (l.text.length) [panelEmptyText appendFormat:@"%@\n", l.text];
-    }
-    BOOL panelHasReasonCounts = ([panelText containsString:@"免打扰"] || [panelText containsString:@"观察"] ||
-        [panelText containsString:@"已跟进"]) &&
-        [panelText rangeOfString:@"[0-9]+" options:NSRegularExpressionSearch].location != NSNotFound &&
-        ![panelText containsString:@"暂时无法读取客户数据"] &&
-        ([panelEmptyText containsString:@"免打扰"] || [panelEmptyText containsString:@"观察"] ||
-         [panelEmptyText containsString:@"已跟进"]) &&
-        [panelEmptyText rangeOfString:@"[0-9]+" options:NSRegularExpressionSearch].location != NSNotFound &&
-        ![panelEmptyText containsString:@"暂时无法读取客户数据"];
-    [self check:panelHasReasonCounts
-        message:@"R1-1: WXRepTodayPanel did not surface WXRepTodayEmptyReason counts"];
-
     UIButton *jumpBtn = FindButtonContaining(mainVC.view, @"全部") ?: FindButtonContaining(mainVC.view, @"查看");
     BOOL exposesOrderedRows = (table.numberOfSections > 1) || ([table numberOfRowsInSection:0] > 1) ||
         [allText containsString:@"秦"] || [allText containsString:@"陈测试"];
@@ -1636,8 +1614,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 
 - (void)verifyR2SafeAreaHeaders:(UINavigationController *)navigation {
     for (NSDictionary *spec in @[
-        @{@"cls":@"WXRepLibraryVC", @"needle":@"话术"},
-        @{@"cls":@"WXRepModelVC",   @"needle":@"模型"}
+        @{@"cls":@"WXRepLibraryVC", @"needle":@"话术"}
     ]) {
         UIViewController *vc = [NSClassFromString(spec[@"cls"]) new];
         [self check:vc != nil message:[NSString stringWithFormat:@"R2-H4: %@ class missing", spec[@"cls"]]];

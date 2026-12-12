@@ -186,7 +186,7 @@ static BOOL gWxPluginRegistered = NO;
     if (self.presentedViewController) return;
     self.hasAutoOpened = YES;   // 关键：先置位，杜绝任何 viewDidAppear 竞态二次弹出
     self.userClosed = NO;
-    self.tipLabel.text = @"正在打开会员管理后台…";
+    self.tipLabel.text = @"正在打开会员工作台…";
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{

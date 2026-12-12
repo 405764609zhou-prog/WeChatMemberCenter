@@ -21,6 +21,7 @@
 
 /// 工作台已完成入口验证；在当前导航中打开客户列表或会员设置。
 + (UIViewController *)managementPageForCustomers:(BOOL)customersOnly;
++ (UIViewController *)customerListPageFocusingSearch:(BOOL)focusSearch;
 + (UIViewController *)memberLevelsPage;
 + (UIViewController *)freightManagementPage;
 + (UIViewController *)customerNoticePage;

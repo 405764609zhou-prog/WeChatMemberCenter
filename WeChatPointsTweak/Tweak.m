@@ -1413,7 +1413,7 @@ static void WXLogRuntimeDiag(void) {
 }
 
 
-#pragma mark - 单聊透明毛玻璃浮层抽屉（Liquid Glass 风格 · 半透聊天背景 · 键盘避让 · 一步记账）
+#pragma mark - 单聊透明毛玻璃浮层抽屉（Liquid Glass 风格 · 半透聊天背景 · 顺手抵扣运费 · 贴地址 · 键盘避让）
 
 static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     UIView *card = [UIView new];
@@ -1434,11 +1434,62 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     return card;
 }
 
+static NSString *WXClipRegexFirst(NSString *text, NSString *pattern) {
+    if (!text.length) return @"";
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+    NSTextCheckingResult *m = [re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
+    if (!m || m.numberOfRanges < 2) return @"";
+    return [[text substringWithRange:[m rangeAtIndex:1]]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSString *rawText) {
+    NSString *clean = [[rawText stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    if (!clean.length || clean.length > 3000) return nil;
+    NSString *recipient = WXClipRegexFirst(clean, @"(?:收货人|收件人|联系人|姓名)[：:\\s]*([^\\s，,；;\\n]+)");
+    NSString *phone = WXClipRegexFirst(clean, @"(?<![0-9])(1[3-9][0-9]{9})(?![0-9])");
+    NSString *addr = WXClipRegexFirst(clean, @"(?:收货地址|收件地址|详细地址|地址)[：:\\s]*([^\\n]+)");
+
+    NSCharacterSet *trimSet = [NSCharacterSet characterSetWithCharactersInString:@" \r\n\t，,；;：:"];
+    if (!addr.length) addr = clean;
+    if (phone.length && (!recipient.length || [addr isEqualToString:clean])) {
+        NSRange pr = [clean rangeOfString:phone];
+        if (pr.location != NSNotFound) {
+            NSString *before = [[clean substringToIndex:pr.location] stringByTrimmingCharactersInSet:trimSet];
+            NSString *after = [[clean substringFromIndex:NSMaxRange(pr)] stringByTrimmingCharactersInSet:trimSet];
+            if (!recipient.length && after.length >= 2 && after.length <= 6 &&
+                ![WXPointsStore shippingProvinceFromAddress:after].length) {
+                recipient = after;
+                if (before.length > 0 && [addr isEqualToString:clean]) addr = before;
+            } else if (!recipient.length && before.length >= 2 && before.length <= 6 &&
+                       ![WXPointsStore shippingProvinceFromAddress:before].length && after.length > 4) {
+                recipient = before;
+                if ([addr isEqualToString:clean]) addr = after;
+            }
+        }
+    }
+    NSString *prov = [WXPointsStore shippingProvinceFromAddress:addr] ?: @"";
+    if (!prov.length) prov = [WXPointsStore shippingProvinceFromAddress:clean] ?: @"";
+    NSString *city = [WXPointsStore cityFromAddress:addr] ?: @"";
+    if (!city.length) city = [WXPointsStore cityFromAddress:clean] ?: @"";
+    if (!prov.length && !phone.length) return nil;
+
+    NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+    fields[@"address"] = addr;
+    if (recipient.length) fields[@"recipient"] = recipient;
+    if (phone.length) fields[@"phone"] = phone;
+    if (prov.length) fields[@"province"] = prov;
+    if (city.length) fields[@"city"] = city;
+    return [fields copy];
+}
+
 @interface WXChatQuickDrawerVC : UIViewController
 @property (nonatomic, copy) NSString *rawWxid;
 @property (nonatomic, copy) NSString *resolvedWxid;
 @property (nonatomic, copy) NSString *customerName;
 @property (nonatomic, weak) UIViewController *chatPresenter;
+@property (nonatomic, assign) NSInteger availableFreightCents;
 @property (nonatomic, strong) WXUILiquidGlassView *glassSheet;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) NSLayoutConstraint *sheetBottomConstraint;
@@ -1448,6 +1499,11 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
 @property (nonatomic, strong) UILabel *inputCaptionLabel;
 @property (nonatomic, strong) UITextField *valueField;
 @property (nonatomic, strong) UIView *chipHolder;
+@property (nonatomic, strong) NSArray<UIButton *> *activeChipButtons;
+@property (nonatomic, strong) UIView *deductFreightBox;
+@property (nonatomic, strong) UISwitch *deductFreightSwitch;
+@property (nonatomic, strong) UITextField *deductFreightField;
+@property (nonatomic, strong) UIView *deductFreightInputRow;
 @property (nonatomic, strong) UIView *dateRow;
 @property (nonatomic, strong) UIDatePicker *returnDatePicker;
 @property (nonatomic, strong) UITextField *noteField;
@@ -1463,7 +1519,6 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    // 轻度透底遮罩，让上方和底部的微信聊天记录清晰透出
     self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.20];
 
     UIControl *backdrop = [UIControl new];
@@ -1471,13 +1526,11 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     [backdrop addTarget:self action:@selector(dismissDrawer) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:backdrop];
 
-    // 浮空 Liquid Glass 透明毛玻璃主容器（四角 26pt 大圆角 + 镜面高光描边）
     self.glassSheet = [[WXUILiquidGlassView alloc] initWithCornerRadius:26.0 circular:NO];
     self.glassSheet.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.glassSheet];
     UIView *sheetContent = [self.glassSheet glassContentView];
 
-    // 仅顶部拖拽把柄与客户身份区响应下拉关闭，彻底避免与内容滚动冲突
     UIView *dragHeaderZone = [UIView new];
     dragHeaderZone.translatesAutoresizingMaskIntoConstraints = NO;
     [sheetContent addSubview:dragHeaderZone];
@@ -1490,7 +1543,6 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     handle.layer.cornerRadius = 2.5;
     [dragHeaderZone addSubview:handle];
 
-    // 客户实时数据快照
     WXPointsStore *store = [WXPointsStore sharedStore];
     WXSettings *cfg = [WXSettings shared];
     NSInteger meters = [store metersForWxid:self.resolvedWxid];
@@ -1500,10 +1552,10 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     NSString *lvName = curLv[@"name"] ?: @"普通会员";
     NSDictionary *freightAcc = [[WXFreightStore shared] summaryForCustomer:self.resolvedWxid at:NSDate.date];
     NSInteger freightCents = [freightAcc[@"balance"] integerValue];
+    self.availableFreightCents = freightCents;
     NSString *freightExp = [WXFreightStore expirationSummaryForAccount:freightAcc];
 
-    // 头部身份栏（半透明毛玻璃感）
-    NSString *initial = self.customerName.length > 0 ? [self.customerName substringToIndex:1] : @"客";
+    NSString *initial = WXUIFirstCharacter(self.customerName, @"客");
     UILabel *avatar = [UILabel new];
     avatar.translatesAutoresizingMaskIntoConstraints = NO;
     avatar.text = initial;
@@ -1517,36 +1569,36 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     [avatar.heightAnchor constraintEqualToConstant:38.0].active = YES;
 
     UILabel *nameLbl = WXUILabel(self.customerName, UIFontTextStyleHeadline, UIColor.labelColor);
-    nameLbl.font = WXUIFont(16.5, UIFontWeightBold);
+    nameLbl.font = WXUIFont(16.0, UIFontWeightBold);
     nameLbl.numberOfLines = 1;
     nameLbl.lineBreakMode = NSLineBreakByTruncatingTail;
-    [nameLbl setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
     UIView *lvPill = WXUIStatusPill(lvName, nil, WXUIAccent(), WXUIAccentSurface(), nil, nil);
-    UIStackView *nameRow = WXUIStack(@[nameLbl, lvPill], UILayoutConstraintAxisHorizontal, 6.0);
-    nameRow.alignment = UIStackViewAlignmentCenter;
-
     NSString *subText = nil;
     UIColor *subColor = UIColor.secondaryLabelColor;
     if (nextLv) {
         NSInteger gap = MAX(0, [nextLv[@"min"] integerValue] - meters);
         if (gap > 0 && gap <= 300) {
-            subText = [NSString stringWithFormat:@"🔥 临门一脚：再拿 %ld 米升「%@」", (long)gap, nextLv[@"name"] ?: @"下一级"];
+            subText = [NSString stringWithFormat:@"🔥 差 %ld 米升「%@」", (long)gap, nextLv[@"name"] ?: @"下一级"];
             subColor = WXUIWarningColor();
         } else {
-            subText = [NSString stringWithFormat:@"再拿 %ld 米升「%@」 · 运费%@", (long)gap, nextLv[@"name"] ?: @"下一级", freightExp];
+            subText = [NSString stringWithFormat:@"差 %ld 米升「%@」", (long)gap, nextLv[@"name"] ?: @"下一级"];
         }
     } else {
-        subText = [NSString stringWithFormat:@"已达最高会员等级 · 运费%@", freightExp];
+        subText = [NSString stringWithFormat:@"最高等级 · 运费%@", freightExp];
     }
     UILabel *subLbl = WXUILabel(subText, UIFontTextStyleCaption1, subColor);
-    subLbl.font = WXUIFont(12.0, UIFontWeightMedium);
+    subLbl.font = WXUIFont(11.5, UIFontWeightMedium);
     subLbl.numberOfLines = 1;
-    subLbl.adjustsFontSizeToFitWidth = YES;
-    subLbl.minimumScaleFactor = 0.78;
+    subLbl.lineBreakMode = NSLineBreakByTruncatingTail;
+    [subLbl setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
-    UIStackView *titleCol = WXUIStack(@[nameRow, subLbl], UILayoutConstraintAxisVertical, 2.5);
+    UIStackView *metaRow = WXUIStack(@[lvPill, subLbl], UILayoutConstraintAxisHorizontal, 6.0);
+    metaRow.alignment = UIStackViewAlignmentCenter;
+
+    UIStackView *titleCol = WXUIStack(@[nameLbl, metaRow], UILayoutConstraintAxisVertical, 3.0);
     [titleCol setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [titleCol setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
     WXUIGlassButton *closeBtn = [WXUIGlassButton circleButtonWithSymbol:@"xmark" accessibilityLabel:@"关闭"
                                                                  target:self action:@selector(dismissDrawer)];
@@ -1555,7 +1607,6 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     header.translatesAutoresizingMaskIntoConstraints = NO;
     [dragHeaderZone addSubview:header];
 
-    // 3 列核心资产玻璃卡（半透明内嵌卡 + 整行字号同步）
     WXUIBentoMetricView *mMeters = [[WXUIBentoMetricView alloc] initWithTitle:@"累计采购" symbol:@"shippingbox.fill" tint:WXUIAccent()];
     WXUIBentoMetricView *mPoints = [[WXUIBentoMetricView alloc] initWithTitle:@"可用积分" symbol:@"star.fill" tint:WXUIHonor()];
     WXUIBentoMetricView *mFreight = [[WXUIBentoMetricView alloc] initWithTitle:@"运费余额" symbol:@"truck.box.fill" tint:WXUIBlueColor()];
@@ -1564,14 +1615,13 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     [mPoints setValue:[NSNumberFormatter localizedStringFromNumber:@(points) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0"
                  unit:@"分" accentColor:UIColor.labelColor fontSize:18.5];
     [mFreight setValue:[NSString stringWithFormat:@"¥%@", [WXFreightStore amountFromCents:freightCents]]
-                  unit:@"" accentColor:WXUIAccent() fontSize:18.5];
+                  unit:@"" accentColor:(freightCents > 0 ? WXUIAccent() : UIColor.labelColor) fontSize:18.5];
     WXUIBentoGridCard *assetCard = [[WXUIBentoGridCard alloc] initWithMetrics:@[mMeters, mPoints, mFreight] title:nil];
     assetCard.backgroundColor = [WXMemberUI translucentGlassCardBackground];
     assetCard.layer.cornerRadius = 18.0;
     assetCard.layer.borderWidth = 0.6;
     assetCard.layer.borderColor = [WXMemberUI translucentGlassBorderColor].CGColor;
 
-    // 操作分段：下单 / 退货 / 运费 / 调积分
     self.actionSegment = [WXMemberUI styledSegmentedControlWithItems:@[@"下单", @"退货", @"运费", @"调积分"]];
     self.actionSegment.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.14];
     self.actionSegment.selectedSegmentIndex = 0;
@@ -1593,9 +1643,40 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     self.valueField.keyboardType = UIKeyboardTypeNumberPad;
     self.valueField.font = WXUIMonospacedFont(23.0, UIFontWeightBold);
     self.valueField.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
+    [self.valueField addTarget:self action:@selector(valueFieldDidEdit) forControlEvents:UIControlEventEditingChanged];
 
     self.chipHolder = [UIView new];
     self.chipHolder.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UILabel *dfLbl = WXUILabel([NSString stringWithFormat:@"顺手抵扣运费（可用 ¥%@）", [WXFreightStore amountFromCents:freightCents]],
+                               UIFontTextStyleFootnote, UIColor.labelColor);
+    dfLbl.font = WXUIFont(13.5, UIFontWeightMedium);
+    self.deductFreightSwitch = [UISwitch new];
+    self.deductFreightSwitch.onTintColor = WXUIAccent();
+    [self.deductFreightSwitch addTarget:self action:@selector(deductFreightSwitchChanged) forControlEvents:UIControlEventValueChanged];
+    UIStackView *dfHead = WXUIStack(@[dfLbl, self.deductFreightSwitch], UILayoutConstraintAxisHorizontal, 8.0);
+    dfHead.alignment = UIStackViewAlignmentCenter;
+
+    self.deductFreightField = [WXMemberUI styledTextFieldWithPlaceholder:[NSString stringWithFormat:@"抵扣金额（最多 ¥%@）", [WXFreightStore amountFromCents:freightCents]]];
+    self.deductFreightField.backgroundColor = [WXMemberUI translucentGlassCardBackground];
+    self.deductFreightField.layer.borderWidth = 0.5;
+    self.deductFreightField.layer.borderColor = WXUISeparator().CGColor;
+    self.deductFreightField.keyboardType = UIKeyboardTypeDecimalPad;
+    self.deductFreightField.font = WXUIMonospacedFont(16.0, UIFontWeightSemibold);
+    self.deductFreightField.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
+
+    UIButton *fillAllFreightBtn = [WXMemberUI quickChipButtonWithTitle:@"全抵" selected:YES];
+    [fillAllFreightBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [fillAllFreightBtn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [fillAllFreightBtn addTarget:self action:@selector(fillAllFreightTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *dfInputRow = WXUIStack(@[self.deductFreightField, fillAllFreightBtn], UILayoutConstraintAxisHorizontal, 8.0);
+    dfInputRow.alignment = UIStackViewAlignmentCenter;
+    self.deductFreightInputRow = dfInputRow;
+    self.deductFreightInputRow.hidden = YES;
+
+    self.deductFreightBox = WXUIStack(@[dfHead, dfInputRow], UILayoutConstraintAxisVertical, 8.0);
+    self.deductFreightBox.hidden = (freightCents <= 0);
 
     self.returnDatePicker = [UIDatePicker new];
     self.returnDatePicker.datePickerMode = UIDatePickerModeDate;
@@ -1620,6 +1701,7 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
         self.inputCaptionLabel,
         self.valueField,
         self.chipHolder,
+        self.deductFreightBox,
         self.dateRow,
         self.noteField
     ], UILayoutConstraintAxisVertical, 9.0), 13.0);
@@ -1627,31 +1709,31 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     self.submitBtn = WXUIAction(@"确认下单并填入通知", @"checkmark.circle.fill", YES);
     [self.submitBtn addTarget:self action:@selector(submitAction) forControlEvents:UIControlEventTouchUpInside];
 
-    // 底部 3 个半透明胶囊直达按钮（呼应参考图的精致透亮质感）
     UIButton *(^makeGlassPillBtn)(NSString *, NSString *, SEL) = ^UIButton *(NSString *title, NSString *sym, SEL sel) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         [b setTitle:title forState:UIControlStateNormal];
-        [b setImage:WXUISymbol(sym, 13.5, UIImageSymbolWeightMedium) forState:UIControlStateNormal];
-        b.imageEdgeInsets = UIEdgeInsetsMake(0, 0, 0, 4);
+        [b setImage:WXUISymbol(sym, 12.5, UIImageSymbolWeightMedium) forState:UIControlStateNormal];
+        b.imageEdgeInsets = UIEdgeInsetsMake(0, 0, 0, 3);
         b.tintColor = WXUIAccent();
         [b setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
-        b.titleLabel.font = WXUIFont(12.5, UIFontWeightSemibold);
+        b.titleLabel.font = WXUIFont(12.0, UIFontWeightSemibold);
         b.titleLabel.adjustsFontSizeToFitWidth = YES;
-        b.titleLabel.minimumScaleFactor = 0.80;
+        b.titleLabel.minimumScaleFactor = 0.78;
         b.backgroundColor = [WXMemberUI translucentGlassCardBackground];
         b.layer.cornerCurve = kCACornerCurveContinuous;
-        b.layer.cornerRadius = 18.0;
+        b.layer.cornerRadius = 17.0;
         b.layer.borderWidth = 0.6;
         b.layer.borderColor = [WXMemberUI translucentGlassBorderColor].CGColor;
-        b.contentEdgeInsets = UIEdgeInsetsMake(9, 8, 9, 8);
-        [b.heightAnchor constraintGreaterThanOrEqualToConstant:38.0].active = YES;
+        b.contentEdgeInsets = UIEdgeInsetsMake(8, 6, 8, 6);
+        [b.heightAnchor constraintGreaterThanOrEqualToConstant:36.0].active = YES;
         [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
         return b;
     };
-    UIButton *btnProfile = makeGlassPillBtn(@"客户详情", @"person.text.rectangle", @selector(openProfile));
-    UIButton *btnLink = makeGlassPillBtn(@"会员专链", @"link", @selector(openMemberLink));
-    UIButton *btnFollow = makeGlassPillBtn(@"今日跟进", @"calendar.badge.clock", @selector(openFollowUp));
-    UIStackView *footerBtns = WXUIStack(@[btnProfile, btnLink, btnFollow], UILayoutConstraintAxisHorizontal, 8.0);
+    UIButton *btnProfile = makeGlassPillBtn(@"档案", @"person.text.rectangle", @selector(openProfile));
+    UIButton *btnAddr    = makeGlassPillBtn(@"贴地址", @"doc.on.clipboard", @selector(quickPasteShippingAddress));
+    UIButton *btnLink    = makeGlassPillBtn(@"专链", @"link", @selector(openMemberLink));
+    UIButton *btnFollow  = makeGlassPillBtn(@"跟进", @"calendar.badge.clock", @selector(openFollowUp));
+    UIStackView *footerBtns = WXUIStack(@[btnProfile, btnAddr, btnLink, btnFollow], UILayoutConstraintAxisHorizontal, 7.0);
     footerBtns.distribution = UIStackViewDistributionFillEqually;
 
     self.scrollView = [UIScrollView new];
@@ -1665,7 +1747,7 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     [self.scrollView addSubview:body];
     [sheetContent addSubview:self.scrollView];
 
-    NSLayoutConstraint *sheetHeight = [self.glassSheet.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.65];
+    NSLayoutConstraint *sheetHeight = [self.glassSheet.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.68];
     sheetHeight.priority = UILayoutPriorityDefaultHigh;
 
     if (@available(iOS 15.0, *)) {
@@ -1694,7 +1776,7 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
         [self.glassSheet.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:10.0],
         [self.glassSheet.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-10.0],
         self.sheetBottomConstraint,
-        [self.glassSheet.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:68.0],
+        [self.glassSheet.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:64.0],
         sheetHeight,
 
         [dragHeaderZone.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor],
@@ -1759,19 +1841,69 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     }];
 }
 
+- (void)deductFreightSwitchChanged {
+    self.deductFreightInputRow.hidden = !self.deductFreightSwitch.on;
+    if (self.deductFreightSwitch.on && !self.deductFreightField.text.length && self.availableFreightCents > 0) {
+        self.deductFreightField.text = [WXFreightStore amountFromCents:self.availableFreightCents];
+    }
+}
+
+- (void)fillAllFreightTapped {
+    if (self.availableFreightCents > 0) {
+        self.deductFreightField.text = [WXFreightStore amountFromCents:self.availableFreightCents];
+    }
+}
+
+- (void)updateChipHighlightForValue:(NSString *)val {
+    for (UIButton *chip in self.activeChipButtons) {
+        BOOL sel = (val.length > 0 && [chip.accessibilityHint isEqualToString:val]);
+        chip.backgroundColor = sel ? WXUIAccentSurface() : WXUISecondarySurface();
+        [chip setTitleColor:(sel ? WXUIAccent() : UIColor.labelColor) forState:UIControlStateNormal];
+        chip.layer.borderWidth = sel ? 1.0 : 0.0;
+        chip.layer.borderColor = sel ? [WXUIAccent() colorWithAlphaComponent:0.50].CGColor : nil;
+    }
+}
+
+- (void)valueFieldDidEdit {
+    NSString *v = [self.valueField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    [self updateChipHighlightForValue:v];
+}
+
 - (void)installChips:(NSArray<NSString *> *)labels values:(NSArray<NSString *> *)vals {
     for (UIView *v in [self.chipHolder.subviews copy]) [v removeFromSuperview];
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.showsHorizontalScrollIndicator = NO;
+    scroll.alwaysBounceHorizontal = YES;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *row = WXUIStack(@[], UILayoutConstraintAxisHorizontal, 8.0);
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:row];
+    NSMutableArray<UIButton *> *btns = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
-    UIView *bar = [WXMemberUI quickChipBarWithTitles:labels onSelect:^(NSUInteger index, NSString *title) {
-        if (index < vals.count) weakSelf.valueField.text = vals[index];
-    }];
-    bar.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.chipHolder addSubview:bar];
+    for (NSUInteger i = 0; i < labels.count; i++) {
+        NSString *val = (i < vals.count) ? vals[i] : @"";
+        UIButton *chip = [WXMemberUI quickChipButtonWithTitle:labels[i] selected:NO];
+        chip.accessibilityHint = val;
+        [chip addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            weakSelf.valueField.text = val;
+            [weakSelf updateChipHighlightForValue:val];
+        }] forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:chip];
+        [btns addObject:chip];
+    }
+    self.activeChipButtons = btns;
+    [self.chipHolder addSubview:scroll];
     [NSLayoutConstraint activateConstraints:@[
-        [bar.leadingAnchor constraintEqualToAnchor:self.chipHolder.leadingAnchor],
-        [bar.trailingAnchor constraintEqualToAnchor:self.chipHolder.trailingAnchor],
-        [bar.topAnchor constraintEqualToAnchor:self.chipHolder.topAnchor],
-        [bar.bottomAnchor constraintEqualToAnchor:self.chipHolder.bottomAnchor],
+        [row.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [row.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [row.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor],
+        [scroll.heightAnchor constraintGreaterThanOrEqualToConstant:36.0],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.chipHolder.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.chipHolder.trailingAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:self.chipHolder.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.chipHolder.bottomAnchor],
     ]];
 }
 
@@ -1800,6 +1932,11 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     NSInteger idx = self.actionSegment.selectedSegmentIndex;
     self.valueField.text = @"";
     self.dateRow.hidden = (idx != 1);
+    self.deductFreightBox.hidden = !(idx == 0 && self.availableFreightCents > 0);
+    if (idx != 0) {
+        self.deductFreightSwitch.on = NO;
+        self.deductFreightInputRow.hidden = YES;
+    }
 
     if (idx == 0) {
         self.subModeSegment.hidden = YES;
@@ -1855,18 +1992,36 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
 }
 
 - (void)commitLedgerRecordDelta:(NSInteger)delta meters:(NSInteger)meters kind:(NSString *)kind
-                           note:(NSString *)note effectiveDate:(NSDate *)effectiveDate testMode:(BOOL)testMode {
+                           note:(NSString *)note effectiveDate:(NSDate *)effectiveDate
+                freightDebitCents:(NSInteger)freightDebitCents testMode:(BOOL)testMode {
     WXSettings *cfg = [WXSettings shared];
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSError *err = nil;
     BOOL saved = testMode || [store addDelta:delta meters:meters forWxid:self.resolvedWxid
                                         note:note raw:@"quick_drawer" kind:kind
                                effectiveDate:effectiveDate referralCount:0 referralRate:0 error:&err];
-    self.submitting = NO;
     if (!saved) {
+        self.submitting = NO;
         [self showTip:@"未能保存" msg:(err.localizedDescription ?: @"请检查客户余额或采购记录。")];
         return;
     }
+
+    NSString *freightSuffix = nil;
+    if (!testMode && freightDebitCents > 0 && [kind isEqualToString:WXMemberPurchaseKind]) {
+        NSDictionary *fRes = [[WXFreightStore shared] apply:@"debit" cents:freightDebitCents customer:self.resolvedWxid
+                                                  expiresAt:nil source:@"quick_drawer_combo"
+                                                       note:(note.length ? [NSString stringWithFormat:@"下单抵扣(%@)", note] : @"下单顺手抵扣")
+                                                  operation:NSUUID.UUID.UUIDString batch:nil at:NSDate.date];
+        if (!fRes[@"error"] && fRes[@"entry"]) {
+            NSInteger afterCents = [fRes[@"entry"][@"after"] integerValue];
+            freightSuffix = [NSString stringWithFormat:@"\n本次运费抵扣：%@ 元（运费余额：%@ 元）",
+                [WXFreightStore amountFromCents:freightDebitCents],
+                [WXFreightStore amountFromCents:afterCents]];
+        } else if (fRes[@"error"]) {
+            [WXMemberUI showToast:[NSString stringWithFormat:@"下单已入账，运费未扣：%@", fRes[@"error"]]];
+        }
+    }
+    self.submitting = NO;
 
     NSString *draft = nil;
     if (cfg.autoFillNotice) {
@@ -1878,15 +2033,21 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
             draft = [cfg memberNoticeForKind:kind customer:self.resolvedWxid delta:delta meters:meters
                                      preview:testMode referralCount:0 referralRate:0];
         }
+        if (draft.length && freightSuffix.length) {
+            draft = [draft stringByAppendingString:freightSuffix];
+        }
     }
     NSString *receipt = (cfg.showReceipt || !cfg.autoFillNotice)
         ? WXReceiptText(self.resolvedWxid, delta, meters, note, testMode) : nil;
     NSString *receiptTitle = testMode ? @"测试预览（未写入）" : @"已记账";
     [self dismissViewControllerAnimated:NO completion:^{
-        if (draft.length) {
-            [WXInputHelper fillInputWithText:draft];
-        }
-        if (receipt.length && !draft.length) {
+        BOOL filled = (draft.length > 0) && [WXInputHelper fillInputWithText:draft];
+        if (filled) {
+            [WXMemberUI showToast:(freightSuffix.length ? @"已记账并抵扣运费，通知已填入输入框" : @"已记账，通知已填入输入框")];
+        } else if (draft.length) {
+            [UIPasteboard generalPasteboard].string = draft;
+            [WXMemberUI showToast:@"已记账，通知已复制到剪贴板"];
+        } else if (receipt.length) {
             WXShowText(receiptTitle, receipt);
         }
     }];
@@ -1920,20 +2081,16 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
         if (res[@"error"]) { [self showTip:@"操作未完成" msg:res[@"error"]]; return; }
         NSString *draft = [cfg freightNoticeForEntry:res[@"entry"] customer:self.resolvedWxid];
         [self dismissViewControllerAnimated:NO completion:^{
-            if (cfg.autoFillNotice && draft.length) {
-                [WXInputHelper fillInputWithText:draft];
+            if (cfg.autoFillNotice && draft.length && [WXInputHelper fillInputWithText:draft]) {
+                [WXMemberUI showToast:@"运费已更新，通知已填入输入框"];
             } else if (draft.length) {
-                UIViewController *top = [WXUIHelper topViewController];
-                if (top) {
-                    [top presentViewController:[WXUIHelper copyAlertWithTitle:@"运费通知草稿" message:draft
-                        copyText:draft copyButtonTitle:@"复制通知"] animated:YES completion:nil];
-                }
+                [UIPasteboard generalPasteboard].string = draft;
+                [WXMemberUI showToast:@"运费已更新，通知已复制到剪贴板"];
             }
         }];
         return;
     }
 
-    // 严格校验纯正整数（1～7 位），避免 "100.5" 或 "100abc" 被 integerValue 静默截断
     if (!valStr.length ||
         [valStr rangeOfString:@"^[0-9]{1,7}$" options:NSRegularExpressionSearch].location == NSNotFound) {
         [self showTip:@"数值无效" msg:@"请输入 1 到 9,999,999 之间的整数。"];
@@ -1943,6 +2100,16 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
     if (num <= 0) {
         [self showTip:@"数值无效" msg:@"请输入大于零的整数。"];
         return;
+    }
+
+    NSInteger freightDebitCents = 0;
+    if (idx == 0 && self.deductFreightSwitch.on) {
+        freightDebitCents = [WXFreightStore centsFromAmount:self.deductFreightField.text ?: @""];
+        if (freightDebitCents <= 0 || freightDebitCents > self.availableFreightCents) {
+            [self showTip:@"抵扣金额无效" msg:[NSString stringWithFormat:@"请输入 0.01 到 %@ 元之间的抵扣金额。",
+                [WXFreightStore amountFromCents:self.availableFreightCents]]];
+            return;
+        }
     }
 
     NSInteger delta = 0, meters = 0;
@@ -1974,17 +2141,40 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
             cancelTitle:@"取消"
             destructive:YES
             onConfirm:^{
-                [weakSelf commitLedgerRecordDelta:delta meters:meters kind:kind note:note effectiveDate:effectiveDate testMode:NO];
+                [weakSelf commitLedgerRecordDelta:delta meters:meters kind:kind note:note effectiveDate:effectiveDate
+                                freightDebitCents:freightDebitCents testMode:NO];
             }];
         self.submitting = NO;
         [self presentViewController:dup animated:YES completion:nil];
         return;
     }
-    [self commitLedgerRecordDelta:delta meters:meters kind:kind note:note effectiveDate:effectiveDate testMode:testMode];
+    [self commitLedgerRecordDelta:delta meters:meters kind:kind note:note effectiveDate:effectiveDate
+                freightDebitCents:freightDebitCents testMode:testMode];
+}
+
+- (void)quickPasteShippingAddress {
+    NSString *clip = [UIPasteboard generalPasteboard].string ?: @"";
+    NSDictionary<NSString *, NSString *> *fields = WXParseClipboardShippingFields(clip);
+    if (!fields.count) {
+        [self showTip:@"未识别到收货地址" msg:@"请先在微信聊天里长按复制客户发来的地址/手机号，再点「贴地址」。"];
+        return;
+    }
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    if ([store updateShipping:fields forWxid:self.resolvedWxid]) {
+        NSString *summary = [NSString stringWithFormat:@"已更新地址：%@%@",
+            fields[@"province"] ?: @"", fields[@"city"] ?: (fields[@"recipient"] ?: @"")];
+        [WXMemberUI showToast:summary];
+    } else {
+        [self showTip:@"保存失败" msg:@"请确认该客户已建档，或稍后重试。"];
+    }
 }
 
 - (void)openProfile {
     UIViewController *presenter = self.chatPresenter ?: [WXUIHelper topViewController];
+    if ([presenter isKindOfClass:[WXMemberCustomerVC class]]) {
+        [self dismissDrawer];
+        return;
+    }
     NSString *wxid = self.resolvedWxid;
     [self dismissViewControllerAnimated:NO completion:^{
         WXMemberCustomerVC *vc = [[WXMemberCustomerVC alloc] initWithWxid:wxid];
@@ -2009,6 +2199,7 @@ static UIView *WXGlassInnerCard(UIView *content, CGFloat inset) {
 
 - (void)openFollowUp {
     UIViewController *presenter = self.chatPresenter ?: [WXUIHelper topViewController];
+    NSString *wxid = self.resolvedWxid;
     [self dismissViewControllerAnimated:NO completion:^{
         [WXRepurchaseRouter openFollowUpFrom:presenter];
     }];
@@ -2083,6 +2274,61 @@ __attribute__((constructor)) static void WXInit(void) {
         [top presentViewController:drawer animated:NO completion:nil];
         return YES;
     }];
+    static id wxOpenDrawerObs = nil;
+    if (!wxOpenDrawerObs) {
+        wxOpenDrawerObs = [[NSNotificationCenter defaultCenter]
+            addObserverForName:@"WXOpenQuickDrawerForWxidNotification"
+                        object:nil queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+            NSString *wxid = [note.userInfo[@"wxid"] isKindOfClass:NSString.class] ? note.userInfo[@"wxid"] : @"";
+            if (!wxid.length) return;
+            UIViewController *top = [WXUIHelper topViewController];
+            if (!top || top.presentedViewController) return;
+            WXPointsStore *store = [WXPointsStore sharedStore];
+            NSString *resolved = [store resolvedWxidForWxid:wxid] ?: wxid;
+            NSString *name = [store aliasForWxid:resolved];
+            if (!name.length) name = [WXContactHelper displayNameForWxid:resolved] ?: resolved;
+            WXChatQuickDrawerVC *drawer = [WXChatQuickDrawerVC new];
+            drawer.rawWxid = wxid;
+            drawer.resolvedWxid = resolved;
+            drawer.customerName = name ?: @"客户";
+            drawer.chatPresenter = top;
+            drawer.modalPresentationStyle = UIModalPresentationOverFullScreen;
+            drawer.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+            [top presentViewController:drawer animated:NO completion:nil];
+        }];
+    }
+    static id wxRepPrefillObs = nil;
+    if (!wxRepPrefillObs) {
+        wxRepPrefillObs = [[NSNotificationCenter defaultCenter]
+            addObserverForName:@"WXRepPrefillChatDraftNotification"
+                        object:nil queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+            NSString *wxid = [note.userInfo[@"wxid"] isKindOfClass:NSString.class] ? note.userInfo[@"wxid"] : @"";
+            NSString *text = [note.userInfo[@"text"] isKindOfClass:NSString.class] ? note.userInfo[@"text"] : @"";
+            if (!wxid.length || !text.length) return;
+            void (^attemptFill)(NSInteger) = ^(NSInteger remaining) {
+                UIViewController *top = [WXUIHelper topViewController];
+                NSString *cur = [WXContactHelper accountForChatController:top];
+                if ([cur isEqualToString:wxid] && [WXInputHelper fillInputWithText:text]) {
+                    [WXMemberUI showToast:@"跟进话术已自动填入聊天框"];
+                    return;
+                }
+                if (remaining > 0) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        UIViewController *retryTop = [WXUIHelper topViewController];
+                        NSString *retryCur = [WXContactHelper accountForChatController:retryTop];
+                        if ([retryCur isEqualToString:wxid] && [WXInputHelper fillInputWithText:text]) {
+                            [WXMemberUI showToast:@"跟进话术已自动填入聊天框"];
+                        }
+                    });
+                }
+            };
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                attemptFill(1);
+            });
+        }];
+    }
     [[NSNotificationCenter defaultCenter] addObserverForName:WXMemberCustomerDidMergeNotification
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
             WXReconcileRepurchaseCustomerAliases(note.userInfo);

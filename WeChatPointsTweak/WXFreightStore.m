@@ -580,4 +580,48 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     return result;
 }
 
+
+- (NSString *)storeFilePath {
+    return self.path;
+}
+
+- (void)notifyDidChange {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:nil];
+    });
+}
+
+- (NSArray<NSDictionary *> *)recentBatches {
+    @synchronized (self) {
+        NSDictionary *state = [self readState];
+        NSDictionary *batches = [state[@"batches"] isKindOfClass:NSDictionary.class] ? state[@"batches"] : nil;
+        if (!batches.count) return @[];
+        NSMutableArray<NSDictionary *> *list = [NSMutableArray arrayWithCapacity:batches.count];
+        for (NSString *batchId in batches) {
+            NSDictionary *rec = batches[batchId];
+            if (![rec isKindOfClass:NSDictionary.class]) continue;
+            NSMutableDictionary *item = [rec mutableCopy];
+            item[@"batchId"] = batchId;
+            if (![item[@"kind"] isKindOfClass:NSString.class]) item[@"kind"] = @"grant";
+            if (![item[@"date"] isKindOfClass:NSDate.class]) {
+                NSArray *custs = [item[@"customers"] isKindOfClass:NSArray.class] ? item[@"customers"] : nil;
+                if (custs.count > 0) {
+                    NSString *opKey = [item[@"kind"] isEqualToString:@"debit"]
+                        ? [NSString stringWithFormat:@"batch_debit:%@:%@", batchId, custs.firstObject]
+                        : [NSString stringWithFormat:@"batch:%@:%@", batchId, custs.firstObject];
+                    NSDictionary *op = state[@"operations"][opKey];
+                    if ([op[@"date"] isKindOfClass:NSDate.class]) item[@"date"] = op[@"date"];
+                }
+            }
+            [list addObject:[item copy]];
+        }
+        [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            NSDate *da = [a[@"date"] isKindOfClass:NSDate.class] ? a[@"date"] : NSDate.distantPast;
+            NSDate *db = [b[@"date"] isKindOfClass:NSDate.class] ? b[@"date"] : NSDate.distantPast;
+            return [db compare:da];
+        }];
+        return [list copy];
+    }
+}
+
 @end

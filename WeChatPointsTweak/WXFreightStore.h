@@ -29,4 +29,7 @@ FOUNDATION_EXPORT NSString * const WXFreightDidChangeNotification;
                                         cents:(NSInteger)cents
                                            at:(NSDate *)date;
 - (BOOL)mergeCustomer:(NSString *)sourceWxid intoCustomer:(NSString *)targetWxid;
+- (NSArray<NSDictionary *> *)recentBatches;
+- (NSString *)storeFilePath;
+- (void)notifyDidChange;
 @end

@@ -26,8 +26,6 @@
 @end
 
 /// v1.4.0 AI 模型管理页（完整接口声明，使用前编译器需知道父类）。实现在本文件后段。
-@interface WXRepModelVC : UIViewController
-@end
 
 // v1.4.0 模型管理页的轻量取值工具（文件内静态，不依赖 AI 层内部函数）
 static NSString *WXRepVCStr(id v) {
@@ -386,76 +384,6 @@ static NSString *WXRepQueueAction(WXRepState state) {
 }
 @end
 
-@interface WXRepCustomerCell : UITableViewCell
-@property (nonatomic, strong) UILabel *nameL;
-@property (nonatomic, strong) UILabel *stateL;
-@property (nonatomic, strong) UILabel *infoL;
-@property (nonatomic, strong) UILabel *tagsL;
-@property (nonatomic, strong) UILabel *actionL;
-- (void)configure:(WXRepCustomer *)c;
-@end
-
-@implementation WXRepCustomerCell
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid {
-    if (self = [super initWithStyle:style reuseIdentifier:rid]) {
-        self.selectionStyle = UITableViewCellSelectionStyleDefault;
-        self.backgroundColor = [UIColor clearColor];
-        self.contentView.backgroundColor = [UIColor clearColor];
-        _nameL = [WXRepTheme label:@"" font:[[UIFontMetrics metricsForTextStyle:UIFontTextStyleHeadline]
-            scaledFontForFont:[WXRepTheme f15b]] color:[WXRepTheme ink]];
-        _nameL.adjustsFontForContentSizeCategory = YES;
-        _nameL.numberOfLines = 2;
-        _nameL.lineBreakMode = NSLineBreakByTruncatingTail;
-        _stateL = [WXRepListStatusLabel new];
-        _stateL.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1] scaledFontForFont:[WXRepTheme f12]];
-        _stateL.adjustsFontForContentSizeCategory = YES;
-        _stateL.numberOfLines = 1;
-        _stateL.textAlignment = NSTextAlignmentCenter;
-        _stateL.layer.borderWidth = 1;
-        _stateL.clipsToBounds = YES;
-        UIFontMetrics *detailMetrics = [UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline];
-        _infoL = [WXRepTheme label:@"" font:[detailMetrics scaledFontForFont:[WXRepTheme f12]] color:[WXRepTheme ink2]];
-        _infoL.numberOfLines = 0;
-        _infoL.adjustsFontForContentSizeCategory = YES;
-        _tagsL = [WXRepTheme label:@"" font:[detailMetrics scaledFontForFont:[UIFont systemFontOfSize:12 weight:UIFontWeightMedium]] color:[WXRepTheme brand]];
-        _tagsL.numberOfLines = 0;
-        _tagsL.adjustsFontForContentSizeCategory = YES;
-        _actionL = [WXRepTheme label:@"" font:[detailMetrics scaledFontForFont:[WXRepTheme f13]] color:[WXRepTheme ink]];
-        _actionL.numberOfLines = 2;
-        _actionL.adjustsFontForContentSizeCategory = YES;
-        [_stateL setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [_stateL setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-
-        UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
-        chevron.contentMode = UIViewContentModeScaleAspectFit;
-        chevron.tintColor = UIColor.tertiaryLabelColor;
-        chevron.accessibilityIdentifier = @"repurchase-customer-chevron";
-        _stateL.accessibilityIdentifier = @"repurchase-customer-status";
-        [chevron.widthAnchor constraintEqualToConstant:12].active = YES;
-        [chevron.heightAnchor constraintEqualToConstant:16].active = YES;
-        UIStackView *accessory = [[UIStackView alloc] initWithArrangedSubviews:@[_stateL, chevron]];
-        accessory.alignment = UIStackViewAlignmentCenter;
-        accessory.spacing = 10;
-        accessory.translatesAutoresizingMaskIntoConstraints = NO;
-        [self.contentView addSubview:accessory];
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_nameL, _infoL, _tagsL, _actionL]];
-        stack.axis = UILayoutConstraintAxisVertical;
-        stack.spacing = 6;
-        stack.translatesAutoresizingMaskIntoConstraints = NO;
-        [self.contentView addSubview:stack];
-        [NSLayoutConstraint activateConstraints:@[
-            [stack.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
-            [stack.trailingAnchor constraintEqualToAnchor:accessory.leadingAnchor constant:-12],
-            [stack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:13],
-            [stack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-13],
-            [accessory.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            [accessory.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [accessory.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:8],
-            [accessory.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-8]
-        ]];
-    }
-    return self;
-}
 static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
     if (!c) return @"";
     NSDictionary *own = [WXRepCommon readOwnStore];
@@ -503,14 +431,114 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
     return [parts componentsJoinedByString:@"\n"];
 }
 
+
+@interface WXRepCustomerCell : UITableViewCell
+@property (nonatomic, strong) UIView *cardBg;
+@property (nonatomic, strong) UILabel *avatarL;
+@property (nonatomic, strong) UILabel *nameL;
+@property (nonatomic, strong) WXRepListStatusLabel *stateL;
+@property (nonatomic, strong) UILabel *infoL;
+@property (nonatomic, strong) UILabel *tagsL;
+@property (nonatomic, strong) UILabel *actionL;
+- (void)configure:(WXRepCustomer *)c;
+@end
+
+@implementation WXRepCustomerCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid {
+    if (self = [super initWithStyle:style reuseIdentifier:rid]) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        self.backgroundColor = [UIColor clearColor];
+        self.contentView.backgroundColor = [UIColor clearColor];
+
+        _cardBg = [UIView new];
+        _cardBg.translatesAutoresizingMaskIntoConstraints = NO;
+        WXUIStyleCard(_cardBg, nil);
+        _cardBg.layer.cornerRadius = 16.0;
+        [self.contentView addSubview:_cardBg];
+
+        _avatarL = [UILabel new];
+        _avatarL.translatesAutoresizingMaskIntoConstraints = NO;
+        _avatarL.font = WXUIFont(15.0, UIFontWeightBold);
+        _avatarL.textAlignment = NSTextAlignmentCenter;
+        _avatarL.layer.cornerCurve = kCACornerCurveContinuous;
+        _avatarL.layer.cornerRadius = 11.0;
+        _avatarL.clipsToBounds = YES;
+        [_avatarL.widthAnchor constraintEqualToConstant:36.0].active = YES;
+        [_avatarL.heightAnchor constraintEqualToConstant:36.0].active = YES;
+
+        _nameL = [WXRepTheme label:@"" font:WXUIFont(15.5, UIFontWeightSemibold) color:UIColor.labelColor];
+        _nameL.adjustsFontForContentSizeCategory = YES;
+        _nameL.numberOfLines = 1;
+        _nameL.lineBreakMode = NSLineBreakByTruncatingTail;
+        [_nameL setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+        _stateL = [WXRepListStatusLabel new];
+        _stateL.font = WXUIFont(11.5, UIFontWeightSemibold);
+        _stateL.adjustsFontForContentSizeCategory = YES;
+        _stateL.numberOfLines = 1;
+        _stateL.textAlignment = NSTextAlignmentCenter;
+        _stateL.layer.borderWidth = 0.0;
+        _stateL.clipsToBounds = YES;
+        _stateL.accessibilityIdentifier = @"repurchase-customer-status";
+        [_stateL setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [_stateL setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+        UIImageView *chevron = [[UIImageView alloc] initWithImage:WXUISymbol(@"chevron.forward", 11.5, UIImageSymbolWeightSemibold)];
+        chevron.contentMode = UIViewContentModeScaleAspectFit;
+        chevron.tintColor = UIColor.tertiaryLabelColor;
+        chevron.accessibilityIdentifier = @"repurchase-customer-chevron";
+        [chevron.widthAnchor constraintEqualToConstant:9.0].active = YES;
+
+        UIView *spacer = [UIView new];
+        [spacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+        UIStackView *topRow = WXUIStack(@[_avatarL, _nameL, spacer, _stateL, chevron], UILayoutConstraintAxisHorizontal, 8.0);
+        topRow.alignment = UIStackViewAlignmentCenter;
+
+        _infoL = [WXRepTheme label:@"" font:WXUIFont(12.5, UIFontWeightRegular) color:UIColor.secondaryLabelColor];
+        _infoL.numberOfLines = 1;
+        _infoL.adjustsFontSizeToFitWidth = YES;
+        _infoL.minimumScaleFactor = 0.80;
+
+        _tagsL = [WXRepTheme label:@"" font:WXUIFont(12.0, UIFontWeightSemibold) color:WXUIAccent()];
+        _tagsL.numberOfLines = 0;
+
+        _actionL = [WXRepTheme label:@"" font:WXUIFont(12.5, UIFontWeightMedium) color:UIColor.secondaryLabelColor];
+        _actionL.numberOfLines = 2;
+
+        UIStackView *stack = WXUIStack(@[topRow, _infoL, _tagsL, _actionL], UILayoutConstraintAxisVertical, 6.0);
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        [_cardBg addSubview:stack];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_cardBg.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16.0],
+            [_cardBg.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16.0],
+            [_cardBg.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5.0],
+            [_cardBg.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5.0],
+            [stack.leadingAnchor constraintEqualToAnchor:_cardBg.leadingAnchor constant:14.0],
+            [stack.trailingAnchor constraintEqualToAnchor:_cardBg.trailingAnchor constant:-12.0],
+            [stack.topAnchor constraintEqualToAnchor:_cardBg.topAnchor constant:12.0],
+            [stack.bottomAnchor constraintEqualToAnchor:_cardBg.bottomAnchor constant:-12.0],
+        ]];
+    }
+    return self;
+}
+
+- (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
+    [super setHighlighted:highlighted animated:animated];
+    self.cardBg.backgroundColor = highlighted ? WXUISecondarySurface() : WXUISurface();
+}
+
 - (void)configure:(WXRepCustomer *)c {
     UIColor *col = [WXRepTheme stateColor:c.state];
-    _nameL.text = c.name.length ? c.name : @"未命名客户";
+    NSString *displayName = c.name.length ? c.name : @"未命名客户";
+    _avatarL.text = WXUIFirstCharacter(displayName, @"客");
+    _avatarL.textColor = col;
+    _avatarL.backgroundColor = [col colorWithAlphaComponent:0.12];
+    _nameL.text = displayName;
     NSString *state = [WXRepCommon stateTitle:c.state];
     _stateL.text = state;
-    _stateL.textColor = [WXRepTheme ink];
-    _stateL.backgroundColor = [col colorWithAlphaComponent:0.12];
-    _stateL.layer.borderColor = [col colorWithAlphaComponent:0.44].CGColor;
+    _stateL.textColor = col;
+    _stateL.backgroundColor = [col colorWithAlphaComponent:0.13];
 
     NSString *cycle = c.cycleTrusted ? [NSString stringWithFormat:@"周期 %.0f 天", c.avgCycleDays] : @"周期待确认";
     NSString *dayTxt = c.lastPurchase ? (c.daysSince == 0 ? @"今天采购" : [NSString stringWithFormat:@"距上次 %ld 天", (long)c.daysSince]) : @"暂无采购";
@@ -555,8 +583,6 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
 }
 @end
 
-#pragma mark - 作战卡（先声明，供今日列表与主页引用）
-
 @interface WXRepDetailPanel : UIView
 @property (nonatomic, strong) WXRepCustomer *customer;
 @property (nonatomic, assign) NSInteger batch;
@@ -566,6 +592,7 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
 @property (nonatomic, assign) BOOL aiLoading;
 @property (nonatomic, assign) NSUInteger aiVariationSeed;
 @property (nonatomic, copy) NSString *selectedLocalScript;
+@property (nonatomic, copy) NSString *lastCopiedDraftText;
 @property (nonatomic, strong) NSArray<NSString *> *shownScripts; // 当前三条已渲染话术（复制/采用用原文）
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *editedDrafts;
 @property (nonatomic, weak) UIViewController *hostController;
@@ -576,156 +603,6 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
 @end
 
 #pragma mark - 今日跟进浮层
-
-@interface WXRepTodayPanel : UIView <UITableViewDataSource, UITableViewDelegate>
-@property (nonatomic, strong) NSArray<WXRepCustomer *> *data;
-@property (nonatomic, strong) UIView *card;
-@property (nonatomic, strong) UILabel *titleL;
-@property (nonatomic, strong) UILabel *subL;
-@property (nonatomic, strong) UITableView *table;
-@end
-
-@implementation WXRepTodayPanel
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    if (self = [super initWithFrame:frame]) {
-        self.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.28];
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onMaskTap:)];
-        tap.cancelsTouchesInView = NO;
-        [self addGestureRecognizer:tap];
-
-        _card = [UIView new];
-        _card.layer.cornerCurve = kCACornerCurveContinuous;
-        _card.layer.cornerRadius = WXUICardRadius;
-        _card.clipsToBounds = NO;
-        WXUILiquidGlassView *glassBg = [[WXUILiquidGlassView alloc] initWithCornerRadius:WXUICardRadius circular:NO];
-        glassBg.tag = 8100;
-        glassBg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        glassBg.userInteractionEnabled = NO;
-        [_card addSubview:glassBg];
-        [self addSubview:_card];
-
-        UIView *grabber = [UIView new];
-        grabber.tag = 8101;
-        grabber.backgroundColor = WXUISeparator();
-        grabber.layer.cornerRadius = 2.5;
-        [_card addSubview:grabber];
-
-        _titleL = [WXRepTheme label:@"今日待跟进" font:WXUIFont(20.0, UIFontWeightBold) color:[WXRepTheme ink]];
-        [_card addSubview:_titleL];
-
-        _subL = [WXRepTheme label:@"按跟进优先级排序" font:WXUIFont(13.0, UIFontWeightRegular) color:[WXRepTheme ink3]];
-        [_card addSubview:_subL];
-
-        UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-        close.tag = 8102;
-        [close setTitle:@"关闭" forState:UIControlStateNormal];
-        close.tintColor = WXUIAccent();
-        close.titleLabel.font = WXUIFont(15.0, UIFontWeightSemibold);
-        [close addTarget:self action:@selector(closeAll) forControlEvents:UIControlEventTouchUpInside];
-        [_card addSubview:close];
-
-        UIButton *allBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-        allBtn.tag = 8103;
-        [allBtn setTitle:@"全部客户 ›" forState:UIControlStateNormal];
-        allBtn.titleLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
-        allBtn.tintColor = WXUIAccent();
-        allBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
-        [allBtn addTarget:self action:@selector(openAllCustomers) forControlEvents:UIControlEventTouchUpInside];
-        [_card addSubview:allBtn];
-
-        _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
-        _table.dataSource = self;
-        _table.delegate = self;
-        _table.rowHeight = UITableViewAutomaticDimension;
-        _table.estimatedRowHeight = 82;
-        _table.backgroundColor = [UIColor clearColor];
-        _table.tableFooterView = [UIView new];
-        [_card addSubview:_table];
-        [self reload];
-    }
-    return self;
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
-    CGFloat cardH = MIN(h * 0.72, 620);
-    _card.frame = CGRectMake(12, h - cardH - 16, w - 24, cardH);
-    [_card viewWithTag:8100].frame = _card.bounds;
-    CGFloat cw = _card.bounds.size.width;
-    UIView *grabber = [_card viewWithTag:8101];
-    grabber.frame = CGRectMake(cw / 2.0 - 20, 8, 40, 4);
-    UIButton *close = (UIButton *)[_card viewWithTag:8102];
-    close.frame = CGRectMake(cw - 66, 10, 54, 44);
-    UIButton *allBtn = (UIButton *)[_card viewWithTag:8103];
-    allBtn.frame = CGRectMake(cw - 118, 52, 106, 44);
-    _titleL.frame = CGRectMake([WXRepTheme pad], 18, cw - 100, 26);
-    _subL.frame = CGRectMake([WXRepTheme pad], 48, MAX(0, cw - 142), 18);
-    _table.frame = CGRectMake(8, 98, cw - 16, cardH - 106);
-}
-
-- (void)reload {
-    @try {
-        self.data = [WXRepurchaseEngine todayList];
-        self.titleL.text = [NSString stringWithFormat:@"今日待跟进 · %lu 人",
-                            (unsigned long)self.data.count];
-        [self.table reloadData];
-    } @catch (NSException *e) { self.data = @[]; }
-}
-
-- (void)onMaskTap:(UITapGestureRecognizer *)g {
-    for (UIView *v in self.subviews) {
-        if ([v isKindOfClass:[WXRepDetailPanel class]]) return;
-    }
-    CGPoint p = [g locationInView:self];
-    if (!CGRectContainsPoint(_card.frame, p)) [self closeAll];
-}
-- (void)closeAll {
-    [WXRepurchaseBall dismissPanel];
-    WXRepRestoreHostKeyWindow();
-}
-- (void)openAllCustomers {
-    [self closeAll];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepOpenMainNotification"
-                                                            object:nil
-                                                          userInfo:@{@"page": @(WXRepQueuePageAll)}];
-    });
-}
-
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    return self.data.count ?: 1;
-}
-- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
-    return self.data.count ? UITableViewAutomaticDimension : 180;
-}
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    if (self.data.count == 0) {
-        UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        c.selectionStyle = UITableViewCellSelectionStyleNone;
-        c.backgroundColor = [UIColor clearColor];
-        UIView *empty = [WXRepTheme emptyStateWithFrame:CGRectMake(0, 0, t.bounds.size.width, 180)
-                                                  title:@"今天没有要跟进的客户"
-                                               subtitle:WXRepTodayEmptyReason()];
-        [c.contentView addSubview:empty];
-        return c;
-    }
-    WXRepCustomerCell *c = [t dequeueReusableCellWithIdentifier:@"repCustomer"];
-    if (!c) c = [[WXRepCustomerCell alloc] initWithStyle:UITableViewCellStyleDefault
-                                         reuseIdentifier:@"repCustomer"];
-    [c configure:self.data[ip.row]];
-    return c;
-}
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    [t deselectRowAtIndexPath:ip animated:YES];
-    if (self.data.count == 0) return;
-    @try { [WXRepDetailPanel showForCustomer:self.data[ip.row] inView:self]; }
-    @catch (NSException *e) { NSLog(@"[Repurchase] detail exception: %@", e.reason); }
-}
-@end
-
-#pragma mark - 作战卡
 
 @interface WXRepDraftEditorVC : UIViewController
 @property (nonatomic, copy) NSString *draft;
@@ -942,10 +819,10 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
         }
         [summaryCard addSubview:kpiRow];
 
-        UILabel *oppLabel = [WXRepTheme label:@"" font:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold] color:[UIColor colorWithRed:0.75 green:0.32 blue:0.08 alpha:1]];
+        UILabel *oppLabel = [WXRepTheme label:@"" font:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold] color:WXUIWarningColor()];
         oppLabel.tag = 8462;
         oppLabel.numberOfLines = 0;
-        oppLabel.backgroundColor = [[UIColor systemOrangeColor] colorWithAlphaComponent:0.10];
+        oppLabel.backgroundColor = [WXUIWarningColor() colorWithAlphaComponent:0.12];
         oppLabel.layer.cornerRadius = 8;
         oppLabel.clipsToBounds = YES;
         [summaryCard addSubview:oppLabel];
@@ -1311,6 +1188,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
     NSString *text = self.editedDrafts[@(index)] ?: [WXRepCommon renderTemplate:original forCustomer:self.customer];
     if (!text.length) return;
     [UIPasteboard generalPasteboard].string = text;
+    self.lastCopiedDraftText = text;
     if (index == 0) {
         self.selectedLocalScript = original;
         WXRepScene scene = [WXRepurchaseEngine sceneForCustomer:self.customer];
@@ -1382,12 +1260,34 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
         WXRepToast(@"暂时无法打开此客户聊天，已复制的话术仍可粘贴");
         return;
     }
+    NSString *draftToFill = self.lastCopiedDraftText;
+    if (!draftToFill.length && self.shownScripts.count > 0) {
+        NSString *orig = self.shownScripts[0];
+        if (orig.length) {
+            draftToFill = self.editedDrafts[@0] ?: [WXRepCommon renderTemplate:orig forCustomer:self.customer];
+        }
+    }
+    if (draftToFill.length) {
+        [UIPasteboard generalPasteboard].string = draftToFill;
+    }
+    NSString *prefillText = [draftToFill copy];
     [self exitFollowUpThen:^{
         WXRepDismissWorkspaceBeforeChat(^{
+            void (^notifyPrefill)(void) = ^{
+                if (prefillText.length) {
+                    [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepPrefillChatDraftNotification"
+                                                                        object:nil
+                                                                      userInfo:@{@"wxid": wxid, @"text": prefillText}];
+                }
+            };
             UIViewController *visible = [WXContactHelper activeChatNavigationController].visibleViewController
                 ?: WXRepVisibleChatHost();
-            if ([WXContactHelper isChatForWxid:wxid controller:visible]) return;
+            if ([WXContactHelper isChatForWxid:wxid controller:visible]) {
+                notifyPrefill();
+                return;
+            }
             BOOL requested = [WXContactHelper openChatForWxid:wxid inNavigationController:visible.navigationController];
+            if (requested) notifyPrefill();
             void (^verify)(void) = ^{
                 UIViewController *destination = [WXContactHelper activeChatNavigationController].visibleViewController
                     ?: WXRepVisibleChatHost();
@@ -1424,6 +1324,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
         if (strong && index < (NSInteger)strong.shownScripts.count &&
             [strong.shownScripts[index] isEqualToString:original]) {
             strong.editedDrafts[@(index)] = text;
+            strong.lastCopiedDraftText = text;
             if (index == 0) {
                 strong.selectedLocalScript = original;
                 WXRepScene scene = [WXRepurchaseEngine sceneForCustomer:strong.customer];
@@ -1724,73 +1625,10 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
         }];
         return;
     }
-    UIView *parent = self.superview;
     [self removeFromSuperview];
-    for (UIView *v in parent.subviews) {
-        if ([v isKindOfClass:[WXRepTodayPanel class]]) [(WXRepTodayPanel *)v reload];
-    }
     WXRepRestoreHostKeyWindow();
 }
 @end
-
-#pragma mark - 话术模板编辑
-
-@interface WXRepTemplateEditVC : UIViewController
-@property (nonatomic, assign) WXRepState state;
-@property (nonatomic, strong) NSArray<UITextView *> *fields;
-@end
-
-@implementation WXRepTemplateEditVC
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    WXUIStylePage(self);
-    self.title = [NSString stringWithFormat:@"%@话术", [WXRepCommon stateTitle:self.state]];
-    self.view.backgroundColor = [WXRepTheme pageBg];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
-                                                                              style:UIBarButtonItemStyleDone
-                                                                             target:self action:@selector(save)];
-    NSArray *tpl = [WXRepCommon templatesForState:self.state];
-    WXRepStack *stack = [[WXRepStack alloc] initWithFrame:self.view.bounds];
-    stack.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view addSubview:stack];
-
-    UILabel *tip = [WXRepTheme label:@"写下你自己的口吻，插件会按状态自动选用。留空的行不会保存。"
-                                font:[WXRepTheme f12] color:[WXRepTheme ink3]];
-    [stack add:tip height:34 gap:8];
-
-    NSMutableArray *fs = [NSMutableArray array];
-    for (NSInteger i = 0; i < 3; i++) {
-        UILabel *tag = [WXRepTheme label:[NSString stringWithFormat:@"第 %ld 条", (long)(i + 1)]
-                                    font:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]
-                                   color:[WXRepTheme ink2]];
-        [stack add:tag height:18 gap:4];
-        UIView *box = [WXRepTheme cardWithFrame:CGRectZero];
-        UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(8, 6, 100, 66)];
-        tv.font = [WXRepTheme f13];
-        tv.textColor = [WXRepTheme ink];
-        tv.backgroundColor = [UIColor clearColor];
-        tv.text = (i < (NSInteger)tpl.count) ? tpl[i] : @"";
-        tv.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-        [box addSubview:tv];
-        [stack add:box height:80 gap:14];
-        [fs addObject:tv];
-    }
-    self.fields = fs;
-}
-- (void)save {
-    NSMutableArray *out = [NSMutableArray array];
-    for (UITextView *tv in self.fields) {
-        NSString *s = [tv.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (s.length) [out addObject:s];
-    }
-    if (out.count == 0) { WXRepToast(@"至少留一条话术"); return; }
-    [WXRepCommon setTemplates:out forState:self.state];
-    WXRepToast(@"已保存");
-    [self.navigationController popViewControllerAnimated:YES];
-}
-@end
-
-#pragma mark - 通用大号自适应多行文本编辑器
 
 @interface WXRepTextEditorVC : UIViewController <UITextViewDelegate>
 @property (nonatomic, copy) NSString *editorTitle;
@@ -1917,7 +1755,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
         UIButton *clr = [UIButton buttonWithType:UIButtonTypeSystem];
         [clr setTitle:@"清空内容" forState:UIControlStateNormal];
         clr.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-        clr.tintColor = [UIColor systemRedColor];
+        clr.tintColor = WXUIDangerColor();
         __weak typeof(self) weakSelf = self;
         [clr addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
             weakSelf.textView.text = @"";
@@ -2138,7 +1976,7 @@ static void WXRepOpenURLInSafari(NSString *urlStr);
     card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [v addSubview:card];
     UILabel *countPill = [WXRepTheme pill:[NSString stringWithFormat:@"%lu 条", (unsigned long)n]
-                                    color:expanded ? [WXRepTheme accent] : [WXRepTheme ink3]];
+                                    color:expanded ? WXUIAccent() : [WXRepTheme ink3]];
     CGFloat pillW = countPill.bounds.size.width;
     CGFloat cardW = card.bounds.size.width;
     CGFloat rightReserve = expanded ? pillW + 108 : pillW + 24;  // 新增按钮 76 + 两处 8pt 间距
@@ -2358,662 +2196,6 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     }];
 }
 
-@interface WXRepModelFormVC : UITableViewController
-@property (nonatomic, assign) NSInteger editIndex;
-@property (nonatomic, copy) NSDictionary *initialPreset;
-@property (nonatomic, copy) void (^onSaved)(void);
-@property (nonatomic, copy) NSString *savedURL;
-@property (nonatomic, copy) NSString *savedKey;
-@property (nonatomic, copy) NSString *presetTip;
-@property (nonatomic, copy) NSString *registerURL;
-@property (nonatomic, strong) UITextField *nameField;
-@property (nonatomic, strong) UITextField *urlField;
-@property (nonatomic, strong) UITextField *keyField;
-@property (nonatomic, strong) UITextField *modelField;
-- (instancetype)initWithEditIndex:(NSInteger)index onSaved:(void (^)(void))onSaved;
-- (instancetype)initWithPreset:(NSDictionary *)preset onSaved:(void (^)(void))onSaved;
-@end
-
-@interface WXRepAIHelpVC : UITableViewController
-@end
-
-@implementation WXRepAIHelpVC
-
-- (instancetype)init {
-    return [super initWithStyle:UITableViewStyleInsetGrouped];
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    WXUIStylePage(self);
-    self.title = @"小白 3 步配好 AI";
-    self.tableView.backgroundColor = [WXRepTheme pageBg];
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 72;
-}
-
-- (NSArray<NSArray<NSDictionary *> *> *)groupedPresets {
-    NSArray *all = [WXRepAIService presetTemplates];
-    NSMutableArray *free = [NSMutableArray array], *paid = [NSMutableArray array], *overseas = [NSMutableArray array];
-    for (NSDictionary *p in all) {
-        NSString *g = p[@"group"] ?: @"";
-        if ([g containsString:@"免费"] && [g containsString:@"国内"]) [free addObject:p];
-        else if ([g containsString:@"海外"]) [overseas addObject:p];
-        else [paid addObject:p];
-    }
-    return @[free, paid, overseas];
-}
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }
-
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return 3;
-    return [self groupedPresets][s - 1].count;
-}
-
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[@"手把手 3 步流程", @"第一步：选个永久免费平台点开注册（零成本推荐）",
-             @"付费主力 / 新人免费额度平台", @"海外高免费额度（需可访问外网）"][s];
-}
-
-- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"点击下方任意平台，可直接打开官网注册领 API Key，也能一键跳转到配置填表页。";
-    if (s == 1) return @"建议至少配 2 家免费平台，其中一家偶发 429 限流时会自动切到备用。";
-    return nil;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    c.textLabel.numberOfLines = 0;
-    c.detailTextLabel.numberOfLines = 0;
-    c.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-    c.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    c.detailTextLabel.textColor = [WXRepTheme ink2];
-    if (ip.section == 0) {
-        c.selectionStyle = UITableViewCellSelectionStyleNone;
-        c.accessoryType = UITableViewCellAccessoryNone;
-        NSArray *titles = @[@"第 1 步：打开下面任意平台官网，注册并复制 API Key",
-                            @"第 2 步：点该平台「直接去新建配置」，粘贴刚复制的 Key",
-                            @"第 3 步：点「测试连通性」显示通过 → 点右上角「保存」"];
-        NSArray *details = @[@"强烈建议新手先选「硅基流动」或「智谱」，有永久免费模型，不用花钱",
-                             @"平台名称、接口地址和模型名会自动填好，完全不用手动打字",
-                             @"保存后即可在客户跟进页一键让 AI 写回复草稿（遇限流可配备用）"];
-        c.textLabel.text = titles[ip.row];
-        c.textLabel.textColor = [WXRepTheme accent];
-        c.detailTextLabel.text = details[ip.row];
-        return c;
-    }
-    NSDictionary *p = [self groupedPresets][ip.section - 1][ip.row];
-    c.textLabel.text = [NSString stringWithFormat:@"%@  ·  %@", p[@"name"], p[@"tag"]];
-    c.detailTextLabel.text = [NSString stringWithFormat:@"注册网址：%@\n%@", p[@"registerURL"], p[@"steps"]];
-    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    return c;
-}
-
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0) return;
-    NSDictionary *p = [self groupedPresets][ip.section - 1][ip.row];
-    NSString *regURL = p[@"registerURL"] ?: @"";
-    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:p[@"name"]
-        message:[NSString stringWithFormat:@"注册网址：\n%@\n\n%@", regURL, p[@"steps"]]
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    [ac addAction:[UIAlertAction actionWithTitle:@"在浏览器打开注册页面" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        WXRepOpenURLInSafari(regURL);
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"复制注册网址" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [UIPasteboard generalPasteboard].string = regURL;
-        WXRepToast(@"已复制注册网址");
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"已拿到 Key，直接去新建配置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        WXRepModelFormVC *form = [[WXRepModelFormVC alloc] initWithPreset:p onSaved:nil];
-        [self.navigationController pushViewController:form animated:YES];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    ac.popoverPresentationController.sourceView = t;
-    ac.popoverPresentationController.sourceRect = [t rectForRowAtIndexPath:ip];
-    [self presentViewController:ac animated:YES completion:nil];
-}
-
-@end
-
-@implementation WXRepModelFormVC
-
-- (instancetype)initWithEditIndex:(NSInteger)index onSaved:(void (^)(void))onSaved {
-    if (self = [super initWithStyle:UITableViewStyleInsetGrouped]) {
-        _editIndex = index;
-        _onSaved = [onSaved copy];
-        self.title = index < 0 ? @"新增 AI 配置" : @"编辑 AI 配置";
-    }
-    return self;
-}
-
-- (instancetype)initWithPreset:(NSDictionary *)preset onSaved:(void (^)(void))onSaved {
-    if (self = [self initWithEditIndex:-1 onSaved:onSaved]) {
-        _initialPreset = [preset copy];
-    }
-    return self;
-}
-
-- (UITextField *)makeField:(NSString *)text placeholder:(NSString *)ph secure:(BOOL)secure url:(BOOL)url {
-    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectZero];
-    tf.translatesAutoresizingMaskIntoConstraints = NO;
-    tf.text = text ?: @"";
-    tf.placeholder = ph;
-    tf.secureTextEntry = secure;
-    tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    tf.autocorrectionType = UITextAutocorrectionTypeNo;
-    tf.clearButtonMode = UITextFieldViewModeWhileEditing;
-    if (url) tf.keyboardType = UIKeyboardTypeURL;
-    tf.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    return tf;
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    WXUIStylePage(self);
-    self.tableView.backgroundColor = [WXRepTheme pageBg];
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 54;
-    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-
-    NSDictionary *cur = self.editIndex >= 0 ? [WXRepAIService modelAt:self.editIndex] : (self.initialPreset ?: @{});
-    self.savedURL = self.editIndex >= 0 ? WXRepVCStr(cur[@"baseURL"]) : @"";
-    self.savedKey = self.editIndex >= 0 ? WXRepVCStr(cur[@"key"]) : @"";
-    self.registerURL = WXRepVCStr(cur[@"registerURL"]);
-    self.presetTip = WXRepVCStr(cur[@"tip"]);
-    NSString *keyHint = self.savedKey.length
-        ? [NSString stringWithFormat:@"当前 %@（同地址留空沿用）", [WXRepAIService maskedKey:self.savedKey]]
-        : @"在这里粘贴刚申请的 API Key";
-    self.nameField = [self makeField:WXRepVCStr(cur[@"name"]) placeholder:@"配置名称（如：硅基流动-免费）" secure:NO url:NO];
-    self.urlField = [self makeField:WXRepVCStr(cur[@"baseURL"]) placeholder:@"Base URL（选预设自动填入，不用手敲）" secure:NO url:YES];
-    self.keyField = [self makeField:@"" placeholder:keyHint secure:YES url:NO];
-    self.modelField = [self makeField:WXRepVCStr(cur[@"model"]) placeholder:@"模型名称（选预设自动填入）" secure:NO url:NO];
-
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
-        style:UIBarButtonItemStyleDone target:self action:@selector(saveModel)];
-}
-
-- (NSString *)resolvedKey {
-    return [WXRepAIService keyForEndpoint:(self.urlField.text ?: @"")
-                                  entered:(self.keyField.text ?: @"")
-                                 savedKey:self.savedKey
-                            savedEndpoint:self.savedURL];
-}
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return self.savedKey.length ? 4 : 3; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return self.registerURL.length ? 2 : 1;
-    if (s == 1) return 4;
-    if (s == 2) return 2;
-    return 1;
-}
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[@"第 1 步：选平台并去官网领 Key", @"第 2 步：核对字段并粘贴 API Key",
-             @"第 3 步：测试通不通，再点右上角保存", @"密钥管理"][s];
-}
-- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return self.presetTip.length ? self.presetTip : @"先点上方选一个免费/付费平台预设，地址和模型名会自动填好；还没注册可点「打开注册页面」。";
-    if (s == 1) return @"URL 会自动去尾斜杠并智能拼接 /chat/completions（兼容 /v1、/api/paas/v4、/api/v3 等）。";
-    return nil;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    if (ip.section == 1) {
-        UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        c.selectionStyle = UITableViewCellSelectionStyleNone;
-        UITextField *tf = @[self.nameField, self.urlField, self.keyField, self.modelField][ip.row];
-        [c.contentView addSubview:tf];
-        [NSLayoutConstraint activateConstraints:@[
-            [tf.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:16],
-            [tf.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-16],
-            [tf.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:12],
-            [tf.bottomAnchor constraintEqualToAnchor:c.contentView.bottomAnchor constant:-12],
-        ]];
-        if (ip.row == 2) {
-            UIButton *eye = [UIButton buttonWithType:UIButtonTypeSystem];
-            eye.frame = CGRectMake(0, 0, 34, 34);
-            [eye setImage:[UIImage systemImageNamed:@"eye"] forState:UIControlStateNormal];
-            [eye addTarget:self action:@selector(toggleKeyVisibility:) forControlEvents:UIControlEventTouchUpInside];
-            c.accessoryView = eye;
-        }
-        return c;
-    }
-    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    c.textLabel.numberOfLines = 0;
-    c.detailTextLabel.numberOfLines = 0;
-    if (ip.section == 0) {
-        if (ip.row == 0) {
-            c.textLabel.text = @"一键套用平台预设（免费 / 付费）";
-            c.textLabel.textColor = [WXRepTheme accent];
-            c.detailTextLabel.text = @"硅基流动 / 智谱 / 混元 / DeepSeek / 百炼 / 火山 / Kimi / Gemini / OpenRouter";
-        } else {
-            c.textLabel.text = @"没有 Key？点此去该平台官网注册领取";
-            c.textLabel.textColor = [UIColor systemBlueColor];
-            c.detailTextLabel.text = self.registerURL;
-        }
-        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    } else if (ip.section == 2) {
-        c.textLabel.text = ip.row == 0 ? @"测试连通性" : @"获取模型列表";
-        c.textLabel.textColor = [UIColor systemBlueColor];
-        c.detailTextLabel.text = ip.row == 0 ? @"发送极简测试消息，直接反馈成功或 401/402/404/429 原因" : @"从服务端拉取可用模型并填入";
-    } else {
-        c.textLabel.text = @"清除已保存 API Key";
-        c.textLabel.textColor = [UIColor systemRedColor];
-    }
-    return c;
-}
-
-- (void)toggleKeyVisibility:(UIButton *)btn {
-    self.keyField.secureTextEntry = !self.keyField.secureTextEntry;
-    NSString *img = self.keyField.secureTextEntry ? @"eye" : @"eye.slash";
-    [btn setImage:[UIImage systemImageNamed:img] forState:UIControlStateNormal];
-}
-
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0) {
-        if (ip.row == 1 && self.registerURL.length) {
-            UIAlertController *reg = [WXMemberUI alertControllerWithTitle:@"去官网注册并复制 API Key"
-                message:self.registerURL preferredStyle:UIAlertControllerStyleActionSheet];
-            [reg addAction:[UIAlertAction actionWithTitle:@"在浏览器打开注册页" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                WXRepOpenURLInSafari(self.registerURL);
-            }]];
-            [reg addAction:[UIAlertAction actionWithTitle:@"复制注册网址" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                [UIPasteboard generalPasteboard].string = self.registerURL;
-                WXRepToast(@"已复制注册网址");
-            }]];
-            [reg addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-            reg.popoverPresentationController.sourceView = t;
-            reg.popoverPresentationController.sourceRect = [t rectForRowAtIndexPath:ip];
-            [self presentViewController:reg animated:YES completion:nil];
-            return;
-        }
-        UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"选择平台预设"
-            message:@"选中后自动填入名称、Base URL 和推荐模型" preferredStyle:UIAlertControllerStyleActionSheet];
-        for (NSDictionary *p in [WXRepAIService presetTemplates]) {
-            NSString *title = [NSString stringWithFormat:@"[%@] %@（%@）", p[@"group"], p[@"name"], p[@"tag"]];
-            [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                self.nameField.text = p[@"name"];
-                self.urlField.text = p[@"baseURL"];
-                self.modelField.text = p[@"model"];
-                self.registerURL = p[@"registerURL"] ?: @"";
-                self.presetTip = p[@"tip"];
-                [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
-            }]];
-        }
-        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        sheet.popoverPresentationController.sourceView = self.tableView;
-        sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
-        [self presentViewController:sheet animated:YES completion:nil];
-        return;
-    }
-    if (ip.section == 2) {
-        NSString *u = self.urlField.text ?: @"";
-        NSString *k = [self resolvedKey];
-        if (ip.row == 0) {
-            WXRepToast(@"正在测试连通性…");
-            [WXRepAIService testConnectionWithBaseURL:u key:k model:(self.modelField.text ?: @"")
-                completion:^(BOOL ok, NSString *message) {
-                UIAlertController *res = [WXMemberUI alertControllerWithTitle:(ok ? @"连通性测试通过" : @"连通性测试失败")
-                    message:(ok ? [message stringByAppendingString:@"\n\n请点右上角「保存」让配置生效！"] : message)
-                    preferredStyle:UIAlertControllerStyleAlert];
-                [res addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-                [self presentViewController:res animated:YES completion:nil];
-            }];
-        } else {
-            WXRepToast(@"正在拉取模型列表…");
-            [WXRepAIService fetchModelsWithBaseURL:u key:k completion:^(NSArray<NSString *> *models, NSString *err) {
-                if (err) { WXRepToast(err); return; }
-                NSArray<NSString *> *sorted = [models sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
-                if (sorted.count <= 10) {
-                    UIAlertController *pick = [WXMemberUI alertControllerWithTitle:@"选择模型"
-                        message:@"选中后填入 Model 字段" preferredStyle:UIAlertControllerStyleActionSheet];
-                    for (NSString *mid in sorted) {
-                        [pick addAction:[UIAlertAction actionWithTitle:mid style:UIAlertActionStyleDefault
-                            handler:^(UIAlertAction *pa) { self.modelField.text = mid; }]];
-                    }
-                    [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-                    pick.popoverPresentationController.sourceView = self.tableView;
-                    pick.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
-                    [self presentViewController:pick animated:YES completion:nil];
-                } else {
-                    UIAlertController *pick = [WXMemberUI alertControllerWithTitle:@"已获取模型列表"
-                        message:[NSString stringWithFormat:@"共 %lu 个模型（展示前 10 个），若需其他模型请手动输入或复制名称。", (unsigned long)sorted.count]
-                        preferredStyle:UIAlertControllerStyleActionSheet];
-                    NSUInteger cap = MIN((NSUInteger)10, sorted.count);
-                    for (NSUInteger idx = 0; idx < cap; idx++) {
-                        NSString *mid = sorted[idx];
-                        [pick addAction:[UIAlertAction actionWithTitle:mid style:UIAlertActionStyleDefault
-                            handler:^(UIAlertAction *pa) { self.modelField.text = mid; }]];
-                    }
-                    [pick addAction:[UIAlertAction actionWithTitle:@"复制全部模型名" style:UIAlertActionStyleDefault handler:^(UIAlertAction *pa) {
-                        [UIPasteboard generalPasteboard].string = [sorted componentsJoinedByString:@"\n"];
-                        WXRepToast(@"已复制完整模型列表");
-                    }]];
-                    [pick addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-                    pick.popoverPresentationController.sourceView = self.tableView;
-                    pick.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:ip];
-                    [self presentViewController:pick animated:YES completion:nil];
-                }
-            }];
-        }
-        return;
-    }
-    if (ip.section == 3) {
-        NSMutableArray *models = [[WXRepAIService models] mutableCopy];
-        if (self.editIndex >= 0 && self.editIndex < (NSInteger)models.count) {
-            NSMutableDictionary *entry = [WXRepVCDict(models[self.editIndex]) mutableCopy];
-            entry[@"key"] = @"";
-            models[self.editIndex] = entry;
-            [WXRepAIService setModels:models];
-        }
-        self.savedKey = @"";
-        self.keyField.text = @"";
-        self.keyField.placeholder = @"在这里粘贴刚申请的 API Key";
-        [self.tableView reloadData];
-        WXRepToast(@"已清除密钥");
-    }
-}
-
-- (void)saveModel {
-    NSCharacterSet *ws = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-    NSString *baseURL = [self.urlField.text stringByTrimmingCharactersInSet:ws] ?: @"";
-    NSString *model = [self.modelField.text stringByTrimmingCharactersInSet:ws] ?: @"";
-    NSURL *parsed = [NSURL URLWithString:baseURL];
-    NSString *scheme = parsed.scheme.lowercaseString ?: @"";
-    NSString *host = parsed.host.lowercaseString ?: @"";
-    BOOL loopback = [@[@"localhost", @"127.0.0.1", @"::1", @"[::1]"] containsObject:host];
-    if (!host.length || (![scheme isEqualToString:@"https"] && !([scheme isEqualToString:@"http"] && loopback))) {
-        WXRepToast(@"请填写有效的 HTTPS 接口地址");
-        return;
-    }
-    if ([model isEqualToString:@"ep-请替换为你的接入点ID"]) {
-        WXRepToast(@"请先将 Model 替换为真实的接入点 ID（ep-xxxx）");
-        return;
-    }
-    NSMutableArray *ms = [[WXRepAIService models] mutableCopy];
-    NSMutableDictionary *d = [NSMutableDictionary dictionary];
-    NSString *nm = [self.nameField.text stringByTrimmingCharactersInSet:ws];
-    d[@"name"] = nm.length ? nm : @"未命名配置";
-    d[@"baseURL"] = baseURL;
-    d[@"key"] = [self resolvedKey];
-    d[@"model"] = model;
-    if (self.editIndex < 0) {
-        [ms addObject:d];
-        if (ms.count == 1) {
-            [WXRepAIService setModels:ms];
-            [WXRepAIService setActiveModelIndex:0];
-            if ([d[@"key"] length] > 0) [WXRepAIService setAiProvider:0];
-        } else {
-            [WXRepAIService setModels:ms];
-        }
-    } else if (self.editIndex < (NSInteger)ms.count) {
-        ms[self.editIndex] = d;
-        [WXRepAIService setModels:ms];
-        if ([d[@"key"] length] > 0 && [WXRepAIService aiProvider] < 0 && self.editIndex == [WXRepAIService activeModelIndex]) {
-            [WXRepAIService setAiProvider:0];
-        }
-    }
-    if (self.onSaved) self.onSaved();
-    WXRepToast(@"AI 配置已保存");
-    [self.navigationController popViewControllerAnimated:YES];
-}
-
-@end
-
-#pragma mark - v1.4.0 AI 模型管理（可管理条目 + 主备槽位 + 测试 + 获取模型 + 剪贴板导入导出）
-
-@interface WXRepModelVC () <UITableViewDataSource, UITableViewDelegate>
-@property (nonatomic, weak) UITableView *modelTable;
-@end
-
-@implementation WXRepModelVC
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    WXUIStylePage(self);
-    self.title = @"AI 配置管理";
-    self.view.backgroundColor = [WXRepTheme pageBg];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(onAdd)];
-
-    UILabel *tip = [WXRepTheme label:@"支持新增多套免费/付费模型配置并一键切换。主配置失败或遇 429 限流时自动切备用。"
-                                font:[WXRepTheme f12] color:[WXRepTheme ink3]];
-    tip.tag = 9201;
-    tip.numberOfLines = 0;
-
-    UITableView *t = [[UITableView alloc]
-        initWithFrame:CGRectZero
-                style:UITableViewStyleInsetGrouped];
-    t.translatesAutoresizingMaskIntoConstraints = NO;
-    t.dataSource = self; t.delegate = self;
-    t.rowHeight = UITableViewAutomaticDimension;
-    t.estimatedRowHeight = 64;
-    t.backgroundColor = [WXRepTheme pageBg];
-    t.separatorInset = UIEdgeInsetsMake(0, 56, 0, 0);
-    if (@available(iOS 15.0, *)) t.sectionHeaderTopPadding = 12;
-
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
-    [header addSubview:tip];
-    t.tableHeaderView = header;
-
-    [self.view addSubview:t];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [t.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [t.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [t.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [t.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
-    ]];
-    self.modelTable = t;
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    UITableView *t = self.modelTable;
-    UIView *header = t.tableHeaderView;
-    UILabel *tip = (UILabel *)[header viewWithTag:9201];
-    CGFloat w = t.bounds.size.width;
-    if (header && tip && w > 0) {
-        CGFloat pad = 20.0;
-        CGFloat textW = MAX(0, w - 2 * pad);
-        CGSize fit = [tip sizeThatFits:CGSizeMake(textW, CGFLOAT_MAX)];
-        CGFloat h = ceil(fit.height) + 16.0;
-        CGRect lf = CGRectMake(pad, 8, textW, ceil(fit.height));
-        if (!CGRectEqualToRect(tip.frame, lf)) tip.frame = lf;
-        if (fabs(header.frame.size.width - w) > 0.5 || fabs(header.frame.size.height - h) > 0.5) {
-            header.frame = CGRectMake(0, 0, w, h);
-            t.tableHeaderView = header;
-        }
-    }
-}
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }   // 0 模型 1 主备槽位 2 导入导出 3 帮助
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return MAX(1, (NSInteger)[WXRepAIService models].count);
-    if (s == 1) return 2;
-    if (s == 2) return 2;
-    return 1;
-}
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[@"已保存的 AI 配置（左滑删除）", @"一键切换主备配置", @"配置分享（剪贴板）", @"快速上手"][s];
-}
-- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"点击一条可编辑配置、套用免费/付费预设或测试连通性。";
-    if (s == 2) return @"导出包含模型设置；API Key 脱敏保护，不会随配置文本导出。";
-    return nil;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    if (ip.section == 0) {
-        NSArray *ms = [WXRepAIService models];
-        static NSString *rid = @"modelCell";
-        UITableViewCell *c = [t dequeueReusableCellWithIdentifier:rid];
-        if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
-        if (!ms.count) {
-            c.textLabel.text = @"还没有配置，点右上 ＋ 新增（支持免费模型预设）";
-            c.textLabel.numberOfLines = 0;
-            c.detailTextLabel.text = @"推荐：硅基流动 / 智谱 glm-4-flash / 腾讯混元";
-            c.detailTextLabel.numberOfLines = 0;
-            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            return c;
-        }
-        NSDictionary *d = WXRepVCDict(ms[ip.row]);
-        NSString *name = WXRepVCStr(d[@"name"]);
-        NSString *tags = @"";
-        if (ip.row == [WXRepAIService activeModelIndex]) tags = [tags stringByAppendingString:@"[当前主用] "];
-        if (ip.row == [WXRepAIService backupModelIndex]) tags = [tags stringByAppendingString:@"[备用] "];
-        c.textLabel.text = [NSString stringWithFormat:@"%@%@", tags, name.length ? name : @"未命名"];
-        c.textLabel.font = [WXRepTheme f15b];
-        c.textLabel.textColor = [WXRepTheme ink];
-        c.textLabel.numberOfLines = 0;
-        NSString *host = [NSURL URLWithString:WXRepVCStr(d[@"baseURL"])].host ?: @"未填地址";
-        NSString *masked = [WXRepAIService maskedKey:WXRepVCStr(d[@"key"])];
-        c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · Key %@",
-            WXRepVCStr(d[@"model"]).length ? WXRepVCStr(d[@"model"]) : @"未填模型", host, masked];
-        c.detailTextLabel.font = [WXRepTheme f11];
-        c.detailTextLabel.textColor = [WXRepTheme ink2];
-        c.detailTextLabel.numberOfLines = 0;
-        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return c;
-    }
-    static NSString *rid2 = @"slotCell";
-    UITableViewCell *c = [t dequeueReusableCellWithIdentifier:rid2];
-    if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:rid2];
-    c.textLabel.font = [WXRepTheme f15];
-    c.textLabel.textColor = [WXRepTheme ink];
-    c.detailTextLabel.font = [WXRepTheme f13];
-    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    if (ip.section == 1) {
-        NSArray *ms = [WXRepAIService models];
-        if (ip.row == 0) {
-            c.textLabel.text = @"当前启用（主用）";
-            c.imageView.image = [WXRepTheme badgeIcon:@"checkmark.seal.fill" tint:[WXRepTheme brand]];
-            NSInteger ai = [WXRepAIService activeModelIndex];
-            c.detailTextLabel.text = ai < (NSInteger)ms.count
-                ? WXRepVCStr(WXRepVCDict(ms[ai])[@"name"]) : @"未设置";
-        } else {
-            c.textLabel.text = @"备用配置（限流兜底）";
-            c.imageView.image = [WXRepTheme badgeIcon:@"arrow.triangle.branch" tint:[UIColor systemOrangeColor]];
-            NSInteger bi = [WXRepAIService backupModelIndex];
-            c.detailTextLabel.text = bi >= 0 && bi < (NSInteger)ms.count
-                ? WXRepVCStr(WXRepVCDict(ms[bi])[@"name"]) : @"未启用";
-        }
-    } else if (ip.section == 2) {
-        c.textLabel.text = ip.row == 0 ? @"导出配置（复制文本）" : @"导入配置（从剪贴板）";
-        c.imageView.image = [WXRepTheme badgeIcon:(ip.row == 0 ? @"square.and.arrow.up" : @"square.and.arrow.down") tint:[UIColor systemBlueColor]];
-        c.detailTextLabel.text = @"";
-    } else {
-        c.textLabel.text = @"免费 / 付费平台配置指南";
-        c.imageView.image = [WXRepTheme badgeIcon:@"book.fill" tint:[UIColor systemIndigoColor]];
-        c.detailTextLabel.text = @"含获取 Key 指引";
-    }
-    return c;
-}
-
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0) {
-        NSArray *ms = [WXRepAIService models];
-        if (ip.row >= (NSInteger)ms.count) { [self onAdd]; return; }
-        [self editModelAt:ip.row];
-        return;
-    }
-    if (ip.section == 1) {
-        NSArray *ms = [WXRepAIService models];
-        if (!ms.count) { WXRepToast(@"请先新增一条配置"); return; }
-        UIAlertController *ac = [WXMemberUI alertControllerWithTitle:(ip.row == 0 ? @"切换当前启用配置" : @"选择备用配置")
-            message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-        for (NSInteger i = 0; i < (NSInteger)ms.count; i++) {
-            NSString *nm = WXRepVCStr(WXRepVCDict(ms[i])[@"name"]);
-            [ac addAction:[UIAlertAction actionWithTitle:(nm.length ? nm : @"未命名")
-                style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                if (ip.row == 0) {
-                    [WXRepAIService setActiveModelIndex:i];
-                    [WXRepAIService setAiProvider:0];
-                } else {
-                    [WXRepAIService setBackupModelIndex:i];
-                }
-                [t reloadData];
-            }]];
-        }
-        if (ip.row == 1) {
-            [ac addAction:[UIAlertAction actionWithTitle:@"不启用备用" style:UIAlertActionStyleDestructive
-                handler:^(UIAlertAction *a) { [WXRepAIService setBackupModelIndex:-1]; [t reloadData]; }]];
-        }
-        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        ac.popoverPresentationController.sourceView = t;
-        ac.popoverPresentationController.sourceRect = [t rectForRowAtIndexPath:ip];
-        [self presentViewController:ac animated:YES completion:nil];
-        return;
-    }
-    if (ip.section == 3) {
-        [self.navigationController pushViewController:[WXRepAIHelpVC new] animated:YES];
-        return;
-    }
-    // section 2 导入导出
-    if (ip.row == 0) {
-        NSString *txt = [WXRepAIService exportConfigText];
-        if (!txt.length) { WXRepToast(@"导出失败，先配置模型"); return; }
-        [UIPasteboard generalPasteboard].string = txt;
-        WXRepToast(@"已复制模型设置");
-    } else {
-        NSString *txt = [UIPasteboard generalPasteboard].string;
-        if (![WXRepAIService importConfigText:txt]) { WXRepToast(@"剪贴板里没有有效配置"); return; }
-        [t reloadData];
-        WXRepToast(@"配置已导入");
-    }
-}
-
-- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip {
-    return ip.section == 0 && [WXRepAIService models].count > 0;
-}
-- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style
-    forRowAtIndexPath:(NSIndexPath *)ip {
-    if (style != UITableViewCellEditingStyleDelete || ip.section != 0) return;
-    NSMutableArray *ms = [[WXRepAIService models] mutableCopy];
-    if (ip.row >= (NSInteger)ms.count) return;
-    NSInteger oldActive = [WXRepAIService activeModelIndex];
-    NSInteger oldBackup = [WXRepAIService backupModelIndex];
-    [ms removeObjectAtIndex:ip.row];
-    [WXRepAIService setModels:ms];
-    if (!ms.count) {
-        [WXRepAIService setActiveModelIndex:0];
-        [WXRepAIService setBackupModelIndex:-1];
-        [WXRepAIService setAiProvider:-1];
-    } else {
-        if (oldActive == ip.row) [WXRepAIService setActiveModelIndex:0];
-        else if (oldActive > ip.row) [WXRepAIService setActiveModelIndex:oldActive - 1];
-        if (oldBackup == ip.row) [WXRepAIService setBackupModelIndex:-1];
-        else if (oldBackup > ip.row) [WXRepAIService setBackupModelIndex:oldBackup - 1];
-    }
-    [t reloadData];
-}
-
-- (void)onAdd {
-    [self editModelAt:-1];
-}
-
-/// 编辑（index=-1 新增）：跳转独立分组表单页（支持 9 大平台预设 + 脱敏 Key + 连通性测试）
-- (void)editModelAt:(NSInteger)index {
-    __weak typeof(self) weakSelf = self;
-    WXRepModelFormVC *form = [[WXRepModelFormVC alloc] initWithEditIndex:index onSaved:^{
-        [[weakSelf tableView] reloadData];
-    }];
-    [self.navigationController pushViewController:form animated:YES];
-}
-
-- (UITableView *)tableView {
-    for (UIView *v in self.view.subviews) {
-        if ([v isKindOfClass:[UITableView class]]) return (UITableView *)v;
-    }
-    return nil;
-}
-@end
-
-#pragma mark - 算法自检
-
 @interface WXRepAuditVC : UIViewController
 @end
 
@@ -3041,127 +2223,6 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     WXRepToast(@"自检报告已复制");
 }
 @end
-
-#pragma mark - 设置
-
-@interface WXRepRoleEditorVC : UIViewController <UITextViewDelegate>
-@property (nonatomic, copy) NSArray<NSString *> *role;
-@property (nonatomic, copy) void (^didSave)(void);
-@property (nonatomic, strong) UITextField *nameField;
-@property (nonatomic, strong) UITextView *focusField;
-@property (nonatomic, strong) UIScrollView *scroll;
-@property (nonatomic, strong) NSLayoutConstraint *keyboardBottom;
-@end
-
-@implementation WXRepRoleEditorVC
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    WXUIStylePage(self);
-    self.title = @"编辑跟进角色";
-    self.view.backgroundColor = WXUIBackground();
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
-        style:UIBarButtonItemStyleDone target:self action:@selector(saveRole)];
-    self.nameField = [UITextField new];
-    self.nameField.text = self.role[0];
-    self.nameField.borderStyle = UITextBorderStyleRoundedRect;
-    self.nameField.accessibilityLabel = @"角色名称";
-    self.nameField.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    self.nameField.adjustsFontForContentSizeCategory = YES;
-    [self.nameField.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-
-    self.focusField = [UITextView new];
-    self.focusField.text = self.role[1];
-    self.focusField.backgroundColor = WXUISurface();
-    self.focusField.textContainerInset = UIEdgeInsetsMake(12, 12, 12, 12);
-    self.focusField.layer.cornerRadius = 12;
-    self.focusField.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    self.focusField.adjustsFontForContentSizeCategory = YES;
-    self.focusField.accessibilityLabel = @"跟进重点";
-    self.focusField.accessibilityIdentifier = @"repurchase-role-focus";
-    self.focusField.delegate = self;
-    [self.focusField.heightAnchor constraintEqualToConstant:248].active = YES;
-
-    UILabel *name = [WXRepTheme label:@"我的角色名称" font:[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline] color:UIColor.labelColor];
-    UILabel *focus = [WXRepTheme label:@"说话风格与忌讳词" font:[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline] color:UIColor.labelColor];
-    UILabel *guide = [WXRepTheme label:@"只需写清：① 你的身份与主营 ② 平时说话习惯 ③ 不想说的话。新客/临近/沉睡等阶段策略由系统自动匹配。"
-                                  font:[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]
-                                 color:UIColor.secondaryLabelColor];
-    guide.numberOfLines = 0;
-    for (UILabel *label in @[name, focus, guide]) label.adjustsFontForContentSizeCategory = YES;
-    UIButton *resetPreset = [UIButton buttonWithType:UIButtonTypeSystem];
-    [resetPreset setTitle:@"恢复默认「实诚档口老板」风格" forState:UIControlStateNormal];
-    [resetPreset setTitleColor:[WXRepTheme brand] forState:UIControlStateNormal];
-    resetPreset.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-    [resetPreset addTarget:self action:@selector(applyDefaultPlaybook) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[name, self.nameField, focus, guide, self.focusField, resetPreset]];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 8;
-    [stack setCustomSpacing:20 afterView:self.nameField];
-    [stack setCustomSpacing:12 afterView:self.focusField];
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.scroll = [UIScrollView new];
-    self.scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
-    self.scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:self.scroll];
-    [self.scroll addSubview:stack];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    UILayoutGuide *viewport = self.scroll.frameLayoutGuide;
-    UILayoutGuide *content = self.scroll.contentLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [self.scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [self.scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [self.scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:18],
-        [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20],
-        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
-        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16],
-        [content.widthAnchor constraintEqualToAnchor:viewport.widthAnchor]
-    ]];
-    if (@available(iOS 15.0, *)) {
-        [self.scroll.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor].active = YES;
-    } else {
-        self.keyboardBottom = [self.scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor];
-        self.keyboardBottom.active = YES;
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(roleKeyboardMoved:)
-            name:UIKeyboardWillChangeFrameNotification object:nil];
-    }
-}
-- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
-- (void)roleKeyboardMoved:(NSNotification *)notification {
-    UIWindow *window = self.view.window;
-    if (!window) return;
-    CGRect keyboard = [self.view convertRect:[notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue]
-        fromCoordinateSpace:window.screen.coordinateSpace];
-    self.keyboardBottom.constant = -MAX(0, CGRectGetMaxY(self.view.bounds) - self.view.safeAreaInsets.bottom - CGRectGetMinY(keyboard));
-    [self.view layoutIfNeeded];
-}
-- (void)textViewDidChangeSelection:(UITextView *)field {
-    if (!field.isFirstResponder || !field.selectedTextRange) return;
-    CGRect caret = [field caretRectForPosition:field.selectedTextRange.end];
-    [self.scroll scrollRectToVisible:CGRectInset([field convertRect:caret toView:self.scroll], 0, -16) animated:NO];
-}
-- (void)applyDefaultPlaybook {
-    self.nameField.text = [WXRepAIService defaultRoleName];
-    self.focusField.text = [WXRepAIService defaultRoleFocus];
-    WXRepToast(@"已填入内置全阶段破冰模板，点右上角保存即可生效");
-}
-- (void)saveRole {
-    NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-    NSString *name = [self.nameField.text stringByTrimmingCharactersInSet:spaces];
-    NSString *focus = [self.focusField.text stringByTrimmingCharactersInSet:spaces];
-    if (!name.length || !focus.length) { WXRepToast(@"请填写角色名称和跟进重点"); return; }
-    @synchronized ([WXRepCommon class]) {
-        NSMutableDictionary *store = [WXRepCommon readOwnStore];
-        store[@"draftRole"] = name;
-        store[@"draftRoleFocus"] = focus;
-        if (![WXRepCommon writeOwnStore:store]) { WXRepToast(@"角色保存失败，请重试"); return; }
-    }
-    if (self.didSave) self.didSave();
-    [self.navigationController popViewControllerAnimated:YES];
-}
-@end
-
-#pragma mark - 多套说话人设管理
 
 @interface WXRepPersonaListVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *table;
@@ -3279,7 +2340,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         c.textLabel.text = isAct ? [NSString stringWithFormat:@"%@（当前使用）", name] : name;
         c.detailTextLabel.text = WXRepVCStr(p[@"focus"]);
         c.imageView.image = [WXRepTheme badgeIcon:isAct ? @"person.crop.circle.badge.checkmark" : @"person.text.rectangle"
-                                             tint:isAct ? [WXRepTheme brand] : [UIColor systemIndigoColor]];
+                                             tint:isAct ? [WXRepTheme brand] : WXUIBlueColor()];
         c.accessoryType = isAct ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
         return c;
     }
@@ -3290,7 +2351,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     c.textLabel.text = isAct ? [NSString stringWithFormat:@"%@（当前使用）", name] : name;
     c.detailTextLabel.text = WXRepVCStr(p[@"focus"]);
     c.imageView.image = [WXRepTheme badgeIcon:isAct ? @"sparkles" : @"person.text.rectangle"
-                                         tint:isAct ? [WXRepTheme brand] : [UIColor systemTealColor]];
+                                         tint:isAct ? [WXRepTheme brand] : WXUIAccent()];
     c.accessoryType = isAct ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     return c;
 }
@@ -3450,7 +2511,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         c.textLabel.text = isDef ? [NSString stringWithFormat:@"%@（默认）", name] : name;
         c.detailTextLabel.text = url;
         c.imageView.image = [WXRepTheme badgeIcon:isDef ? @"sparkles" : @"globe"
-                                             tint:isDef ? [WXRepTheme brand] : [UIColor systemBlueColor]];
+                                             tint:isDef ? [WXRepTheme brand] : WXUIBlueColor()];
         c.accessoryType = isDef ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
         return c;
     }
@@ -3463,12 +2524,12 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     } else if (indexPath.row == 1) {
         c.textLabel.text = @"默认生成要求";
         c.detailTextLabel.text = [WXRepCommon aiPromptRequirement];
-        c.imageView.image = [WXRepTheme badgeIcon:@"text.quote" tint:[UIColor systemIndigoColor]];
+        c.imageView.image = [WXRepTheme badgeIcon:@"text.quote" tint:WXUIBlueColor()];
     } else {
         c.textLabel.text = @"本月复购活动 / 钩子";
         NSString *hook = [WXRepCommon monthlyPromoHook];
         c.detailTextLabel.text = hook.length ? hook : @"未设置（可填满赠/上新/样卡活动，自动写进提示词）";
-        c.imageView.image = [WXRepTheme badgeIcon:@"megaphone" tint:[UIColor systemOrangeColor]];
+        c.imageView.image = [WXRepTheme badgeIcon:@"megaphone" tint:WXUIWarningColor()];
     }
     return c;
 }
@@ -3660,13 +2721,21 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     NSString *wxid = self.wxids[indexPath.row];
     NSString *name = [WXRepCommon nameForHistoryWxid:wxid];
     NSInteger left = [WXRepCommon muteDaysLeftForWxid:wxid];
+    c.backgroundColor = WXUISurface();
+    c.imageView.image = WXUIIconBadge(@"bell.slash.fill", WXUIWarningColor());
     c.textLabel.text = name.length ? name : wxid;
-    c.textLabel.textColor = [UIColor labelColor];
-    c.detailTextLabel.text = left < 0 ? @"永久免打扰 · 点此恢复提醒"
-        : [NSString stringWithFormat:@"剩余 %ld 天免打扰 · 点此立即恢复", (long)left];
-    c.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    c.textLabel.font = WXUIFont(15.5, UIFontWeightSemibold);
+    c.textLabel.textColor = UIColor.labelColor;
+    c.detailTextLabel.text = left < 0 ? @"永久免打扰"
+        : [NSString stringWithFormat:@"剩余 %ld 天免打扰", (long)left];
+    c.detailTextLabel.font = WXUIFont(12.5, UIFontWeightRegular);
+    c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.selectionStyle = UITableViewCellSelectionStyleDefault;
-    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    UIView *pill = WXUIStatusPill(@"恢复", nil, WXUIAccent(), WXUIAccentSurface(), NULL, NULL);
+    CGSize sz = [pill systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+    pill.frame = CGRectMake(0, 0, ceil(sz.width), ceil(sz.height));
+    c.accessoryView = pill;
+    c.accessoryType = UITableViewCellAccessoryNone;
     return c;
 }
 
@@ -3692,9 +2761,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 
 @interface WXRepurchaseSettingsVC () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, copy) NSArray<NSNumber *> *visibleSections;
-@property (nonatomic, assign) BOOL AIConnections;
-+ (UIViewController *)editorWithTitle:(NSString *)title sections:(NSArray<NSNumber *> *)sections
-                      AIConnections:(BOOL)AIConnections;
++ (UIViewController *)editorWithTitle:(NSString *)title sections:(NSArray<NSNumber *> *)sections;
 @end
 
 @interface WXRepReviewCardView : UIView
@@ -3877,7 +2944,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             return [NSString stringWithFormat:@"提前 %ld 天 · 新客 %ld 天回访 · 沉睡 %.1f 倍",
                     (long)[WXRepCommon advanceDays], (long)[WXRepCommon newVisitDays], [WXRepCommon sleepMultiplier]];
         } icon:@"calendar.badge.clock" open:^{
-            return [self editorWithTitle:@"跟进规则" sections:@[@0] AIConnections:NO];
+            return [self editorWithTitle:@"跟进规则" sections:@[@0]];
         }],
         [WXSettingsHubItem item:@"话术库" detailProvider:^NSString *{
             NSUInteger total = 0;
@@ -3915,7 +2982,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
                 ? (autoCol ? @"悬浮球已开 · 3 秒自动贴边 · 自检与导出" : @"悬浮球已开 · 常驻展开 · 自检与导出")
                 : @"悬浮球已隐藏 · 算法自检与记录导出";
         } icon:@"slider.horizontal.3" open:^{
-            return [self editorWithTitle:@"悬浮球与系统维护" sections:@[@3, @4] AIConnections:NO];
+            return [self editorWithTitle:@"悬浮球与系统维护" sections:@[@3, @4]];
         }]
     ];
     WXSettingsHubVC *hub = [[WXSettingsHubVC alloc] initWithTitle:@"复购设置" primary:primary support:support];
@@ -3931,57 +2998,11 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     return hub;
 }
 
-+ (UIViewController *)editorWithTitle:(NSString *)title sections:(NSArray<NSNumber *> *)sections
-                      AIConnections:(BOOL)AIConnections {
++ (UIViewController *)editorWithTitle:(NSString *)title sections:(NSArray<NSNumber *> *)sections {
     WXRepurchaseSettingsVC *editor = [self new];
     editor.title = title;
     editor.visibleSections = sections;
-    editor.AIConnections = AIConnections;
     return editor;
-}
-
-- (void)chooseDraftRole {
-    NSString *friendFocus = @"【我的身份】配合多年的老熟人档口，和客户处得像朋友，聊天轻松不端着。\n【说话习惯】多用日常口语（如“对了”“顺手问一嘴”），像随手发微信拉家常，自然不尴尬。\n【忌讳词】不用书面语，不说“您好”“如有疑问”“祝您生意兴隆”。";
-    NSString *advisorFocus = @"【我的身份】懂面料克重、手感、缩水与打版排期的专业顾问，帮服装客户省心选料。\n【说话习惯】稳重实在、言简意赅，给对方好接话的小切入点，从不催单。\n【忌讳词】不说“亲”“宝子”“很高兴为您服务”等客服套话。";
-    NSString *warmFocus = @"【我的身份】细心靠谱的档口店主，惦记老客户近况与用料体验。\n【说话习惯】语气热情真诚、有分寸不油腻，简短 1～2 句为主。\n【忌讳词】避免推销压迫感和千篇一律的机器人套话。";
-    NSArray *roles = @[
-        @[[WXRepAIService defaultRoleName], [WXRepAIService defaultRoleFocus]],
-        @[@"老熟人朋友型（轻松家常）", friendFocus],
-        @[@"专业面料顾问（稳重细心）", advisorFocus],
-        @[@"热情贴心店主（暖心熟络）", warmFocus]
-    ];
-    NSDictionary *store = [WXRepCommon readOwnStore];
-    NSString *activeName = store[@"draftRole"] ?: roles[0][0];
-    UIAlertController *picker = [WXMemberUI alertControllerWithTitle:@"我的 AI 说话人设"
-        message:@"人设只决定“你是谁、怎么说话”；新客/临近/沉睡等阶段策略由系统自动匹配。"
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    for (NSArray *role in roles) {
-        BOOL selected = [activeName isEqualToString:role[0]];
-        NSString *title = selected ? [NSString stringWithFormat:@"✓ %@", role[0]] : role[0];
-        [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self editDraftRole:role]; });
-        }]];
-    }
-    NSArray *current = @[activeName, store[@"draftRoleFocus"] ?: roles[0][1]];
-    [picker addAction:[UIAlertAction actionWithTitle:@"微调当前人设与忌讳词" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self editDraftRole:current]; });
-    }]];
-    [picker addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-    picker.popoverPresentationController.sourceView = self.view;
-    picker.popoverPresentationController.sourceRect = self.view.bounds;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-
-- (void)editDraftRole:(NSArray *)role {
-    WXRepRoleEditorVC *editor = [WXRepRoleEditorVC new];
-    editor.role = role;
-    __weak typeof(self) weakSelf = self;
-    editor.didSave = ^{
-        for (UIView *view in weakSelf.view.subviews) {
-            if ([view isKindOfClass:UITableView.class]) [(UITableView *)view reloadData];
-        }
-    };
-    [self.navigationController pushViewController:editor animated:YES];
 }
 
 - (void)viewDidLoad {
@@ -4009,23 +3030,18 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 
 - (BOOL)isGroupedRulesMode {
-    return !self.AIConnections && self.visibleSections.count == 1 && self.visibleSections.firstObject.integerValue == 0;
+    return self.visibleSections.count == 1 && self.visibleSections.firstObject.integerValue == 0;
 }
 - (NSArray<NSArray<NSNumber *> *> *)groupedRuleMap {
     return @[@[@0, @5, @6], @[@1, @2, @3, @4], @[@7, @8, @9, @10]];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t {
-    if (self.AIConnections) return 2;
     if ([self isGroupedRulesMode]) return 3;
     return self.visibleSections.count ?: 5;
 }
 - (NSInteger)settingsSectionForDisplay:(NSInteger)section {
-    if (self.AIConnections) return section == 0 ? 2 : 4;
     if ([self isGroupedRulesMode]) return 0;
     return self.visibleSections.count ? self.visibleSections[section].integerValue : section;
-}
-- (BOOL)showsConnectionMaintenance {
-    return [self.title isEqualToString:@"AI 高级设置"];
 }
 - (NSIndexPath *)settingsIndexForDisplay:(NSIndexPath *)index {
     if ([self isGroupedRulesMode]) {
@@ -4036,26 +3052,21 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         return [NSIndexPath indexPathForRow:rows[(NSUInteger)r].integerValue inSection:0];
     }
     NSInteger section = [self settingsSectionForDisplay:index.section];
-    NSInteger row = index.row + ([self showsConnectionMaintenance] && section == 4 ? 8 : 0);
-    return [NSIndexPath indexPathForRow:row inSection:section];
+    return [NSIndexPath indexPathForRow:index.row inSection:section];
 }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (self.AIConnections) return 3;
     if ([self isGroupedRulesMode]) {
         return (NSInteger)[self groupedRuleMap][(NSUInteger)MIN(MAX(0, s), 2)].count;
     }
     s = [self settingsSectionForDisplay:s];
-    if (s == 4 && self.visibleSections.count) return [self showsConnectionMaintenance] ? 2 : 8;
-    // v1.4.0：话术库统一为 8 情形单入口；v0.20.1 规则细化为 10 项 + 恢复默认
-    return s == 0 ? 11 : (s == 1 ? 1 : (s == 2 ? 4 : (s == 3 ? 2 : 10)));
+    if (s == 4 && self.visibleSections.count) return 8;
+    return s == 0 ? 11 : (s == 1 ? 1 : (s == 2 ? 4 : (s == 3 ? 2 : 8)));
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    if (self.AIConnections) return s == 0 ? @"AI 服务与上手指引（新手先点第 1 项）" : @"话术风格与缓存";
     if ([self isGroupedRulesMode]) {
         return @[@"核心提醒时机", @"新客与沉睡判定", @"防骚扰与换礼"][MIN(MAX(0, s), 2)];
     }
     s = [self settingsSectionForDisplay:s];
-    if ([self showsConnectionMaintenance] && s == 4) return @"连接与缓存";
     return @[@"提醒规则", @"话术库", @"生成方式", @"悬浮快捷入口", @"诊断与维护"][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
@@ -4137,107 +3148,72 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         c.detailTextLabel.text = [NSString stringWithFormat:@"8 类 · %lu 条", (unsigned long)total];
         return c;
     }
-    if (self.AIConnections) {
-        if (ip.section == 2) {
-            if (ip.row == 0) {
-                c.textLabel.text = @"小白 3 步配好 AI（含注册网址）";
-                c.textLabel.textColor = [WXRepTheme brand];
-                c.imageView.image = [WXRepTheme badgeIcon:@"wand.and.stars" tint:[WXRepTheme brand]];
-                c.detailTextLabel.text = @"硅基流动 / 智谱 / Gemini 免费起步 · 点开领 Key";
-            } else if (ip.row == 1) {
-                c.textLabel.text = @"当前 AI 服务";
-                c.imageView.image = [WXRepTheme badgeIcon:@"cpu" tint:[UIColor systemPurpleColor]];
-                NSArray *ms = [WXRepAIService models];
-                NSInteger ai = [WXRepAIService activeModelIndex];
-                if ([WXRepAIService aiProvider] == 0 && ai >= 0 && ai < (NSInteger)ms.count) {
-                    NSDictionary *active = WXRepVCDict(ms[ai]);
-                    c.detailTextLabel.text = [NSString stringWithFormat:@"已启用：%@（%@）",
-                        WXRepVCStr(active[@"name"]).length ? WXRepVCStr(active[@"name"]) : @"未命名",
-                        WXRepVCStr(active[@"model"]).length ? WXRepVCStr(active[@"model"]) : @"未填模型"];
-                } else {
-                    c.detailTextLabel.text = @"仅本地话术（点此一键切换已配好的模型）";
-                }
-            } else {
-                c.textLabel.text = @"管理 AI 配置（新增 / 测连通 / 切主备）";
-                c.imageView.image = [WXRepTheme badgeIcon:@"slider.horizontal.3" tint:[UIColor systemIndigoColor]];
-                c.detailTextLabel.text = [NSString stringWithFormat:@"已保存 %lu 套配置 · 主失败或遇 429 自动切备用",
-                    (unsigned long)[WXRepAIService models].count];
-            }
-            return c;
-        }
-        // section 4 mapped from display section 1
-        if (ip.row == 0) {
-            c.textLabel.text = @"我的说话人设";
-            c.imageView.image = [WXRepTheme badgeIcon:@"person.text.rectangle" tint:[WXRepTheme brand]];
-            c.detailTextLabel.text = [WXRepCommon readOwnStore][@"draftRole"] ?: [WXRepAIService defaultRoleName];
-        } else if (ip.row == 1) {
-            c.textLabel.text = @"表达口吻";
-            c.imageView.image = [WXRepTheme badgeIcon:@"bubble.left.and.bubble.right" tint:[UIColor systemBlueColor]];
-            c.detailTextLabel.text = [WXRepAIService aiToneTitle];
-        } else {
-            c.textLabel.text = @"清空 AI 缓存";
-            c.imageView.image = [WXRepTheme badgeIcon:@"trash" tint:[UIColor systemGrayColor]];
-            c.detailTextLabel.text = [WXRepAIService cacheInfo];
-        }
-        return c;
-    }
-    if (ip.section == 2) {
-        // v1.4.0：模型管理统一入口 + 通道 + 口吻 + 快捷预设（地址/Key 在模型管理页填）
-        switch (ip.row) {
-            case 0: c.textLabel.text = @"模型管理";     c.detailTextLabel.text = [NSString stringWithFormat:@"%lu 条 · 可测试/拉列表", (unsigned long)[WXRepAIService models].count]; break;
-            case 1: c.textLabel.text = @"AI 通道";     c.detailTextLabel.text = [WXRepAIService aiProviderTitle]; break;
-            case 2: c.textLabel.text = @"表达口吻";     c.detailTextLabel.text = [WXRepAIService aiToneTitle]; break;
-            case 3: c.textLabel.text = @"服务商预设";   c.detailTextLabel.text = @"一键填地址与模型"; break;
-        }
-        return c;
-    }
     if (ip.section == 3) {
+        c.backgroundColor = WXUISurface();
         c.accessoryType = UITableViewCellAccessoryNone;
         UISwitch *s = [[UISwitch alloc] init];
-        s.onTintColor = [WXRepTheme brand];
+        s.onTintColor = WXUIAccent();
         if (ip.row == 0) {
             c.textLabel.text = @"显示悬浮球";
             c.detailTextLabel.text = @"单聊点一下记账 · 主界面点一下进工作台 · 长按快捷菜单";
-            c.imageView.image = [WXRepTheme badgeIcon:@"circle.circle" tint:[WXRepTheme brand]];
+            c.imageView.image = [WXRepTheme badgeIcon:@"circle.circle.fill" tint:WXUIAccent()];
             s.on = [WXRepCommon ballEnabled];
             [s addTarget:self action:@selector(onBallSwitch:) forControlEvents:UIControlEventValueChanged];
         } else {
             c.textLabel.text = @"不用时缩到侧边";
             c.detailTextLabel.text = @"贴边 3 秒自动缩边，左右滑动可立刻缩起";
-            c.imageView.image = [WXRepTheme badgeIcon:@"sidebar.right" tint:[UIColor systemBlueColor]];
+            c.imageView.image = [WXRepTheme badgeIcon:@"sidebar.right" tint:WXUIBlueColor()];
             s.on = [WXRepCommon autoCollapseEnabled];
             [s addTarget:self action:@selector(onAutoCollapseSwitch:) forControlEvents:UIControlEventValueChanged];
         }
         c.accessoryView = s;
         return c;
     }
-    // 诊断与维护（section 4）
-    if (ip.row == 8) { c.textLabel.text = @"备用转链接（地址 + Key）"; c.detailTextLabel.text = [WXRepAIService aiBackupKey].length ? @"已填写" : @"未填写"; c.imageView.image = [WXRepTheme badgeIcon:@"link" tint:[UIColor systemOrangeColor]]; return c; }
-    if (ip.row == 9) { c.textLabel.text = @"清空 AI 缓存"; c.detailTextLabel.text = [WXRepAIService cacheInfo]; c.imageView.image = [WXRepTheme badgeIcon:@"trash" tint:[UIColor systemGrayColor]]; return c; }
+    c.backgroundColor = WXUISurface();
     switch (ip.row) {
-        case 0: c.textLabel.text = @"算法自检（看每个客户为什么被提醒）"; c.imageView.image = [WXRepTheme badgeIcon:@"stethoscope" tint:[WXRepTheme brand]]; break;
+        case 0:
+            c.textLabel.text = @"算法自检";
+            c.detailTextLabel.text = @"查看每位客户的周期计算与提醒依据";
+            c.imageView.image = [WXRepTheme badgeIcon:@"stethoscope" tint:WXUIAccent()];
+            break;
         case 1: {
-            c.textLabel.text = @"免打扰 / 延后客户名单";
+            c.textLabel.text = @"免打扰名单";
             NSUInteger mc = [WXRepCommon mutedCustomerWxids].count;
-            c.detailTextLabel.text = mc ? [NSString stringWithFormat:@"当前 %lu 人 · 点此随时恢复提醒", (unsigned long)mc] : @"当前无人免打扰";
-            c.imageView.image = [WXRepTheme badgeIcon:@"bell.slash" tint:[UIColor systemOrangeColor]];
+            c.detailTextLabel.text = mc ? [NSString stringWithFormat:@"当前 %lu 人已静音 · 点此恢复", (unsigned long)mc] : @"当前无人免打扰";
+            c.imageView.image = [WXRepTheme badgeIcon:@"bell.slash.fill" tint:WXUIWarningColor()];
             break;
         }
         case 2:
             c.textLabel.text = @"导出跟进记录（CSV）";
             c.detailTextLabel.text = [NSString stringWithFormat:@"共 %lu 条记录 · 可用表格打开复盘", (unsigned long)[WXRepCommon followHistory].count];
-            c.imageView.image = [WXRepTheme badgeIcon:@"square.and.arrow.up" tint:[WXRepTheme brand]];
+            c.imageView.image = [WXRepTheme badgeIcon:@"square.and.arrow.up" tint:WXUIBlueColor()];
             break;
         case 3:
             c.textLabel.text = @"清空全部跟进记录";
-            c.textLabel.textColor = [UIColor systemRedColor];
-            c.detailTextLabel.text = @"仅清空本机跟进记录与历史，不影响客户账本与积分";
-            c.imageView.image = [WXRepTheme badgeIcon:@"trash" tint:[UIColor systemRedColor]];
+            c.textLabel.textColor = WXUIDangerColor();
+            c.detailTextLabel.text = @"仅清空跟进历史，不影响客户账本与积分";
+            c.imageView.image = [WXRepTheme badgeIcon:@"trash.fill" tint:WXUIDangerColor()];
             break;
-        case 4: c.textLabel.text = @"查看悬浮球状态"; c.imageView.image = [WXRepTheme badgeIcon:@"info.circle" tint:[UIColor systemBlueColor]]; break;
-        case 5: c.textLabel.text = @"重新挂载悬浮球"; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.triangle.2.circlepath" tint:[UIColor systemOrangeColor]]; break;
-        case 6: c.textLabel.text = @"刷新客户名（改了微信备注后用）"; c.imageView.image = [WXRepTheme badgeIcon:@"person.crop.circle.badge.checkmark" tint:[UIColor systemTealColor]]; break;
-        case 7: c.textLabel.text = @"刷新全部数据"; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.clockwise" tint:[UIColor systemIndigoColor]]; break;
+        case 4:
+            c.textLabel.text = @"悬浮球状态";
+            c.detailTextLabel.text = @"查看窗口挂载、位置与自动缩边计时";
+            c.imageView.image = [WXRepTheme badgeIcon:@"info.circle.fill" tint:WXUINeutralColor()];
+            break;
+        case 5:
+            c.textLabel.text = @"重新挂载悬浮球";
+            c.detailTextLabel.text = @"悬浮球意外消失时点此重新加载";
+            c.imageView.image = [WXRepTheme badgeIcon:@"arrow.triangle.2.circlepath" tint:WXUIBlueColor()];
+            break;
+        case 6:
+            c.textLabel.text = @"刷新客户显示名";
+            c.detailTextLabel.text = @"修改微信备注后同步最新称呼";
+            c.imageView.image = [WXRepTheme badgeIcon:@"person.crop.circle.badge.checkmark" tint:WXUIAccent()];
+            break;
+        case 7:
+            c.textLabel.text = @"刷新全部数据";
+            c.detailTextLabel.text = @"重新读取账本并重算今日待跟进";
+            c.imageView.image = [WXRepTheme badgeIcon:@"arrow.clockwise" tint:WXUIBlueColor()];
+            break;
     }
     return c;
 }
@@ -4268,30 +3244,9 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         [self presentViewController:nav animated:YES completion:nil];
         return;
     }
-    if (self.AIConnections) {
-        if (ip.section == 2) {
-            if (ip.row == 0) [self.navigationController pushViewController:[WXRepAIHelpVC new] animated:YES];
-            else if (ip.row == 1) [self chooseSimpleAIService:t];
-            else [self.navigationController pushViewController:[WXRepModelVC new] animated:YES];
-        } else {
-            if (ip.row == 0) [self chooseDraftRole];
-            else if (ip.row == 1) [self handleAISetting:2 inSection:2 table:t];
-            else [self handleAISetting:6 inSection:4 table:t];
-        }
-        return;
-    }
-    if (ip.section == 2) {
-        if (ip.row == 0) {
-            WXRepModelVC *vc = [WXRepModelVC new];
-            [self.navigationController pushViewController:vc animated:YES];
-            return;
-        }
-        [self handleAISetting:ip.row inSection:2 table:t];
-        return;
-    }
+    if (ip.section == 2) { [self handleAISetting:ip.row inSection:2 table:t]; return; }
     if (ip.section == 3) return;
     if (ip.section == 4) {
-        if (ip.row >= 8) { [self handleAISetting:ip.row - 3 inSection:4 table:t]; return; }
         [self handleMaintenance:ip.row];
         return;
     }
@@ -4380,41 +3335,6 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     [self presentViewController:ac animated:YES completion:nil];
 }
 
-- (void)chooseSimpleAIService:(UITableView *)table {
-    NSArray *models = [WXRepAIService models];
-    UIAlertController *choice = [WXMemberUI alertControllerWithTitle:@"AI 服务"
-        message:@"支持标准 OpenAI 兼容协议（免费与付费大模型通用），可保存多套配置一键切换。"
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    [choice addAction:[UIAlertAction actionWithTitle:@"仅本地话术（不联网）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [WXRepAIService setAiProvider:-1];
-        [table reloadData];
-    }]];
-    for (NSInteger i = 0; i < (NSInteger)models.count; i++) {
-        NSDictionary *m = WXRepVCDict(models[i]);
-        NSString *name = WXRepVCStr(m[@"name"]);
-        BOOL active = ([WXRepAIService aiProvider] == 0 && [WXRepAIService activeModelIndex] == i);
-        NSString *label = [NSString stringWithFormat:@"%@%@（%@）",
-            active ? @"✓ " : @"", name.length ? name : @"未命名配置",
-            WXRepVCStr(m[@"model"]).length ? WXRepVCStr(m[@"model"]) : @"未填模型"];
-        [choice addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [WXRepAIService setActiveModelIndex:i];
-            [WXRepAIService setAiProvider:0];
-            [table reloadData];
-        }]];
-    }
-    [choice addAction:[UIAlertAction actionWithTitle:@"配置 / 管理 AI 模型…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [self.navigationController pushViewController:[WXRepModelVC new] animated:YES];
-    }]];
-    [choice addAction:[UIAlertAction actionWithTitle:@"小白 3 步配置指南（含注册网址）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [self.navigationController pushViewController:[WXRepAIHelpVC new] animated:YES];
-    }]];
-    [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    choice.popoverPresentationController.sourceView = table;
-    choice.popoverPresentationController.sourceRect = table.bounds;
-    [self presentViewController:choice animated:YES completion:nil];
-}
-
-/// v1.2.0 AI 配置：section2 行 0-5 / section4 行 5-6
 - (void)handleAISetting:(NSInteger)row inSection:(NSInteger)section table:(UITableView *)t {
     // section4：5=备用转链接 6=清缓存
     if (section == 4) {
@@ -4505,6 +3425,8 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             }]];
         }
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        ac.popoverPresentationController.sourceView = self.view;
+        ac.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
         [self presentViewController:ac animated:YES completion:nil];
         return;
     }
@@ -4763,12 +3685,12 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
             NSInteger fc = [stats[@"followedCount"] integerValue];
             NSInteger co = [stats[@"convertedOrders"] integerValue];
             NSInteger cm = [stats[@"convertedMeters"] integerValue];
-            self.queueDetail.text = [NSString stringWithFormat:@"近30天跟进 %ld 人 · 7天内复购 %ld 单（%ld 米）· 点记录可改删",
+            self.queueDetail.text = [NSString stringWithFormat:@"本月跟进 %ld 人 · 7天内复购 %ld 单（%ld 米）· 点记录可改删",
                 (long)fc, (long)co, (long)cm];
             break;
         }
     }
-    self.table.separatorStyle = (self.page == WXRepQueuePageHistory ? self.history.count : (self.shown.count + self.todayOtherCustomers.count))
+    self.table.separatorStyle = (self.page == WXRepQueuePageHistory && self.history.count)
         ? UITableViewCellSeparatorStyleSingleLine : UITableViewCellSeparatorStyleNone;
     [self.table reloadData];
 }
@@ -4931,21 +3853,54 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.page != WXRepQueuePageHistory || indexPath.row >= (NSInteger)self.history.count) return nil;
-    NSDictionary *record = self.history[indexPath.row];
-    NSString *wxid = WXRepVCStr(record[@"wxid"]);
-    NSString *stamp = WXRepVCStr(record[@"stamp"]);
     __weak typeof(self) weakSelf = self;
-    UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
-        title:@"删除" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
-            BOOL ok = [WXRepCommon deleteFollowHistoryMatchingWxid:wxid stamp:stamp];
+    if (self.page == WXRepQueuePageHistory) {
+        if (indexPath.row >= (NSInteger)self.history.count) return nil;
+        NSDictionary *record = self.history[indexPath.row];
+        NSString *wxid = WXRepVCStr(record[@"wxid"]);
+        NSString *stamp = WXRepVCStr(record[@"stamp"]);
+        UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+            title:@"删除" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+                BOOL ok = [WXRepCommon deleteFollowHistoryMatchingWxid:wxid stamp:stamp];
+                if (ok) {
+                    WXRepToast(@"已删除该条跟进记录");
+                    [weakSelf reload];
+                }
+                completionHandler(ok);
+            }];
+        return [UISwipeActionsConfiguration configurationWithActions:@[del]];
+    }
+    WXRepCustomer *target = nil;
+    if (self.page == WXRepQueuePageToday && indexPath.section == 1) {
+        if (indexPath.row < (NSInteger)self.todayOtherCustomers.count) target = self.todayOtherCustomers[(NSUInteger)indexPath.row];
+    } else if (indexPath.row < (NSInteger)self.shown.count) {
+        target = self.shown[(NSUInteger)indexPath.row];
+    }
+    if (!target || !target.wxid.length) return nil;
+    UIContextualAction *doneAct = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"已联系" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+            BOOL ok = [WXRepCommon markFollowed:target.wxid note:@"列表快捷标记" name:target.name];
             if (ok) {
-                WXRepToast(@"已删除该条跟进记录");
+                [WXRepurchaseEngine invalidate];
+                [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+                WXRepToast(@"已标记今日已联系");
                 [weakSelf reload];
             }
             completionHandler(ok);
         }];
-    return [UISwipeActionsConfiguration configurationWithActions:@[del]];
+    doneAct.backgroundColor = WXUIAccent();
+
+    UIContextualAction *muteAct = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"延后7天" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+            [WXRepCommon setMuteDays:7 forWxid:target.wxid];
+            [WXRepurchaseEngine invalidate];
+            [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+            WXRepToast(@"已延后 7 天提醒");
+            [weakSelf reload];
+            completionHandler(YES);
+        }];
+    muteAct.backgroundColor = WXUIWarningColor();
+    return [UISwipeActionsConfiguration configurationWithActions:@[doneAct, muteAct]];
 }
 
 - (void)editOrDeleteHistoryRecord:(NSDictionary *)record {

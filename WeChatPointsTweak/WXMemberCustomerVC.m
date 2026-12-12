@@ -8,6 +8,7 @@
 #import "WXSyncService.h"
 #import "WXMemberCommand.h"
 #import "WXUIHelper.h"
+#import "WXPluginBridge.h"
 #import "../Repurchase/WXRepurchaseBall.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseVC.h"
@@ -306,30 +307,46 @@ static NSDictionary *WXShippingFromText(NSString *text) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     WXUIStylePage(self);
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 62.0;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return self.records.count ? @"推荐奖励流水" : @"暂无推荐记录";
+    return self.records.count ? [NSString stringWithFormat:@"推荐奖励流水 · %lu 笔", (unsigned long)self.records.count] : nil;
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return MAX(1, self.records.count);
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"referral"] ?:
-        [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"referral"];
-    WXUIStyleCell(cell);
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
     if (!self.records.count) {
-        cell.textLabel.text = @"暂无推荐记录";
-        cell.detailTextLabel.text = @"当该客户推荐新客户且记账完成后会显示在这里";
-        cell.imageView.image = WXUIIconBadge(@"person.2", WXUIAccent());
-        return cell;
+        UITableViewCell *empty = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+        WXUIStyleCell(empty);
+        empty.selectionStyle = UITableViewCellSelectionStyleNone;
+        empty.textLabel.text = @"暂无推荐记录";
+        empty.detailTextLabel.text = @"当该客户推荐新客户且记账完成后会显示在这里";
+        empty.imageView.image = WXUIIconBadge(@"person.2", WXUINeutralColor());
+        return empty;
     }
-    WXPointsRecord *record = self.records[path.row];
-    cell.textLabel.text = [NSString stringWithFormat:@"%lu 人 · %ld 积分%@",
-        (unsigned long)record.referralCount, (long)record.delta, record.reversed ? @" · 已撤销" : @""];
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · 每人 %lu 积分",
-        record.date, (unsigned long)record.referralRate];
-    cell.imageView.image = WXUIIconBadge(@"person.2.fill", WXUIAccent());
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"referral-bill"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"referral-bill"];
+        cell.backgroundColor = WXUISurface();
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
+    WXPointsRecord *record = self.records[(NSUInteger)path.row];
+    cell.imageView.image = WXUIIconBadge(@"person.2.fill", record.reversed ? WXUINeutralColor() : WXUIHonor());
+    NSMutableAttributedString *left = [[NSMutableAttributedString alloc] initWithString:
+        [NSString stringWithFormat:@"推荐 %lu 人%@", (unsigned long)record.referralCount, record.reversed ? @"（已撤销）" : @""]
+        attributes:@{NSFontAttributeName: WXUIFont(15.0, UIFontWeightSemibold),
+                     NSForegroundColorAttributeName: record.reversed ? UIColor.tertiaryLabelColor : UIColor.labelColor}];
+    [left appendAttributedString:[[NSAttributedString alloc] initWithString:
+        [NSString stringWithFormat:@"\n%@ · 每人 %lu 分", record.date ?: @"", (unsigned long)record.referralRate]
+        attributes:@{NSFontAttributeName: WXUIFont(12.0, UIFontWeightRegular),
+                     NSForegroundColorAttributeName: UIColor.secondaryLabelColor}]];
+    cell.textLabel.numberOfLines = 0;
+    cell.textLabel.attributedText = left;
+    cell.detailTextLabel.font = [UIFont monospacedDigitSystemFontOfSize:15.5 weight:UIFontWeightBold];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"+%ld 分", (long)record.delta];
+    cell.detailTextLabel.textColor = record.reversed ? UIColor.tertiaryLabelColor : WXUIAccent();
     return cell;
 }
 @end
@@ -361,29 +378,43 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     WXUIStylePage(self);
     self.title = @"运费补贴账户";
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 60;
+    self.tableView.estimatedRowHeight = 62;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     NSDictionary *account = [WXFreightStore.shared summaryForCustomer:self.customer at:NSDate.date];
     self.entries = [[account[@"ledger"] reverseObjectEnumerator] allObjects];
+    NSInteger balCents = [account[@"balance"] integerValue];
+
+    UILabel *custLbl = WXUILabel(self.customerName ?: @"客户", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
+    UIView *expPill = WXUIStatusPill([WXFreightStore expirationSummaryForAccount:account], nil,
+        balCents > 0 ? WXUIAccent() : UIColor.secondaryLabelColor,
+        balCents > 0 ? WXUIAccentSurface() : WXUISecondarySurface(), NULL, NULL);
+    UIView *sp = [UIView new];
+    [sp setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *topMeta = WXUIStack(@[custLbl, sp, expPill], UILayoutConstraintAxisHorizontal, 8.0);
+    topMeta.alignment = UIStackViewAlignmentCenter;
+
     WXUIBentoMetricView *balanceMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"可用运费补贴余额" symbol:@"truck.box.fill" tint:WXUIAccent()];
-    [balanceMetric setValue:(account.count ? [WXFreightStore amountFromCents:[account[@"balance"] integerValue]] : @"—")
-                       unit:(account.count ? @"元" : @"") accentColor:UIColor.labelColor fontSize:30.0];
-    UIView *hero = WXUICardWithContent(WXUIStack(@[
-        WXUILabel(self.customerName ?: @"客户", UIFontTextStyleFootnote, UIColor.secondaryLabelColor),
-        balanceMetric
-    ], UILayoutConstraintAxisVertical, 8), nil, 16);
-    UIView *expiry = WXUICardWithContent(WXUILabel([WXFreightStore expirationSummaryForAccount:account],
-        UIFontTextStyleSubheadline, WXUIHonor()), [WXUIHonor() colorWithAlphaComponent:0.12], 14);
+    [balanceMetric setValue:(account.count ? [WXFreightStore amountFromCents:balCents] : @"—")
+                       unit:(account.count ? @"元" : @"") accentColor:(balCents > 0 ? WXUIAccent() : UIColor.labelColor) fontSize:30.0];
+
+    UIView *sep = [UIView new];
+    sep.backgroundColor = WXUISeparator();
+    [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
+
     WXUIBentoMetricView *grantedMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"累计获得" symbol:@"plus.circle.fill" tint:WXUIAccent()];
-    WXUIBentoMetricView *usedMetric    = [[WXUIBentoMetricView alloc] initWithTitle:@"累计使用" symbol:@"minus.circle.fill" tint:WXUIAccent()];
+    WXUIBentoMetricView *usedMetric    = [[WXUIBentoMetricView alloc] initWithTitle:@"累计使用" symbol:@"minus.circle.fill" tint:WXUIBlueColor()];
     WXUIBentoMetricView *expiredMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"累计过期" symbol:@"hourglass" tint:WXUIHonor()];
-    [grantedMetric setValue:(account.count ? [WXFreightStore amountFromCents:[account[@"granted"] integerValue]] : @"—") unit:(account.count ? @"元" : @"") accentColor:UIColor.labelColor];
-    [usedMetric setValue:(account.count ? [WXFreightStore amountFromCents:[account[@"used"] integerValue]] : @"—") unit:(account.count ? @"元" : @"") accentColor:UIColor.labelColor];
-    [expiredMetric setValue:(account.count ? [WXFreightStore amountFromCents:[account[@"expired"] integerValue]] : @"—") unit:(account.count ? @"元" : @"") accentColor:UIColor.labelColor];
+    [grantedMetric setValue:(account.count ? [WXFreightStore amountFromCents:[account[@"granted"] integerValue]] : @"—") unit:(account.count ? @"元" : @"") accentColor:UIColor.labelColor fontSize:17.0];
+    [usedMetric setValue:(account.count ? [WXFreightStore amountFromCents:[account[@"used"] integerValue]] : @"—") unit:(account.count ? @"元" : @"") accentColor:UIColor.labelColor fontSize:17.0];
+    [expiredMetric setValue:(account.count ? [WXFreightStore amountFromCents:[account[@"expired"] integerValue]] : @"—") unit:(account.count ? @"元" : @"") accentColor:UIColor.labelColor fontSize:17.0];
     WXUIBentoGridCard *statsCard = [[WXUIBentoGridCard alloc] initWithMetrics:@[grantedMetric, usedMetric, expiredMetric] title:nil];
+    statsCard.embedded = YES;
+
+    UIView *unifiedHero = WXUICardWithContent(WXUIStack(@[topMeta, balanceMetric, sep, statsCard],
+        UILayoutConstraintAxisVertical, 10.0), nil, 16.0);
 
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
     UILayoutConstraintAxis axis = large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
@@ -397,14 +428,14 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     [debit addTarget:self action:@selector(debit) forControlEvents:UIControlEventTouchUpInside];
     [restore addTarget:self action:@selector(restore) forControlEvents:UIControlEventTouchUpInside];
     grant.enabled = debit.enabled = restore.enabled = account.count > 0;
-    UIStackView *operations = WXUIStack(@[grant, debit], axis, 10);
+    UIStackView *operations = WXUIStack(@[grant, debit, restore], axis, 8);
     operations.distribution = large ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
+
     UISegmentedControl *filter = [WXMemberUI styledSegmentedControlWithItems:@[@"全部", @"获得", @"使用", @"过期"]];
     filter.selectedSegmentIndex = self.filterIndex;
     filter.accessibilityIdentifier = @"freight-ledger-filter";
     [filter addTarget:self action:@selector(filterEntries:) forControlEvents:UIControlEventValueChanged];
-    WXUISetTableHeader(self.tableView, WXUIStack(@[hero, expiry, statsCard,
-        operations, restore, WXUISectionHeader(@"运费补贴流水"), filter],
+    WXUISetTableHeader(self.tableView, WXUIStack(@[unifiedHero, operations, WXUISectionHeader(@"运费补贴流水"), filter],
         UILayoutConstraintAxisVertical, 12));
     [self filterEntries:filter];
 }
@@ -428,20 +459,40 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"FreightEntry"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"FreightEntry"];
-    WXUIStyleCell(cell);
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"FreightEntry"];
+    cell.backgroundColor = WXUISurface();
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     NSDictionary *entry = self.visibleEntries.count ? self.visibleEntries[indexPath.row] : nil;
+    if (!entry) {
+        cell.imageView.image = WXUIIconBadge(@"tray", WXUINeutralColor());
+        cell.textLabel.text = @"暂无流水";
+        cell.textLabel.font = WXUIFont(15.0, UIFontWeightMedium);
+        cell.textLabel.textColor = UIColor.secondaryLabelColor;
+        cell.detailTextLabel.text = nil;
+        return cell;
+    }
     NSString *kind = entry[@"kind"] ?: @"";
     NSDictionary *names = @{@"grant":@"发放补贴", @"restore":@"退回补贴", @"debit":@"扣除补贴", @"expire":@"补贴到期"};
-    NSDictionary *icons = @{@"grant":@"plus.circle", @"restore":@"arrow.uturn.backward", @"debit":@"minus.circle", @"expire":@"hourglass"};
+    NSDictionary *icons = @{@"grant":@"plus.circle.fill", @"restore":@"arrow.uturn.backward.circle.fill", @"debit":@"minus.circle.fill", @"expire":@"hourglass"};
     BOOL credit = [kind isEqualToString:@"grant"] || [kind isEqualToString:@"restore"];
-    cell.textLabel.text = entry ? [NSString stringWithFormat:@"%@  %@¥%@", names[kind] ?: @"运费操作",
-        credit ? @"+" : @"−", [WXFreightStore amountFromCents:[entry[@"cents"] integerValue]]] : @"暂无流水";
-    cell.imageView.image = WXUIIconBadge(icons[kind] ?: @"tray", [kind isEqualToString:@"expire"] ? WXUIHonor() : WXUIAccent());
-    cell.detailTextLabel.text = entry ? [NSString stringWithFormat:@"%@ · 余额 ¥%@%@%@",
-        [WXRepCommon formatDate:entry[@"date"]], [WXFreightStore amountFromCents:[entry[@"after"] integerValue]],
-        [entry[@"note"] length] ? @"\n" : @"", entry[@"note"] ?: @""] : nil;
+    UIColor *tint = [kind isEqualToString:@"expire"] ? WXUIHonor() : (credit ? WXUIAccent() : WXUIDangerColor());
+    NSString *amt = [WXFreightStore amountFromCents:[entry[@"cents"] integerValue]];
+    NSString *after = [WXFreightStore amountFromCents:[entry[@"after"] integerValue]];
+    NSString *note = [entry[@"note"] isKindOfClass:NSString.class] ? entry[@"note"] : @"";
+    NSString *title = [NSString stringWithFormat:@"%@ %@¥%@", names[kind] ?: @"运费操作", credit ? @"+" : @"−", amt];
+    NSString *sub = note.length
+        ? [NSString stringWithFormat:@"%@ · %@", [WXRepCommon formatDate:entry[@"date"]], note]
+        : [WXRepCommon formatDate:entry[@"date"]];
+    NSMutableAttributedString *left = [[NSMutableAttributedString alloc] initWithString:title
+        attributes:@{NSFontAttributeName: WXUIFont(15.0, UIFontWeightSemibold), NSForegroundColorAttributeName: UIColor.labelColor}];
+    [left appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:(sub ?: @"")]
+        attributes:@{NSFontAttributeName: WXUIFont(12.0, UIFontWeightRegular), NSForegroundColorAttributeName: UIColor.secondaryLabelColor}]];
+    cell.imageView.image = WXUIIconBadge(icons[kind] ?: @"tray", tint);
+    cell.textLabel.numberOfLines = 0;
+    cell.textLabel.attributedText = left;
+    cell.detailTextLabel.font = [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightMedium];
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"余 ¥%@", after];
     return cell;
 }
 @end
@@ -463,7 +514,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     WXUIStylePage(self);
     self.title = self.purchases ? @"采购记录" : @"积分账户";
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 58;
+    self.tableView.estimatedRowHeight = 62;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -473,18 +524,31 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     NSString *numStr = self.purchases ? [NSNumberFormatter localizedStringFromNumber:@([store metersForWxid:self.customer]) numberStyle:NSNumberFormatterDecimalStyle]
         : [NSNumberFormatter localizedStringFromNumber:@([store pointsForWxid:self.customer]) numberStyle:NSNumberFormatterDecimalStyle];
     WXUIBentoMetricView *heroMetric = [[WXUIBentoMetricView alloc] initWithTitle:caption
-        symbol:(self.purchases ? @"shippingbox.fill" : @"star.fill") tint:WXUIAccent()];
+        symbol:(self.purchases ? @"shippingbox.fill" : @"star.fill") tint:(self.purchases ? WXUIAccent() : WXUIHonor())];
     [heroMetric setValue:numStr unit:(self.purchases ? @"米" : @"分") accentColor:UIColor.labelColor fontSize:30.0];
     WXUISetTableHeader(self.tableView, WXUICardWithContent(WXUIStack(@[
         WXUILabel([store aliasForWxid:self.customer], UIFontTextStyleFootnote, UIColor.secondaryLabelColor),
         heroMetric
     ], UILayoutConstraintAxisVertical, 8), nil, 16));
+
+    NSDateFormatter *monthFmt = [NSDateFormatter new];
+    monthFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    monthFmt.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    monthFmt.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    monthFmt.dateFormat = @"yyyy-MM";
+
     NSMutableArray *months = [NSMutableArray array];
     NSMutableArray *groups = [NSMutableArray array];
     NSArray *records = [store recordsForWxid:self.customer limit:500];
     for (WXPointsRecord *record in records) {
         if (self.purchases ? record.meters == 0 : record.delta == 0) continue;
-        NSString *month = record.date.length >= 7 ? [record.date substringToIndex:7] : @"日期未登记";
+        NSString *month = nil;
+        if (record.stamp > 0) {
+            month = [monthFmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:record.stamp]];
+        }
+        if (!month.length) {
+            month = record.date.length >= 7 ? [record.date substringToIndex:7] : @"日期未登记";
+        }
         NSUInteger index = [months indexOfObject:month];
         if (index == NSNotFound) {
             index = months.count;
@@ -504,27 +568,56 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (!self.months.count) return nil;
-    return [NSString stringWithFormat:@"%@ · %lu 笔", self.months[section], (unsigned long)self.groups[section].count];
+    NSArray<WXPointsRecord *> *recs = self.groups[section];
+    NSInteger netSum = 0;
+    for (WXPointsRecord *r in recs) {
+        if (!r.reversed) netSum += (self.purchases ? r.meters : r.delta);
+    }
+    return [NSString stringWithFormat:@"%@ · %lu 笔 · 净 %+ld %@",
+        self.months[section], (unsigned long)recs.count, (long)netSum, self.purchases ? @"米" : @"分"];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"AccountRecord"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"AccountRecord"];
-    WXUIStyleCell(cell);
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"AccountRecord"];
+    cell.backgroundColor = WXUISurface();
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     WXPointsRecord *record = self.groups.count ? self.groups[indexPath.section][indexPath.row] : nil;
     if (!record) {
         cell.textLabel.text = @"暂无记录";
+        cell.textLabel.font = WXUIFont(15.0, UIFontWeightMedium);
+        cell.textLabel.textColor = UIColor.secondaryLabelColor;
         cell.detailTextLabel.text = nil;
-        cell.imageView.image = WXUIIconBadge(@"tray", nil);
+        cell.imageView.image = WXUIIconBadge(@"tray", WXUINeutralColor());
         return cell;
     }
-    NSString *kind = record.meters > 0 ? @"采购" : (record.meters < 0 ? @"退货" :
-        ([record.kind isEqualToString:WXMemberRedemptionKind] ? @"兑换" : @"积分调整"));
+    NSString *kind = record.meters > 0 ? @"采购下单" : (record.meters < 0 ? @"退货" :
+        ([record.kind isEqualToString:WXMemberRedemptionKind] ? @"礼品兑换" : (record.referralCount > 0 ? @"推荐奖励" : @"积分调整")));
     NSInteger change = self.purchases ? record.meters : record.delta;
-    cell.textLabel.text = [NSString stringWithFormat:@"%@  %+ld %@%@", kind, (long)change,
-        self.purchases ? @"米" : @"分", record.reversed ? @" · 已撤销" : @""];
-    cell.detailTextLabel.text = record.note.length ? [NSString stringWithFormat:@"%@\n%@", record.date ?: @"", record.note] : record.date;
-    cell.imageView.image = WXUIIconBadge(self.purchases ? @"shippingbox" : @"cylinder", change < 0 ? WXUIHonor() : WXUIAccent());
+    UIColor *tint = record.reversed ? WXUINeutralColor()
+        : (change < 0 ? WXUIDangerColor() : (self.purchases ? WXUIAccent() : WXUIHonor()));
+    NSString *title = record.note.length ? [NSString stringWithFormat:@"%@ · %@", kind, record.note] : kind;
+    if (record.reversed) title = [title stringByAppendingString:@"（已撤销）"];
+    NSString *dateTxt = record.date ?: @"";
+    if (record.stamp > 0) {
+        NSDateFormatter *df = [NSDateFormatter new];
+        df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        df.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+        df.dateFormat = @"MM-dd HH:mm";
+        dateTxt = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:record.stamp]] ?: dateTxt;
+    }
+    NSMutableAttributedString *left = [[NSMutableAttributedString alloc] initWithString:title
+        attributes:@{NSFontAttributeName: WXUIFont(14.5, UIFontWeightSemibold),
+                     NSForegroundColorAttributeName: record.reversed ? UIColor.tertiaryLabelColor : UIColor.labelColor}];
+    [left appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:dateTxt]
+        attributes:@{NSFontAttributeName: WXUIFont(12.0, UIFontWeightRegular),
+                     NSForegroundColorAttributeName: UIColor.secondaryLabelColor}]];
+    cell.imageView.image = WXUIIconBadge(self.purchases ? (change < 0 ? @"arrow.uturn.backward" : @"shippingbox.fill")
+                                                        : (change < 0 ? @"minus.circle.fill" : @"star.fill"), tint);
+    cell.textLabel.numberOfLines = 0;
+    cell.textLabel.attributedText = left;
+    cell.detailTextLabel.font = [UIFont monospacedDigitSystemFontOfSize:15.5 weight:UIFontWeightBold];
+    cell.detailTextLabel.textColor = tint;
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%+ld %@", (long)change, self.purchases ? @"米" : @"分"];
     return cell;
 }
 @end
@@ -640,6 +733,7 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
 @property (nonatomic, strong) UILabel *contactLbl;
 @property (nonatomic, strong) UILabel *addressLbl;
 @property (nonatomic, strong) UIView *emptyPromptBox;
+@property (nonatomic, copy) void (^onCopyShipping)(void);
 - (void)configureContact:(NSString *)contact address:(NSString *)address;
 @end
 
@@ -656,10 +750,21 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         _contactLbl.lineBreakMode = NSLineBreakByTruncatingTail;
         [_contactLbl setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
-        UIView *editPill = WXUIStatusPill(@"编辑", nil, WXUIAccent(), WXUIAccentSurface(), NULL, NULL);
+        UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        [copyBtn setTitle:@"复制" forState:UIControlStateNormal];
+        [copyBtn setTitleColor:WXUIAccent() forState:UIControlStateNormal];
+        copyBtn.titleLabel.font = WXUIFont(12.0, UIFontWeightSemibold);
+        copyBtn.backgroundColor = WXUIAccentSurface();
+        copyBtn.layer.cornerCurve = kCACornerCurveContinuous;
+        copyBtn.layer.cornerRadius = 11.0;
+        copyBtn.contentEdgeInsets = UIEdgeInsetsMake(4.5, 10.0, 4.5, 10.0);
+        [copyBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [copyBtn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [copyBtn addTarget:self action:@selector(copyShippingTapped) forControlEvents:UIControlEventTouchUpInside];
+
         UIView *spacer = [UIView new];
         [spacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
-        UIStackView *topRow = WXUIStack(@[_contactLbl, spacer, editPill], UILayoutConstraintAxisHorizontal, 8.0);
+        UIStackView *topRow = WXUIStack(@[_contactLbl, spacer, copyBtn], UILayoutConstraintAxisHorizontal, 8.0);
         topRow.alignment = UIStackViewAlignmentCenter;
 
         _addressLbl = WXUILabel(@"", UIFontTextStyleFootnote, UIColor.secondaryLabelColor);
@@ -711,6 +816,9 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
         self.addressLbl.text = address.length ? address : @"未填写详细地址";
         self.addressLbl.hidden = (address.length == 0);
     }
+}
+- (void)copyShippingTapped {
+    if (self.onCopyShipping) self.onCopyShipping();
 }
 @end
 
@@ -901,7 +1009,20 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     self.titleLbl.textColor = record.reversed ? UIColor.tertiaryLabelColor : UIColor.labelColor;
 
     NSString *shortDate = record.date ?: @"";
-    if (shortDate.length >= 16) shortDate = [shortDate substringWithRange:NSMakeRange(5, 11)]; // MM-dd HH:mm
+    if (record.stamp > 0) {
+        static NSDateFormatter *leFmt;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            leFmt = [NSDateFormatter new];
+            leFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+            leFmt.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+            leFmt.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+            leFmt.dateFormat = @"MM-dd HH:mm";
+        });
+        shortDate = [leFmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:record.stamp]] ?: shortDate;
+    } else if (shortDate.length >= 16) {
+        shortDate = [shortDate substringWithRange:NSMakeRange(5, 11)];
+    }
     NSMutableArray *metas = [NSMutableArray array];
     if (shortDate.length) [metas addObject:shortDate];
     if (record.fromCloud) [metas addObject:(record.cloudRep.length ? [NSString stringWithFormat:@"云端(%@)", record.cloudRep] : @"云端")];
@@ -1225,6 +1346,87 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
 - (void)tapDebit { if (self.onQuickDebit) self.onQuickDebit(); }
 @end
 
+
+/// 合并目标客户搜索选择器（解决客户数多时系统 ActionSheet 过长的问题）
+@interface WXMergeTargetPickerVC : UITableViewController <UISearchResultsUpdating>
+@property (nonatomic, copy) NSString *sourceWxid;
+@property (nonatomic, copy) NSArray<NSString *> *allTargets;
+@property (nonatomic, copy) NSArray<NSString *> *filteredTargets;
+@property (nonatomic, strong) UISearchController *searchController;
+@property (nonatomic, copy) void (^onSelectTarget)(NSString *targetWxid);
+@end
+
+@implementation WXMergeTargetPickerVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    WXUIStylePage(self);
+    self.title = @"选择合并目标客户";
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 58.0;
+    self.filteredTargets = self.allTargets ?: @[];
+    self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
+    self.searchController.searchResultsUpdater = self;
+    self.searchController.obscuresBackgroundDuringPresentation = NO;
+    self.searchController.searchBar.placeholder = @"搜索客户名、手机号或识别码";
+    self.searchController.searchBar.tintColor = WXUIAccent();
+    self.navigationItem.searchController = self.searchController;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.definesPresentationContext = YES;
+}
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    NSString *q = [searchController.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    if (!q.length) {
+        self.filteredTargets = self.allTargets ?: @[];
+        [self.tableView reloadData];
+        return;
+    }
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    NSMutableArray *res = [NSMutableArray array];
+    for (NSString *w in self.allTargets) {
+        NSString *alias = [store aliasForWxid:w] ?: @"";
+        NSString *phone = [store shippingForWxid:w][@"phone"] ?: @"";
+        if ([alias localizedCaseInsensitiveContainsString:q] ||
+            [w localizedCaseInsensitiveContainsString:q] ||
+            [phone localizedCaseInsensitiveContainsString:q]) {
+            [res addObject:w];
+        }
+    }
+    self.filteredTargets = res;
+    [self.tableView reloadData];
+}
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return @"源客户的积分、米数、流水、标签和运费余额将全部并入所选目标客户，合并前自动备份。";
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.filteredTargets.count;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"merge-target"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"merge-target"];
+    WXUIStyleCell(cell);
+    NSString *w = self.filteredTargets[(NSUInteger)indexPath.row];
+    WXPointsStore *store = [WXPointsStore sharedStore];
+    cell.textLabel.text = [store aliasForWxid:w] ?: w;
+    cell.textLabel.font = WXUIFont(15.5, UIFontWeightSemibold);
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"累计 %ld 米 · %ld 积分",
+        (long)[store metersForWxid:w], (long)[store pointsForWxid:w]];
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSString *target = self.filteredTargets[(NSUInteger)indexPath.row];
+    void (^cb)(NSString *) = self.onSelectTarget;
+    [self.navigationController popViewControllerAnimated:YES];
+    if (cb) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            cb(target);
+        });
+    }
+}
+@end
+
 @interface WXMemberCustomerVC ()
 @property (nonatomic, copy) NSString *wxid;
 @property (nonatomic, copy) NSArray<NSArray<NSArray<NSString *> *> *> *sections;
@@ -1279,6 +1481,8 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
         name:WXPointsDidPullCloudNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(followUpDidChange:)
         name:WXFreightDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(followUpDidChange:)
+        name:WeChatPointsDataFileDidUpdateNotification object:nil];
     [self reloadCustomer];
 }
 
@@ -1336,42 +1540,37 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
         [self presentViewController:tip animated:YES completion:nil];
         return;
     }
-    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"合并到哪个客户？"
-        message:@"当前客户的积分、米数、流水、标签和运费余额将并入目标客户，合并前自动备份。"
-        preferredStyle:UIAlertControllerStyleActionSheet];
+    WXMergeTargetPickerVC *picker = [[WXMergeTargetPickerVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    picker.sourceWxid = self.wxid;
+    picker.allTargets = targets;
     __weak typeof(self) weakSelf = self;
-    for (NSString *targetWxid in targets) {
-        NSString *label = [NSString stringWithFormat:@"%@（%ld米 · %ld分）",
-            [store aliasForWxid:targetWxid] ?: targetWxid,
-            (long)[store metersForWxid:targetWxid],
-            (long)[store pointsForWxid:targetWxid]];
-        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            NSString *srcName = [store aliasForWxid:weakSelf.wxid] ?: weakSelf.wxid;
-            NSString *dstName = [store aliasForWxid:targetWxid] ?: targetWxid;
-            WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"确认合并客户"
-                message:[NSString stringWithFormat:@"源客户：%@\n目标客户：%@\n说明：合并后源客户将被删除，积分、米数、流水与运费余额全部归入目标客户。", srcName, dstName]
-                confirmTitle:@"确认合并"
-                cancelTitle:@"取消"
-                destructive:YES
-                onConfirm:^{
-                    void (^doMerge)(void) = ^{
-                        if ([store mergeWxid:weakSelf.wxid intoWxid:targetWxid]) {
-                            weakSelf.wxid = targetWxid;
-                            [weakSelf reloadCustomer];
-                        }
-                    };
-                    if ([WXAppLock shared].isPasswordSet) {
-                        [[WXAppLock shared] verifyStrictlyWithCompletion:^(BOOL ok) {
-                            if (ok) dispatch_async(dispatch_get_main_queue(), doMerge);
-                        }];
-                    } else doMerge();
-                }];
-            [weakSelf presentViewController:confirm animated:YES completion:nil];
-        }]];
-    }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
-    [self presentViewController:sheet animated:YES completion:nil];
+    picker.onSelectTarget = ^(NSString *targetWxid) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !targetWxid.length) return;
+        NSString *srcName = [store aliasForWxid:self.wxid] ?: self.wxid;
+        NSString *dstName = [store aliasForWxid:targetWxid] ?: targetWxid;
+        WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"确认合并客户"
+            message:[NSString stringWithFormat:@"源客户：%@\n目标客户：%@\n说明：合并后源客户将被删除，积分、米数、流水与运费余额全部归入目标客户。", srcName, dstName]
+            confirmTitle:@"确认合并"
+            cancelTitle:@"取消"
+            destructive:YES
+            onConfirm:^{
+                void (^doMerge)(void) = ^{
+                    if ([store mergeWxid:self.wxid intoWxid:targetWxid]) {
+                        self.wxid = targetWxid;
+                        [self reloadCustomer];
+                        [WXMemberUI showToast:@"已合并客户并同步运费余额"];
+                    }
+                };
+                if ([WXAppLock shared].isPasswordSet) {
+                    [[WXAppLock shared] verifyStrictlyWithCompletion:^(BOOL ok) {
+                        if (ok) dispatch_async(dispatch_get_main_queue(), doMerge);
+                    }];
+                } else doMerge();
+            }];
+        [self presentViewController:confirm animated:YES completion:nil];
+    };
+    [self.navigationController pushViewController:picker animated:YES];
 }
 
 - (void)confirmDeleteCurrentCustomer {
@@ -1387,8 +1586,17 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
         destructive:YES
         onConfirm:^{
             void (^doDelete)(void) = ^{
-                if ([store deleteWxid:weakSelf.wxid]) {
-                    [weakSelf.navigationController popViewControllerAnimated:YES];
+                __strong typeof(weakSelf) self = weakSelf;
+                if (!self) return;
+                if ([store deleteWxid:self.wxid]) {
+                    [WXMemberUI showToast:@"客户已删除（已自动备份）"];
+                    if (self.navigationController && self.navigationController.viewControllers.count > 1) {
+                        [self.navigationController popViewControllerAnimated:YES];
+                    } else if (self.navigationController && self.navigationController.presentingViewController) {
+                        [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+                    } else if (self.presentingViewController) {
+                        [self dismissViewControllerAnimated:YES completion:nil];
+                    }
                 }
             };
             if ([WXAppLock shared].isPasswordSet) {
@@ -1544,7 +1752,7 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
     // 1. 客户身份摘要卡片（03 顶部：头像徽章 + 客户名 + 等级胶囊 + 地区 + 云端月榜 + 升级进度）
     UILabel *avatarLabel = [UILabel new];
     avatarLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    avatarLabel.text = customerName.length > 0 ? [customerName substringToIndex:1] : @"会";
+    avatarLabel.text = WXUIFirstCharacter(customerName, @"会");
     avatarLabel.font = WXUIFont(20.0, UIFontWeightBold);
     avatarLabel.textColor = WXUIAccent();
     avatarLabel.backgroundColor = WXUIAccentSurface();
@@ -1573,7 +1781,24 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
 
     UIStackView *idDetails = WXUIStack(@[nameHeading, regionLbl, pillsRow], UILayoutConstraintAxisVertical, 6.0);
     idDetails.alignment = UIStackViewAlignmentLeading;
-    UIStackView *identityTop = WXUIStack(@[avatarLabel, idDetails], UILayoutConstraintAxisHorizontal, 14.0);
+    [idDetails setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIButton *quickRecordBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [quickRecordBtn setTitle:@"记一笔" forState:UIControlStateNormal];
+    [quickRecordBtn setImage:WXUISymbol(@"plus.circle.fill", 13.5, UIImageSymbolWeightSemibold) forState:UIControlStateNormal];
+    quickRecordBtn.imageEdgeInsets = UIEdgeInsetsMake(0, 0, 0, 4);
+    quickRecordBtn.tintColor = UIColor.whiteColor;
+    [quickRecordBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    quickRecordBtn.titleLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
+    quickRecordBtn.backgroundColor = WXUIDeepGreen();
+    quickRecordBtn.layer.cornerCurve = kCACornerCurveContinuous;
+    quickRecordBtn.layer.cornerRadius = 15.0;
+    quickRecordBtn.contentEdgeInsets = UIEdgeInsetsMake(7, 11, 7, 11);
+    [quickRecordBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [quickRecordBtn setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [quickRecordBtn addTarget:self action:@selector(openQuickRecordDrawer) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *identityTop = WXUIStack(@[avatarLabel, idDetails, quickRecordBtn], UILayoutConstraintAxisHorizontal, 12.0);
     identityTop.alignment = UIStackViewAlignmentCenter;
 
     WXSettings *cfg = [WXSettings shared];
@@ -1720,6 +1945,13 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
     wrapper.frame = frame;
     self.tableView.tableHeaderView = wrapper;
     self.fittedHeaderWidth = CGRectGetWidth(frame);
+}
+
+- (void)openQuickRecordDrawer {
+    if (!self.wxid.length) return;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"WXOpenQuickDrawerForWxidNotification"
+                                                        object:self
+                                                      userInfo:@{@"wxid": self.wxid}];
 }
 
 - (void)quickFollowUp {
@@ -1982,7 +2214,20 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
             NSString *rec = self.cachedShippingInfo[@"recipient"] ?: @"";
             NSString *phone = self.cachedShippingInfo[@"phone"] ?: @"";
             NSString *contact = (rec.length && phone.length) ? [NSString stringWithFormat:@"%@ · %@", rec, phone] : (rec.length ? rec : phone);
-            [cell configureContact:contact address:(self.cachedShippingInfo[@"address"] ?: @"")];
+            NSString *addr = self.cachedShippingInfo[@"address"] ?: @"";
+            [cell configureContact:contact address:addr];
+            cell.onCopyShipping = ^{
+                NSMutableArray *parts = [NSMutableArray array];
+                if (rec.length) [parts addObject:rec];
+                if (phone.length) [parts addObject:phone];
+                if (addr.length) [parts addObject:addr];
+                NSString *payload = [parts componentsJoinedByString:@" "];
+                if (payload.length) {
+                    [UIPasteboard generalPasteboard].string = payload;
+                    [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+                    [WXMemberUI showToast:@"已复制收货人、电话与地址"];
+                }
+            };
             cell.accessibilityIdentifier = action;
             return cell;
         }

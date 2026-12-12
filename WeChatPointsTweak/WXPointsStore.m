@@ -15,6 +15,7 @@
 #import "WXAppLock.h"
 #import "WXUIHelper.h"
 #import "../Repurchase/WXRepurchaseCommon.h"
+#import "../Repurchase/WXRepurchaseEngine.h"
 #import <Security/SecRandom.h>
 #import <UIKit/UIKit.h>
 
@@ -453,7 +454,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     NSTimeInterval syncStamp = [(effectiveDate ?: [NSDate date]) timeIntervalSince1970];
     [_lock unlock];
     // 同步（在主线程异步组装客户资料并入队，彻底避免后台线程持业务队列时反向 dispatch_sync 主线程造成 AB-BA 死锁）。
-    NSString *syncNote = [note ?: @"" copy];
+    NSString *syncNote = [(note ?: @"") copy];
     dispatch_async(dispatch_get_main_queue(), ^{
         NSDictionary *syncEvent = [self syncEventDictionaryWithRecordID:recordID wxid:syncWxid
             delta:delta meters:meters kind:syncKind note:syncNote stamp:syncStamp];
@@ -540,7 +541,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
     [_lock unlock];
     // 同步：在主线程异步组装客户资料并入队，避免非主线程调用时反向 dispatch_sync 主线程死锁。
     NSString *syncRid = [recordID copy];
-    NSString *syncNote = [note ?: @"" copy];
+    NSString *syncNote = [(note ?: @"") copy];
     dispatch_async(dispatch_get_main_queue(), ^{
         NSDictionary *syncEvent = [self syncEventDictionaryWithRecordID:syncRid wxid:syncWxid
             delta:-delta meters:-meters kind:@"reverse" note:syncNote stamp:reversedTs];
@@ -585,9 +586,12 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
 }
 
 - (BOOL)updateShipping:(NSDictionary<NSString *, NSString *> *)fields forWxid:(NSString *)wxid {
+    if (!wxid.length) return NO;
     [_lock lock];
     NSString *resolvedWxid = [self resolvedWxidForWxid:wxid] ?: @"";
-    NSMutableDictionary *bucket = _db[resolvedWxid];
+    if (!resolvedWxid.length) { [_lock unlock]; return NO; }
+    BOOL createdBucket = (_db[resolvedWxid] == nil);
+    NSMutableDictionary *bucket = [self bucketForWxid:resolvedWxid create:YES];
     if (!bucket) { [_lock unlock]; return NO; }
     NSDictionary *previous = bucket[@"shipping"];
     NSMutableDictionary *shipping = [[self shippingForWxid:resolvedWxid] mutableCopy];
@@ -604,9 +608,11 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
         if (parsedCity.length > 0) shipping[@"city"] = parsedCity;
     }
     bucket[@"shipping"] = [shipping copy];
-    BOOL saved = [self writeDatabase_unlockedWithNotification:NO];
+    BOOL saved = [self writeDatabase_unlockedWithNotification:createdBucket];
     if (!saved) {
-        bucket[@"shipping"] = previous;
+        if (createdBucket) [_db removeObjectForKey:resolvedWxid];
+        else if (previous) bucket[@"shipping"] = previous;
+        else [bucket removeObjectForKey:@"shipping"];
         [_lock unlock];
         return NO;
     }
@@ -1545,6 +1551,7 @@ static NSDateFormatter *WXStoreDateFormatter(NSString *dateFormat) {
         NSDictionary *d = arr[i];
         WXPointsRecord *r = [WXPointsRecord new];
         r.date  = d[@"date"]  ?: @"";
+        r.stamp = [d[@"stamp"] doubleValue];
         r.note  = d[@"note"]  ?: @"";
         r.raw   = d[@"raw"]   ?: @"";
         r.delta = [d[@"delta"] integerValue];
@@ -2300,6 +2307,203 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     [self appendOpLog_unlocked:@"恢复备份" detail:fileName];
     [_lock unlock];
     [[WXSyncService sharedService] resetPullCursor];
+    return YES;
+}
+
+
+- (NSString *)exportFullBackupPackagePath:(NSError **)error {
+    [self flush];
+    [_lock lock];
+    NSDictionary *ledgerSnap = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (__bridge CFPropertyListRef)_db, kCFPropertyListImmutable)) ?: @{};
+    NSDictionary *aliasesSnap = [[self mergedMap_unlocked] copy] ?: @{};
+    NSArray *pendingSnap = [[self pendingClaimWxids_unlocked] copy] ?: @[];
+    [_lock unlock];
+
+    NSMutableDictionary *bundle = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"schema": @"wxmember.fullbackup.v1",
+        @"version": kWXPluginVersion ?: @"0.21.4",
+        @"createdAt": [NSDate date],
+        @"ledger": ledgerSnap,
+        @"aliases": aliasesSnap,
+        @"pendingClaims": pendingSnap
+    }];
+
+    NSString *settingsPath = [[WXSettings shared] settingsPath];
+    NSData *settingsData = settingsPath.length ? [NSData dataWithContentsOfFile:settingsPath] : nil;
+    if (settingsData.length) bundle[@"settingsData"] = settingsData;
+
+    NSString *freightPath = [[WXFreightStore shared] storeFilePath];
+    NSData *freightData = freightPath.length ? [NSData dataWithContentsOfFile:freightPath] : nil;
+    if (freightData.length) bundle[@"freightData"] = freightData;
+
+    NSDictionary *repStore = [WXRepCommon readOwnStore];
+    if ([repStore isKindOfClass:NSDictionary.class] && repStore.count > 0) {
+        bundle[@"repurchase"] = repStore;
+    }
+
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *extraPrefs = [NSMutableDictionary dictionary];
+    for (NSString *k in @[@"WXP_MonthlyMetersGoal", @"WXP_MonthlyFreightBudgetCents",
+                          @"WXFreightDefaultExpiration", @"WXFreightDefaultCustomDay",
+                          @"WXP_AppLockGraceMinutes"]) {
+        id v = [ud objectForKey:k];
+        if (v) extraPrefs[k] = v;
+    }
+    if (extraPrefs.count) bundle[@"extraPrefs"] = extraPrefs;
+
+    NSError *serErr = nil;
+    NSData *payload = [NSPropertyListSerialization dataWithPropertyList:bundle
+                                                                 format:NSPropertyListBinaryFormat_v1_0
+                                                                options:0
+                                                                  error:&serErr];
+    if (!payload.length) {
+        if (error) *error = serErr ?: [NSError errorWithDomain:@"WXFullBackup" code:1
+            userInfo:@{NSLocalizedDescriptionKey:@"打包全量备份失败，请重试。"}];
+        return nil;
+    }
+    NSString *stamp = [WXStoreDateFormatter(@"yyyyMMdd_HHmm") stringFromDate:[NSDate date]];
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:error]) {
+        return nil;
+    }
+    NSString *fileName = [NSString stringWithFormat:@"微信会员全量备份_%@.wxbackup", stamp];
+    NSString *outPath = [dir stringByAppendingPathComponent:fileName];
+    if (![payload writeToFile:outPath options:NSDataWritingAtomic error:error]) return nil;
+    [self appendOpLog:@"全量打包备份" detail:[NSString stringWithFormat:@"%@（%lu 位客户）", fileName, (unsigned long)ledgerSnap.count]];
+    return outPath;
+}
+
+- (BOOL)importFullBackupPackageFromURL:(NSURL *)url error:(NSError **)error {
+    if (!url) {
+        if (error) *error = [NSError errorWithDomain:@"WXFullBackup" code:2
+            userInfo:@{NSLocalizedDescriptionKey:@"未选择备份文件。"}];
+        return NO;
+    }
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSData *raw = [NSData dataWithContentsOfURL:url options:0 error:error];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    if (!raw.length) return NO;
+
+    id parsed = [NSPropertyListSerialization propertyListWithData:raw
+                                                          options:NSPropertyListMutableContainers
+                                                           format:NULL
+                                                            error:error];
+    if (![parsed isKindOfClass:NSDictionary.class] ||
+        ![parsed[@"schema"] isEqual:@"wxmember.fullbackup.v1"] ||
+        ![parsed[@"ledger"] isKindOfClass:NSDictionary.class]) {
+        if (error) *error = [NSError errorWithDomain:@"WXFullBackup" code:3
+            userInfo:@{NSLocalizedDescriptionKey:@"文件不是有效的微信会员全量备份包（.wxbackup）。"}];
+        return NO;
+    }
+    NSDictionary *ledger = parsed[@"ledger"];
+    for (id key in ledger) {
+        id bucket = ledger[key];
+        if (![key isKindOfClass:NSString.class] || ![bucket isKindOfClass:NSDictionary.class]) {
+            if (error) *error = [NSError errorWithDomain:@"WXFullBackup" code:4
+                userInfo:@{NSLocalizedDescriptionKey:@"备份包中的客户数据结构损坏，未执行导入。"}];
+            return NO;
+        }
+        id recs = bucket[@"records"];
+        if (recs && ![recs isKindOfClass:NSArray.class]) {
+            if (error) *error = [NSError errorWithDomain:@"WXFullBackup" code:4
+                userInfo:@{NSLocalizedDescriptionKey:@"备份包中的客户流水格式异常，未执行导入。"}];
+            return NO;
+        }
+        if ([recs isKindOfClass:NSArray.class]) {
+            for (id item in (NSArray *)recs) {
+                if (![item isKindOfClass:NSDictionary.class]) {
+                    if (error) *error = [NSError errorWithDomain:@"WXFullBackup" code:4
+                        userInfo:@{NSLocalizedDescriptionKey:@"备份包中的单条流水格式损坏，未执行导入。"}];
+                    return NO;
+                }
+            }
+        }
+    }
+
+    NSData *freightData = [parsed[@"freightData"] isKindOfClass:NSData.class] ? parsed[@"freightData"] : nil;
+    if (freightData.length) {
+        id fParsed = [NSPropertyListSerialization propertyListWithData:freightData options:NSPropertyListImmutable format:NULL error:NULL];
+        if (![fParsed isKindOfClass:NSDictionary.class] ||
+            ![fParsed[@"accounts"] isKindOfClass:NSDictionary.class] ||
+            ![fParsed[@"operations"] isKindOfClass:NSDictionary.class]) {
+            if (error) *error = [NSError errorWithDomain:@"WXFullBackup" code:6
+                userInfo:@{NSLocalizedDescriptionKey:@"备份包中的运费账户数据损坏，未执行导入。"}];
+            return NO;
+        }
+    }
+    NSData *settingsData = [parsed[@"settingsData"] isKindOfClass:NSData.class] ? parsed[@"settingsData"] : nil;
+    if (settingsData.length) {
+        id sParsed = [NSPropertyListSerialization propertyListWithData:settingsData options:NSPropertyListImmutable format:NULL error:NULL];
+        if (![sParsed isKindOfClass:NSDictionary.class]) {
+            if (error) *error = [NSError errorWithDomain:@"WXFullBackup" code:7
+                userInfo:@{NSLocalizedDescriptionKey:@"备份包中的插件配置数据损坏，未执行导入。"}];
+            return NO;
+        }
+    }
+
+    NSDictionary *rawAliases = [parsed[@"aliases"] isKindOfClass:NSDictionary.class] ? parsed[@"aliases"] : @{};
+    NSMutableDictionary *cleanAliases = [NSMutableDictionary dictionary];
+    for (id src in rawAliases) {
+        id dst = rawAliases[src];
+        if ([src isKindOfClass:NSString.class] && [dst isKindOfClass:NSString.class] &&
+            !ledger[src] && ledger[dst]) {
+            cleanAliases[src] = dst;
+        }
+    }
+    NSMutableArray *cleanPending = [NSMutableArray array];
+    if ([parsed[@"pendingClaims"] isKindOfClass:NSArray.class]) {
+        for (id w in (NSArray *)parsed[@"pendingClaims"]) {
+            if ([w isKindOfClass:NSString.class] && [(NSString *)w length] > 0) [cleanPending addObject:w];
+        }
+    }
+
+    [_lock lock];
+    if (![self backup_unlocked] || ![self replaceDatabase_unlocked:ledger aliases:cleanAliases]) {
+        [_lock unlock];
+        if (error) *error = [NSError errorWithDomain:@"WXFullBackup" code:5
+            userInfo:@{NSLocalizedDescriptionKey:@"写入主账本失败，已保留原数据。"}];
+        return NO;
+    }
+    [cleanPending writeToFile:[self pendingClaimPath] atomically:YES];
+    [[NSFileManager defaultManager] removeItemAtPath:[self cloudSeenPath] error:nil];
+    _cloudSeenIDs = nil;
+    [self appendOpLog_unlocked:@"导入全量备份" detail:[NSString stringWithFormat:@"%@（%lu 位客户）",
+        url.lastPathComponent ?: @"backup.wxbackup", (unsigned long)ledger.count]];
+    [_lock unlock];
+
+    if (freightData.length) {
+        NSString *freightPath = [[WXFreightStore shared] storeFilePath];
+        [[NSFileManager defaultManager] createDirectoryAtPath:freightPath.stringByDeletingLastPathComponent
+                                  withIntermediateDirectories:YES attributes:nil error:nil];
+        [freightData writeToFile:freightPath options:NSDataWritingAtomic error:nil];
+        [[WXFreightStore shared] notifyDidChange];
+    }
+
+    if (settingsData.length) {
+        NSString *settingsPath = [[WXSettings shared] settingsPath];
+        [settingsData writeToFile:settingsPath options:NSDataWritingAtomic error:nil];
+        [[WXSettings shared] load];
+    }
+
+    NSDictionary *repStore = [parsed[@"repurchase"] isKindOfClass:NSDictionary.class] ? parsed[@"repurchase"] : nil;
+    if (repStore.count) {
+        [WXRepCommon writeOwnStore:repStore];
+        [WXRepCommon invalidateCaches];
+        [WXRepurchaseEngine invalidate];
+    }
+
+    NSDictionary *extraPrefs = [parsed[@"extraPrefs"] isKindOfClass:NSDictionary.class] ? parsed[@"extraPrefs"] : nil;
+    if (extraPrefs.count) {
+        NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+        for (NSString *k in extraPrefs) [ud setObject:extraPrefs[k] forKey:k];
+        [ud synchronize];
+    }
+
+    [[WXSyncService sharedService] resetPullCursor];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"WXMemberLevelsDidChange" object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+    });
     return YES;
 }
 

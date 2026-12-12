@@ -448,8 +448,8 @@ else:
                       ("daysSince < grace", "诊断未统计采购免打扰期内的人数")]:
         if tok not in body8:
             errors.append("今日 0 人原因诊断%s" % desc)
-if vc8.count("WXRepTodayEmptyReason()") < 2:
-    errors.append("空状态未使用诊断文案（今日面板 / 主页待跟进至少两处）")
+if vc8.count("WXRepTodayEmptyReason()") < 1:
+    errors.append("空状态未使用诊断文案（主页待跟进）")
 if "进入观察中" not in vc8 or "最低 3 天" not in vc8:
     errors.append("设置页缺少「可信周期下限」的通俗说明（观察中 / 最低 3 天）")
 oks.append("今日无人待跟进时显示观察中、免打扰期和已跟进人数")
@@ -608,8 +608,8 @@ if "onEditDraft:" not in vc14 or "showFollowUpEvidence" not in vc14:
     errors.append("复购客户卡缺少草稿编辑或判定依据")
 if "WXRepDetailPanel" in vc14 and "adoptDraftAtIndex:" not in vc14:
     errors.append("v1.4.1 作战卡采用进库功能被误删（功能不应回退）")
-if "WXRepModelVC" not in vc14 or "editModelAt:" not in vc14:
-    errors.append("v1.4.1 AI 模型管理页被误删（功能不应回退）")
+if "WXRepWebAIVC" not in vc14 or "WXRepPersonaListVC" not in vc14:
+    errors.append("AI 网页助手与说话人设管理页缺失")
 draft_header = vc14.find('@"follow-up-ai-action"')
 evidence = vc14.find('actionWithTitle:@"查看判断依据"')
 if draft_header < 0 or evidence <= draft_header:
@@ -618,7 +618,7 @@ if draft_header < 0 or evidence <= draft_header:
 for bad in ["CMessageMgr", "MMTabBarController", "MMServiceCenter", "class_copyIvarList", "MSHookMessageEx"]:
     if bad in vc14 or bad in ai14:
         errors.append("v1.4.0 引入微信私有类/越狱 API: %s" % bad)
-oks.append("客户卡保留判断依据、草稿编辑、话术库和模型管理")
+oks.append("客户卡保留判断依据、草稿编辑、话术库与 AI 网页人设管理")
 
 # ---------- 6c. 版本号一致 ----------
 m_tw = re.search(r'kWXPluginVersion\s*=\s*@"([\d.]+)"', read(os.path.join(MAIN_DIR, "WXConfig.h")))

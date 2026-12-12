@@ -241,98 +241,6 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
     return card;
 }
 
-#pragma mark - WXQuickCustomerSearchVC (工作台全局秒搜客户)
-
-@interface WXQuickCustomerSearchVC : UITableViewController <UISearchResultsUpdating>
-@property (nonatomic, strong) UISearchController *searchController;
-@property (nonatomic, copy) NSArray<NSString *> *allWxids;
-@property (nonatomic, copy) NSArray<NSString *> *filteredWxids;
-@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *balances;
-@end
-
-@implementation WXQuickCustomerSearchVC
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    WXUIStylePage(self);
-    self.title = @"快速找客户";
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 64.0;
-    self.allWxids = [[WXPointsStore sharedStore] allWxidsSortedByPoints] ?: @[];
-    self.filteredWxids = self.allWxids;
-    self.balances = [[WXFreightStore shared] balancesAt:NSDate.date] ?: @{};
-
-    self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
-    self.searchController.searchResultsUpdater = self;
-    self.searchController.obscuresBackgroundDuringPresentation = NO;
-    self.searchController.searchBar.placeholder = @"输入客户名、手机号、面料标签或 wxid";
-    self.searchController.searchBar.tintColor = WXUIAccent();
-    self.navigationItem.searchController = self.searchController;
-    self.navigationItem.hidesSearchBarWhenScrolling = NO;
-    self.definesPresentationContext = YES;
-}
-
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self.searchController.searchBar becomeFirstResponder];
-    });
-}
-
-- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
-    NSString *q = [[searchController.searchBar.text ?: @"" stringByTrimmingCharactersInSet:
-                    NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
-    if (!q.length) {
-        self.filteredWxids = self.allWxids;
-        [self.tableView reloadData];
-        return;
-    }
-    WXPointsStore *store = [WXPointsStore sharedStore];
-    NSMutableArray *res = [NSMutableArray array];
-    for (NSString *w in self.allWxids) {
-        NSString *name = [[store aliasForWxid:w] ?: @"" lowercaseString];
-        NSString *phone = [([store shippingForWxid:w][@"phone"] ?: @"") lowercaseString];
-        NSString *tags = [[[store tagsForWxid:w] componentsJoinedByString:@" "] lowercaseString];
-        if ([name containsString:q] || [[w lowercaseString] containsString:q] ||
-            [phone containsString:q] || [tags containsString:q]) {
-            [res addObject:w];
-        }
-    }
-    self.filteredWxids = res;
-    [self.tableView reloadData];
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)self.filteredWxids.count;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"quick-cust"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"quick-cust"];
-    WXUIStyleCell(cell);
-    NSString *wxid = self.filteredWxids[(NSUInteger)indexPath.row];
-    WXPointsStore *store = [WXPointsStore sharedStore];
-    NSString *name = [store aliasForWxid:wxid] ?: wxid;
-    NSInteger meters = [store metersForWxid:wxid];
-    NSInteger pts = [store pointsForWxid:wxid];
-    NSString *lv = [[WXSettings shared] levelForMeters:meters][@"name"] ?: @"普通会员";
-    NSInteger bal = [self.balances[wxid] integerValue];
-    cell.textLabel.text = [NSString stringWithFormat:@"%@  ·  %@", name, lv];
-    cell.textLabel.font = WXUIFont(15.5, UIFontWeightSemibold);
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"累计 %ld 米 · %ld 分 · 运费 ¥%@",
-        (long)meters, (long)pts, [WXFreightStore amountFromCents:bal]];
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    return cell;
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSString *wxid = self.filteredWxids[(NSUInteger)indexPath.row];
-    WXMemberCustomerVC *vc = [[WXMemberCustomerVC alloc] initWithWxid:wxid];
-    [self.navigationController pushViewController:vc animated:YES];
-}
-@end
-
 #pragma mark - WXWeeklyShopExportVC (手机端真实姓名展示，不脱敏；点击直达客户详情)
 
 @interface WXWeeklyShopExportVC : UIViewController
@@ -804,7 +712,7 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
 
     self.metric1 = [[WXUIBentoMetricView alloc] initWithTitle:@"本月开单" symbol:@"flame.fill" tint:WXUIWarningColor()];
     self.metric2 = [[WXUIBentoMetricView alloc] initWithTitle:@"本月采购" symbol:@"shippingbox.fill" tint:WXUIAccent()];
-    self.metric3 = [[WXUIBentoMetricView alloc] initWithTitle:@"本月积分" symbol:@"star.fill" tint:WXUIHonor()];
+    self.metric3 = [[WXUIBentoMetricView alloc] initWithTitle:@"本月净增分" symbol:@"star.fill" tint:WXUIHonor()];
     WXUIBentoGridCard *coreCard = [[WXUIBentoGridCard alloc]
         initWithMetrics:@[self.metric1, self.metric2, self.metric3] title:nil];
     [coreCard updateHeaderView:cardTopRow];
@@ -1129,7 +1037,7 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
     } else {
         self.metric1.titleLabel.text = @"本月开单";
         self.metric2.titleLabel.text = @"本月采购";
-        self.metric3.titleLabel.text = @"本月积分";
+        self.metric3.titleLabel.text = @"本月净增分";
         [self.metric1 setValue:[self formattedMetricNumber:self.cachedMonthly[@"monthlyActiveCustomers"]] unit:@"人" accentColor:UIColor.labelColor];
         [self.metric2 setValue:[self formattedMetricNumber:self.cachedMonthly[@"monthlyNetMeters"]] unit:@"米" accentColor:UIColor.labelColor];
         [self.metric3 setValue:[self formattedMetricNumber:self.cachedMonthly[@"monthlyNetPoints"]] unit:@"分" accentColor:UIColor.labelColor];
@@ -1203,8 +1111,7 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
 
 - (void)openQuickSearch {
     if (self.navigationController && self.navigationController.topViewController != self) return;
-    WXQuickCustomerSearchVC *vc = [[WXQuickCustomerSearchVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    [self.navigationController pushViewController:vc animated:YES];
+    [self.navigationController pushViewController:[WXSettingsVC customerListPageFocusingSearch:YES] animated:YES];
 }
 
 - (void)openFollowUp {
@@ -1287,45 +1194,7 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
         [self promptForRepKeyThenSync:YES];
         return;
     }
-    UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"云端同步"
-        message:@"选择同步操作或调整自动同步频率" preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak typeof(self) weakSelf = self;
-    [sheet addAction:[UIAlertAction actionWithTitle:@"立即双向同步" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [weakSelf runSyncNow];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"自动同步频率设置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [weakSelf pickAutoSyncInterval];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"更换同步密钥" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [weakSelf promptForRepKeyThenSync:NO];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"全量重推本地账本" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-        [weakSelf resyncTapped];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.syncRow;
-    sheet.popoverPresentationController.sourceRect = self.syncRow.bounds;
-    [self presentViewController:sheet animated:YES completion:nil];
-}
-
-- (void)pickAutoSyncInterval {
-    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"自动双向同步频率"
-        message:@"微信前台时按此间隔静默上传记账并拉取商城变更。" preferredStyle:UIAlertControllerStyleActionSheet];
-    NSArray<NSNumber *> *opts = @[@0, @1, @5, @15, @30, @60];
-    NSArray<NSString *> *labels = @[@"关闭（仅手动同步）", @"每 1 分钟", @"每 5 分钟（推荐）", @"每 15 分钟", @"每 30 分钟", @"每 60 分钟"];
-    NSInteger cur = [WXSettings shared].autoSyncIntervalMinutes;
-    for (NSUInteger i = 0; i < opts.count; i++) {
-        NSInteger val = opts[i].integerValue;
-        NSString *t = (val == cur) ? [NSString stringWithFormat:@"✓ %@", labels[i]] : labels[i];
-        [ac addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            [WXSettings shared].autoSyncIntervalMinutes = val;
-            [[WXSettings shared] save];
-        }]];
-    }
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    ac.popoverPresentationController.sourceView = self.syncRow;
-    ac.popoverPresentationController.sourceRect = self.syncRow.bounds;
-    [self presentViewController:ac animated:YES completion:nil];
+    [self runSyncNow];
 }
 
 - (void)syncNowTapped {
@@ -1371,43 +1240,6 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
     }];
-}
-
-- (void)resyncTapped {
-    __weak typeof(self) weakSelf = self;
-    WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"全量重推"
-        message:@"操作内容：把本地全部有效记账重新推送给后端\n去重保护：后端按记录自动去重，不会重复入账"
-        confirmTitle:@"确认重推"
-        cancelTitle:@"取消"
-        destructive:NO
-        onConfirm:^{ [weakSelf runResync]; }];
-    [self presentViewController:confirm animated:YES completion:nil];
-}
-
-- (void)runResync {
-    if (self.syncBusy) return;
-    self.syncBusy = YES;
-    self.syncRow.summaryLabel.text = @"正在全量重推…";
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSArray *events = [[WXPointsStore sharedStore] allSyncEvents];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [[WXSyncService sharedService] resyncAllEvents:events completion:^(NSDictionary *result, NSError *error) {
-                __strong typeof(weakSelf) self = weakSelf;
-                if (!self) return;
-                self.syncBusy = NO;
-                [self refreshSyncStatus];
-                [self refreshPendingClaimRow];
-                if (!self.viewIfLoaded.window) return;
-                NSString *message = [NSString stringWithFormat:@"共 %@ 条记录 · 成功 %@ 条 · 失败 %@ 条",
-                    result[@"total"] ?: @0, result[@"pushed"] ?: @0, result[@"failed"] ?: @0];
-                UIAlertController *alert = [WXMemberUI alertControllerWithTitle:(error ? @"全量重推未完成" : @"全量重推完成")
-                    message:message preferredStyle:UIAlertControllerStyleAlert];
-                [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-                [self presentViewController:alert animated:YES completion:nil];
-            }];
-        });
-    });
 }
 
 - (void)pendingClaimTapped {

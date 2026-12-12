@@ -229,6 +229,7 @@
         NSString *t = titles[i];
         BOOL sel = (i == 0 && !self.filterLevelName) || [t isEqualToString:self.filterLevelName];
         UIButton *btn = [WXMemberUI quickChipButtonWithTitle:t selected:sel];
+        if (!sel) btn.backgroundColor = WXUISurface();
         btn.tag = (NSInteger)i;
         [btn addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
             weakSelf.filterLevelName = (i == 0) ? nil : t;
@@ -268,7 +269,7 @@
 - (void)applyFilters {
     WXPointsStore *store = [WXPointsStore sharedStore];
     WXSettings *cfg = [WXSettings shared];
-    NSString *q = [[self.searchController.searchBar.text ?: @"" stringByTrimmingCharactersInSet:
+    NSString *q = [[(self.searchController.searchBar.text ?: @"") stringByTrimmingCharactersInSet:
                     NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     for (NSString *wxid in self.allWxids) {
@@ -277,7 +278,7 @@
             if (![lv isEqualToString:self.filterLevelName]) continue;
         }
         if (q.length) {
-            NSString *alias = [[store aliasForWxid:wxid] ?: @"" lowercaseString];
+            NSString *alias = [([store aliasForWxid:wxid] ?: @"") lowercaseString];
             NSString *phone = [([store shippingForWxid:wxid][@"phone"] ?: @"") lowercaseString];
             NSString *tags = [[[store tagsForWxid:wxid] componentsJoinedByString:@" "] lowercaseString];
             if (![alias containsString:q] && ![[wxid lowercaseString] containsString:q] &&
@@ -325,11 +326,66 @@
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"freight-pick-cell"];
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"freight-pick-card"];
     if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"freight-pick-cell"];
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"freight-pick-card"];
+        cell.backgroundColor = WXUISurface();
+        UILabel *nameL = WXUILabel(@"", UIFontTextStyleSubheadline, UIColor.labelColor);
+        nameL.tag = 7101;
+        nameL.font = WXUIFont(15.5, UIFontWeightSemibold);
+        nameL.numberOfLines = 1;
+        nameL.lineBreakMode = NSLineBreakByTruncatingTail;
+        [nameL setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+        UILabel *lvL = nil;
+        UIView *lvPill = WXUIStatusPill(@"", nil, WXUIHonor(), [WXUIHonor() colorWithAlphaComponent:0.14], &lvL, NULL);
+        lvPill.tag = 7102;
+        lvL.tag = 7103;
+
+        UIView *sp = [UIView new];
+        [sp setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+
+        UILabel *statusL = [UILabel new];
+        statusL.tag = 7104;
+        statusL.font = [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        statusL.textAlignment = NSTextAlignmentRight;
+        [statusL setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [statusL setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+        UIStackView *topRow = WXUIStack(@[nameL, lvPill, sp, statusL], UILayoutConstraintAxisHorizontal, 7.0);
+        topRow.alignment = UIStackViewAlignmentCenter;
+
+        UILabel *metricsL = [UILabel new];
+        metricsL.tag = 7105;
+        metricsL.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightMedium];
+        metricsL.textColor = UIColor.secondaryLabelColor;
+        metricsL.numberOfLines = 1;
+        metricsL.adjustsFontSizeToFitWidth = YES;
+        metricsL.minimumScaleFactor = 0.78;
+
+        UIView *strip = [UIView new];
+        strip.backgroundColor = WXUISecondarySurface();
+        strip.layer.cornerCurve = kCACornerCurveContinuous;
+        strip.layer.cornerRadius = 9.0;
+        metricsL.translatesAutoresizingMaskIntoConstraints = NO;
+        [strip addSubview:metricsL];
+        [NSLayoutConstraint activateConstraints:@[
+            [metricsL.leadingAnchor constraintEqualToAnchor:strip.leadingAnchor constant:10.0],
+            [metricsL.trailingAnchor constraintEqualToAnchor:strip.trailingAnchor constant:-10.0],
+            [metricsL.topAnchor constraintEqualToAnchor:strip.topAnchor constant:6.0],
+            [metricsL.bottomAnchor constraintEqualToAnchor:strip.bottomAnchor constant:-6.0],
+        ]];
+
+        UIStackView *col = WXUIStack(@[topRow, strip], UILayoutConstraintAxisVertical, 7.0);
+        col.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:col];
+        [NSLayoutConstraint activateConstraints:@[
+            [col.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:14.0],
+            [col.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-10.0],
+            [col.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10.0],
+            [col.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10.0],
+        ]];
     }
-    WXUIStyleCell(cell);
     NSString *wxid = self.filteredWxids[(NSUInteger)indexPath.row];
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *name = [store aliasForWxid:wxid] ?: wxid;
@@ -340,23 +396,31 @@
     NSInteger mNet = [mInfo[@"net"] integerValue];
     NSInteger balCents = [self.freightBalances[wxid] integerValue];
 
-    cell.textLabel.text = [NSString stringWithFormat:@"%@  ·  %@", name, lv];
-    cell.textLabel.font = WXUIFont(15.5, UIFontWeightSemibold);
+    UILabel *nameL = [cell.contentView viewWithTag:7101];
+    UILabel *lvL = [cell.contentView viewWithTag:7103];
+    UILabel *statusL = [cell.contentView viewWithTag:7104];
+    UILabel *metricsL = [cell.contentView viewWithTag:7105];
 
-    NSMutableString *detail = [NSMutableString stringWithFormat:@"本月采购 %ld 米 · 退货 %ld 米 · 净 %ld 米\n当前运费 ¥%@",
+    nameL.text = name;
+    lvL.text = lv;
+    metricsL.text = [NSString stringWithFormat:@"采 %ld 米 · 退 %ld 米 · 净 %ld 米 · 余额 ¥%@",
         (long)mBuy, (long)mRet, (long)mNet, [WXFreightStore amountFromCents:balCents]];
+
     if (self.isDebitMode && self.debitCents > 0) {
         if (balCents <= 0) {
-            [detail appendString:@"（余额为 0，将跳过）"];
+            statusL.text = @"跳过";
+            statusL.textColor = UIColor.tertiaryLabelColor;
         } else if (balCents < self.debitCents) {
-            [detail appendFormat:@"（扣 ¥%@ 至 ¥0.00）", [WXFreightStore amountFromCents:balCents]];
+            statusL.text = [NSString stringWithFormat:@"-¥%@→0", [WXFreightStore amountFromCents:balCents]];
+            statusL.textColor = WXUIWarningColor();
         } else {
-            [detail appendFormat:@"（扣 ¥%@）", [WXFreightStore amountFromCents:self.debitCents]];
+            statusL.text = [NSString stringWithFormat:@"-¥%@", [WXFreightStore amountFromCents:self.debitCents]];
+            statusL.textColor = WXUIDangerColor();
         }
+    } else {
+        statusL.text = balCents > 0 ? [NSString stringWithFormat:@"¥%@", [WXFreightStore amountFromCents:balCents]] : @"";
+        statusL.textColor = WXUIAccent();
     }
-    cell.detailTextLabel.text = detail;
-    cell.detailTextLabel.font = WXUIFont(12.5, UIFontWeightRegular);
-    cell.detailTextLabel.textColor = (self.isDebitMode && balCents <= 0) ? UIColor.tertiaryLabelColor : UIColor.secondaryLabelColor;
 
     if (self.selectionMode) {
         BOOL checked = [self.selectedSet containsObject:wxid];
@@ -1058,4 +1122,148 @@ typedef NS_ENUM(NSInteger, WXFreightAudienceType) {
         run();
     }
 }
+@end
+
+
+#pragma mark - WXFreightBatchHistoryVC (历史批量运费记录与补发通知)
+
+@interface WXFreightBatchHistoryVC ()
+@property (nonatomic, copy) NSArray<NSDictionary *> *batches;
+@end
+
+@implementation WXFreightBatchHistoryVC
+
+- (instancetype)init {
+    return [super initWithStyle:UITableViewStyleInsetGrouped];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    WXUIStylePage(self);
+    self.title = @"批量操作记录";
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 76.0;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.batches = [[WXFreightStore shared] recentBatches] ?: @[];
+    [self.tableView reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return MAX(1, (NSInteger)self.batches.count);
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return self.batches.count ? @"点选任一批次可查看涉及客户并补复制逐人通知草稿。" : nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (!self.batches.count) {
+        UITableViewCell *empty = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+        WXUIStyleCell(empty);
+        empty.selectionStyle = UITableViewCellSelectionStyleNone;
+        empty.imageView.image = WXUIIconBadge(@"clock.arrow.circlepath", WXUINeutralColor());
+        empty.textLabel.text = @"暂无批量操作记录";
+        empty.detailTextLabel.text = @"完成批量发放或扣除运费补贴后会自动归档在这里";
+        return empty;
+    }
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"freight-batch-hist"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"freight-batch-hist"];
+        cell.backgroundColor = WXUISurface();
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+
+        UIView *iconBox = [UIView new];
+        iconBox.tag = 7201;
+        iconBox.translatesAutoresizingMaskIntoConstraints = NO;
+        [iconBox.widthAnchor constraintEqualToConstant:34.0].active = YES;
+        [iconBox.heightAnchor constraintEqualToConstant:34.0].active = YES;
+
+        UILabel *titleL = WXUILabel(@"", UIFontTextStyleSubheadline, UIColor.labelColor);
+        titleL.tag = 7202;
+        titleL.font = WXUIFont(15.0, UIFontWeightSemibold);
+        titleL.numberOfLines = 1;
+
+        UILabel *subL = WXUILabel(@"", UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
+        subL.tag = 7203;
+        subL.font = WXUIFont(12.5, UIFontWeightRegular);
+        subL.numberOfLines = 2;
+
+        UIStackView *left = WXUIStack(@[titleL, subL], UILayoutConstraintAxisVertical, 3.0);
+        [left setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [left setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+        UILabel *amtL = [UILabel new];
+        amtL.tag = 7204;
+        amtL.font = [UIFont monospacedDigitSystemFontOfSize:16.0 weight:UIFontWeightBold];
+        amtL.textAlignment = NSTextAlignmentRight;
+        [amtL setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [amtL setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+        UIStackView *row = WXUIStack(@[iconBox, left, amtL], UILayoutConstraintAxisHorizontal, 11.0);
+        row.alignment = UIStackViewAlignmentCenter;
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:row];
+        [NSLayoutConstraint activateConstraints:@[
+            [row.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16.0],
+            [row.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-10.0],
+            [row.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:11.0],
+            [row.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-11.0],
+        ]];
+    }
+    NSDictionary *item = self.batches[(NSUInteger)indexPath.row];
+    BOOL debit = [item[@"kind"] isEqualToString:@"debit"];
+    UIView *iconBox = [cell.contentView viewWithTag:7201];
+    for (UIView *v in [iconBox.subviews copy]) [v removeFromSuperview];
+    UIView *badge = WXUIIconBadgeView(debit ? @"minus.circle.fill" : @"plus.circle.fill",
+                                      debit ? WXUIDangerColor() : WXUIAccent(), 34.0);
+    [iconBox addSubview:badge];
+    [NSLayoutConstraint activateConstraints:@[
+        [badge.centerXAnchor constraintEqualToAnchor:iconBox.centerXAnchor],
+        [badge.centerYAnchor constraintEqualToAnchor:iconBox.centerYAnchor],
+    ]];
+
+    UILabel *titleL = [cell.contentView viewWithTag:7202];
+    UILabel *subL = [cell.contentView viewWithTag:7203];
+    UILabel *amtL = [cell.contentView viewWithTag:7204];
+
+    NSString *perStr = [WXFreightStore amountFromCents:[item[@"perCustomer"] integerValue]];
+    titleL.text = [NSString stringWithFormat:@"%@ · %@ 人（每位 ¥%@）",
+        debit ? @"批量扣除" : @"批量发放", item[@"success"] ?: @0, perStr];
+
+    NSString *timeStr = @"历史批次";
+    if ([item[@"date"] isKindOfClass:NSDate.class]) {
+        NSDateFormatter *df = [NSDateFormatter new];
+        df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        df.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+        df.dateFormat = @"MM-dd HH:mm";
+        timeStr = [df stringFromDate:item[@"date"]] ?: @"历史批次";
+    }
+    NSString *note = [item[@"note"] isKindOfClass:NSString.class] ? item[@"note"] : @"";
+    subL.text = note.length ? [NSString stringWithFormat:@"%@ · %@", timeStr, note] : timeStr;
+
+    amtL.text = [NSString stringWithFormat:@"%@¥%@",
+        debit ? @"-" : @"+", [WXFreightStore amountFromCents:[item[@"total"] integerValue]]];
+    amtL.textColor = debit ? WXUIDangerColor() : WXUIAccent();
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (!self.batches.count) return;
+    NSDictionary *item = self.batches[(NSUInteger)indexPath.row];
+    BOOL debit = [item[@"kind"] isEqualToString:@"debit"];
+    NSArray<NSString *> *customers = debit
+        ? ([item[@"affectedCustomers"] isKindOfClass:NSArray.class] ? item[@"affectedCustomers"] : item[@"customers"])
+        : item[@"customers"];
+    if (!customers.count) return;
+    WXFreightBatchResultNoticesVC *notices = [[WXFreightBatchResultNoticesVC alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    notices.batch = item[@"batchId"];
+    notices.isDebit = debit;
+    notices.customers = customers;
+    [self.navigationController pushViewController:notices animated:YES];
+}
+
 @end

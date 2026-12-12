@@ -93,6 +93,7 @@
 - (void)restoreDefaultTemplates;
 
 #pragma mark - 操作
+- (void)load;
 - (BOOL)save;
 - (BOOL)saveMemberLevels:(NSArray<NSDictionary *> *)levels;
 @property (nonatomic, assign) NSInteger referralPointsPerPerson;

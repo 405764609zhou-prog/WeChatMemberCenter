@@ -1700,7 +1700,7 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
             return;
         }
         [self pullCloudEventsWithCompletion:^(NSDictionary *pullResult, NSError *pullError) {
-            NSMutableDictionary *merged = [pushResult ? pushResult : @{} mutableCopy];
+            NSMutableDictionary *merged = [(pushResult ? pushResult : @{}) mutableCopy];
             if (pullResult) {
                 merged[@"pulledApplied"] = pullResult[@"applied"] ?: @0;
                 merged[@"pulledFetched"] = pullResult[@"fetched"] ?: @0;

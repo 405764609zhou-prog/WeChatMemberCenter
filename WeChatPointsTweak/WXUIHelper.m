@@ -8,6 +8,7 @@
 #import "WXConfig.h"
 #import "WXPointsStore.h"
 #import "WXSyncService.h"
+#import "WXInputHelper.h"
 
 @implementation WXUIHelper
 
@@ -58,6 +59,17 @@
         : [NSString stringWithFormat:@"新客户入会 · %@", name];
     UIAlertController *alert = [self copyAlertWithTitle:title message:previewText
         copyText:copyText copyButtonTitle:@"复制发给客户"];
+    if (copyText.length) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"填入当前聊天框" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            if ([WXInputHelper fillInputWithText:copyText]) {
+                [WXMemberUI showToast:@"已填入聊天输入框"];
+            } else {
+                [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":copyText}]
+                                                 options:@{UIPasteboardOptionLocalOnly:@YES}];
+                [WXMemberUI showToast:@"未在聊天页，已复制到剪贴板"];
+            }
+        }]];
+    }
     [presenter presentViewController:alert animated:YES completion:nil];
     return code;
 }
@@ -107,6 +119,17 @@
         NSString *message = [NSString stringWithFormat:@"客户：%@\n\n%@", name, copyPayload];
         UIAlertController *alert = [self copyAlertWithTitle:[NSString stringWithFormat:@"会员专链 · %@", name]
             message:message copyText:copyPayload copyButtonTitle:@"复制发给客户"];
+        if (copyPayload.length) {
+            [alert addAction:[UIAlertAction actionWithTitle:@"填入当前聊天框" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                if ([WXInputHelper fillInputWithText:copyPayload]) {
+                    [WXMemberUI showToast:@"已填入聊天输入框"];
+                } else {
+                    [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":copyPayload}]
+                                                     options:@{UIPasteboardOptionLocalOnly:@YES}];
+                    [WXMemberUI showToast:@"未在聊天页，已复制到剪贴板"];
+                }
+            }]];
+        }
         [top presentViewController:alert animated:YES completion:nil];
         [store appendOpLog:@"发送会员专链" detail:customer];
     }];

@@ -76,6 +76,16 @@ CGFloat WXUIAdaptivePageInset(CGFloat containerWidth) {
     return WXUIPageInset;
 }
 
+NSString *WXUIFirstCharacter(NSString *text, NSString *fallback) {
+    NSString *clean = [text isKindOfClass:[NSString class]]
+        ? [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        : @"";
+    if (!clean.length) return fallback.length ? fallback : @"客";
+    NSRange first = [clean rangeOfComposedCharacterSequenceAtIndex:0];
+    if (first.location == NSNotFound || first.length == 0) return fallback.length ? fallback : @"客";
+    return [clean substringWithRange:first];
+}
+
 UIFont *WXUIFont(CGFloat size, UIFontWeight weight) {
     UIFontTextStyle role = size <= 12 ? UIFontTextStyleCaption1 :
         (size <= 14 ? UIFontTextStyleFootnote : (size <= 16 ? UIFontTextStyleSubheadline :
@@ -1322,5 +1332,81 @@ static UIVisualEffect *WXUICreateLiquidGlassEffect(BOOL ultraThin) {
 + (UIColor *)translucentGlassBorderColor {
     return WXUIDynamic([UIColor colorWithWhite:1.0 alpha:0.82],
                        [UIColor colorWithWhite:1.0 alpha:0.18]);
+}
+
++ (void)showToast:(NSString *)message {
+    if (!message.length) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *win = nil;
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+                if (sc.activationState != UISceneActivationStateForegroundActive ||
+                    ![sc isKindOfClass:UIWindowScene.class]) continue;
+                for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                    if (!w.hidden && w.isKeyWindow && ![NSStringFromClass(w.class) isEqualToString:@"WXRepPassWindow"]) {
+                        win = w; break;
+                    }
+                }
+                if (!win) {
+                    for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                        if (!w.hidden && ![NSStringFromClass(w.class) isEqualToString:@"WXRepPassWindow"]) {
+                            win = w; break;
+                        }
+                    }
+                }
+                if (win) break;
+            }
+        }
+        if (!win) return;
+        UIView *old = [win viewWithTag:98431];
+        if (old) [old removeFromSuperview];
+
+        UIView *pill = [UIView new];
+        pill.tag = 98431;
+        pill.translatesAutoresizingMaskIntoConstraints = NO;
+        pill.userInteractionEnabled = NO;
+        pill.backgroundColor = WXUIDynamic([UIColor colorWithWhite:0.12 alpha:0.90],
+                                           [UIColor colorWithWhite:0.22 alpha:0.94]);
+        pill.layer.cornerCurve = kCACornerCurveContinuous;
+        pill.layer.cornerRadius = 18.0;
+        pill.layer.shadowColor = UIColor.blackColor.CGColor;
+        pill.layer.shadowOpacity = 0.16;
+        pill.layer.shadowRadius = 12.0;
+        pill.layer.shadowOffset = CGSizeMake(0, 4);
+
+        UILabel *lbl = [UILabel new];
+        lbl.translatesAutoresizingMaskIntoConstraints = NO;
+        lbl.text = message;
+        lbl.font = WXUIFont(13.5, UIFontWeightSemibold);
+        lbl.textColor = UIColor.whiteColor;
+        lbl.textAlignment = NSTextAlignmentCenter;
+        lbl.numberOfLines = 2;
+        [pill addSubview:lbl];
+        [win addSubview:pill];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [lbl.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:16.0],
+            [lbl.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-16.0],
+            [lbl.topAnchor constraintEqualToAnchor:pill.topAnchor constant:9.5],
+            [lbl.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor constant:-9.5],
+            [pill.centerXAnchor constraintEqualToAnchor:win.safeAreaLayoutGuide.centerXAnchor],
+            [pill.bottomAnchor constraintEqualToAnchor:win.safeAreaLayoutGuide.bottomAnchor constant:-52.0],
+            [pill.widthAnchor constraintLessThanOrEqualToAnchor:win.safeAreaLayoutGuide.widthAnchor constant:-48.0],
+        ]];
+        pill.alpha = 0.0;
+        pill.transform = CGAffineTransformMakeTranslation(0, 12.0);
+        [UIView animateWithDuration:0.20 animations:^{
+            pill.alpha = 1.0;
+            pill.transform = CGAffineTransformIdentity;
+        } completion:^(BOOL finished) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [UIView animateWithDuration:0.22 animations:^{
+                    pill.alpha = 0.0;
+                } completion:^(BOOL f) {
+                    [pill removeFromSuperview];
+                }];
+            });
+        }];
+    });
 }
 @end

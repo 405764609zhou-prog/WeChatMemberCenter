@@ -1,59 +1,55 @@
-# 微信会员插件 UI / 打开逻辑 / 功能升级说明（v0.21.4 R4 完整版）
+# 微信会员插件 UI / 打开逻辑 / 功能升级说明（v0.21.4 R5+R6 终版）
 
-## 一、R4 新增升级（在完整保留 R1 / R2 / R3 全部改动基础上叠加）
+## 一、R5 视觉与体验大收口（已完成）
 
-### 1. 长按悬浮球菜单精简与透明 Liquid Glass 重构（`Repurchase/WXRepurchaseBall.m`）
-- **砍掉冗余入口**：移除与「复购管家 / 常用设置」重复的「复购设置与 AI 配置」行，精简为 4 项清晰高频动作。
-- **全新透明毛玻璃浮层 UI**：
-  - 24pt 大圆角 `WXUILiquidGlassView` 主壳 + 顶部实时状态头（翡翠绿点 + `快捷入口` + 右侧动态胶囊 `待跟进 X 人` / `今日已清零`）。
-  - 中部半透明内嵌玻璃卡片承载 2 个核心大入口：`会员工作台`（绿 Squircle 图标 + 副标题）与 `复购管家`（琥珀 Squircle 图标 + 副标题 + 实时红色数字角标）。
-  - 底部改为并排双毛玻璃胶囊控制键：`贴边收起 / 展开球体` 与 `隐藏悬浮球`，视觉紧凑利落，彻底告别丑陋的旧版长条菜单。
+1. **复购管家列表与作战卡体验升级（`Repurchase/WXRepurchaseVC.m`、`WeChatPointsTweak/Tweak.m`）**
+   - 客户列表 `WXRepCustomerCell` 升级为 16pt 圆角白卡 + 36pt 圆角首字头像 + 柔和状态胶囊，去掉生硬全宽黑线分隔。
+   - 列表支持**左滑快捷操作**：`已联系`（绿）一键标记今日已跟进、`延后7天`（琥珀）一键延后免打扰，免点进详情。
+   - 复购作战卡点「去聊天」时，自动把当前话术（优先已复制/编辑的草稿）同步预填进对应客户的微信聊天输入框并弹出轻 Toast 提示（仍同步写入剪贴板兜底，绝不自动发送）。
+   - 复购话术库分组胶囊与免打扰名单升级为 `#07C160` 翡翠绿体系，免打扰行右侧增加绿色 `恢复` 胶囊。
 
-### 2. 会员工作台核心卡：本月目标进度条 + 较上月环比（`WeChatPointsTweak/WXMemberWorkbenchVC.m`）
-- 不额外堆大图表、不拉长首页，直接嵌在工作台顶部「本月」数据卡页脚：
-  - **较上月环比胶囊**：自动对比上月净采购米数（`较上月 +X.X%` / `较上月 -X.X%`）。
-  - **月采购目标 + 月运费预算双进度条**：点按右侧「设目标 / 调目标」可随时设定或清零目标值（分别存储，填 0 自动隐藏），采购进度条翡翠绿、运费预算随使用率自动呈蓝 / 琥珀（≥85%）/ 红（≥100%）预警。
-  - 监听运费变更通知，发放批量运费后预算进度条即时刷新。
+2. **单聊透明毛玻璃抽屉进阶升级（`WeChatPointsTweak/Tweak.m`）**
+   - **下单顺手抵扣运费**：客户有可用运费余额时，下单页自动出现「顺手抵扣运费」开关 + 金额输入 + `全抵` 按钮，一笔同时完成下单入账与运费抵扣，并自动合并通知文案填入输入框。
+   - **底部新增 `贴地址` 按钮**：在单聊抽屉里点一下即可直接解析剪贴板中的收货人、手机号与省市地址入档，并弹轻 Toast 反馈。
+   - 快捷米数/金额胶囊增加选中态高亮；长店名独占头部首行，不再挤压等级胶囊。
 
-### 3. 复购管家去重 & 复购设置全面重设计（`Repurchase/WXRepurchaseEngine.h/.m`、`Repurchase/WXRepurchaseVC.m`、`WeChatPointsTweak/WXSettingsHubVC.h/.m`）
-- **砍掉复购管家冗余入口**：移除复购管家右上角多余的「会员工作台」图标，仅保留设置齿轮。
-- **复购复盘升级为「本月 / 上月 / 累计」**：解决「本月」与「近 30 天」到下旬几乎重合的问题；重做复盘卡视觉为通透白卡 + `0.5pt` 十字细分割线 + 4 色微图标。
-- **复购设置首页升级为「实时状态看板菜单」**：`WXSettingsHubVC` 新增 `detailProvider` 与 `onWillAppear` 实时刷新机制，首页 5 项直接展示当前生效状态（跟进参数摘要、话术总条数、当前 AI 人设与本月活动、**独立拎到首页的「免打扰名单」实时静音人数**、悬浮球与缩边状态），并修正残留的旧版悬浮球手势文案。
-- **跟进规则二级页重构**：将 11 行单调长列表拆为 **「核心提醒时机」「新客与沉睡判定」「防骚扰与换礼」** 3 个分组，改用苹果原生左右对齐键值排版（右侧翡翠绿等宽当前值）。
+3. **客户详情 4 个明细子页重构 + Bug 修复（`WXMemberCustomerVC.m`、`WXPointsStore.h/.m`）**
+   - `WXPointsRecord` 补齐 `stamp` 字段，根治 `WXCustomerRecordsVC` 跨月补录退货按月分组错分到“操作当月”的 Bug，并给每个月分组头补充净采购/净积分汇总。
+   - 采购记录、积分账户、推荐伙伴、客户运费账户全部升级为统一账单式左右分栏排版；客户运费账户顶部 3 张零散卡片合并为 1 张紧凑账户卡。
+   - 客户详情身份卡右上角新增 **`记一笔`** 绿色主胶囊（直拉该客户透明记账抽屉）；收货信息卡右上角新增 **`复制`** 一键复制收货人+电话+地址。
+
+4. **客户管理列表升级 & 合并「快速找客户」（`WXSettingsVC.h/.m`、`WXMemberWorkbenchVC.m`）**
+   - 删除重复的 `WXQuickCustomerSearchVC`，工作台顶部搜索直接打开「客户管理」并自动聚焦搜索框。
+   - 客户管理列表顶部新增**快捷筛选胶囊**（`全部` / `本月开单` / `有运费`）与**排序切换**（`按积分` / `按累计米数` / `按本月净采购` / `按运费余额`）。
+   - 工作台「本月积分」改称「本月净增分」避免歧义；「云端同步」改为一键直接触发双向同步。
 
 ---
 
-## 二、R1 + R2 + R3 已保留的全部核心能力（零回滚）
-- 微信翡翠绿 `#07C160` + 苹果原生 `#F2F2F7`/`#FFFFFF` 视觉系统与整行字号联动 Bento 卡片。
-- 悬浮球 0ms 响应、收起态一步直达、防双层叠弹、单聊透明 Liquid Glass 毛玻璃浮层抽屉（含键盘避让与完成工具条）。
-- 完整「批量发放 / 扣除运费补贴」：五选一对象筛选、全插件统一「本月采购 − 退货 > 0」开单口径、带本月采购/退货米数的预览名单、同日防重复警告与严格密码二次确认。
-- 手机端排行榜真实姓名展示（点击进客户详情），导出 CSV 兼容网页后台脱敏口径。
-- 工作台与常用设置彻底去重、客户详情 4 大板块 7 套定制 Cell 重做、客户详情右上角 `···` 彻底去重、客户通知 4 项开关默认关闭（schema 8 一次性迁移）。
-- 底层深度 Bug 修复与冒烟测试全量对齐。
+## 二、R6 设置瘦身、全量备份与彻底清理（已完成）
 
-## 三、相对原上传包的完整改动文件清单（共 22 个文件）
+1. **一键全量打包备份与换机导入（`WXPointsStore.h/.m`、`WXSettingsVC.m`）**
+   - 在「常用设置 → 数据与安全」新增 **「全量打包备份与迁移」**：一键导出单个 `.wxbackup` 二进制包（含主账本、合并映射、待发认领码、运费补贴账户、复购跟进记录/话术/人设、全部插件设置及月度目标偏好），支持系统分享存至文件/微信。
+   - 支持从 `.wxbackup` 文件一键导入还原（导入前强制严格密码校验并自动留存当前账本备份，导入后自动重载全部模块并刷新界面）。
 
-1. `WeChatPointsTweak/WXConfig.h`
-2. `WeChatPointsTweak/WXSettings.m`
-3. `WeChatPointsTweak/WXMemberUI.h`
-4. `WeChatPointsTweak/WXMemberUI.m`
-5. `WeChatPointsTweak/WXPointsStore.h`
-6. `WeChatPointsTweak/WXPointsStore.m`
-7. `WeChatPointsTweak/WXFreightStore.h`
-8. `WeChatPointsTweak/WXFreightStore.m`
-9. `WeChatPointsTweak/WXFreightFormVC.h`
-10. `WeChatPointsTweak/WXFreightFormVC.m`
-11. `WeChatPointsTweak/WXAppLock.h`
-12. `WeChatPointsTweak/WXAppLock.m`
-13. `WeChatPointsTweak/WXMemberWorkbenchVC.m`
-14. `WeChatPointsTweak/WXMemberCustomerVC.m`
-15. `WeChatPointsTweak/WXSettingsHubVC.h`
-16. `WeChatPointsTweak/WXSettingsHubVC.m`
-17. `WeChatPointsTweak/WXSettingsVC.m`
-18. `WeChatPointsTweak/Tweak.m`
-19. `Repurchase/WXRepurchaseEngine.h`
-20. `Repurchase/WXRepurchaseEngine.m`
-21. `Repurchase/WXRepurchaseBall.m`
-22. `Repurchase/WXRepurchaseVC.m`
-23. `tools/MemberCenterSmoke.m`
-24. `UPGRADE_NOTES.md`
+2. **批量运费历史记录与名单 UI 升级（`WXFreightStore.h/.m`、`WXFreightFormVC.h/.m`、`WXSettingsVC.m`）**
+   - 新增 `WXFreightBatchHistoryVC`（入口：运费补贴管理 → `批量操作记录`），随时回看历史批量发放/扣除明细并补复制逐人通知草稿；运费补贴管理顶部两卡合并为 1 张紧凑总览卡。
+   - 批量运费「手动选择客户 / 预览名单」升级为双行卡片 + 灰底指标条。
+
+3. **全面清除彩虹杂色与公共交互收口（`WXSettingsVC.m`、`WXRepurchaseVC.m`、`WXMemberUI.h/.m`、`WXUIHelper.m`、`WXPluginRegister.m`）**
+   - 清理 `WXSettingsVC.m` 全部 46 处与 `WXRepurchaseVC.m` 全部 12 处旧式杂色系统色，全插件统一归口到 `#07C160` 4 色语义体系。
+   - 新增全局轻 Toast（`WXMemberUI showToast:`）；认领码与会员专链弹窗补齐 **`填入当前聊天框`** 按钮；统一微信插件跳板页文案为「会员工作台」。
+
+4. **彻底清理历史死代码与未编译文件**
+   - 删除未编进 `Makefile` 的小智残留文件（9 个文件：`WXXiaozhiCard.h/.m`、`WXXiaozhiSession.h/.m`、`tools/*xiaozhi*`）。
+   - 删除已废弃且无入口的历史页面类（7 个类：`WXFreightBatchNoticesVC`、`WXRepTodayPanel`、`WXRepTemplateEditVC`、`WXRepModelVC`、`WXRepModelFormVC`、`WXRepAIHelpVC`、`WXRepRoleEditorVC`）。
+   - 同步更新 `tools/selfcheck.py` 与 `tools/MemberCenterSmoke.m`（并新增全量备份往返、批量历史记录、`stamp` 字段与聚焦搜索回归测试）。
+
+
+## 三、R5+R6 二次全量逐模块体检与修复（Final 版）
+
+- **P0 编译阻断修复**：修复 `WXMemberCustomerVC.m` 合并/删除确认文案中的 4 处未转义换行字面量。
+- **全量备份导入安全加固**：`WXSettingsVC.m` 等待 `UIDocumentPickerViewController` 退场后再弹确认框，彻底避免静默无法弹窗；`WXPointsStore.m` 严格校验 `.wxbackup` 内部 `records` 数组结构、清洗悬空别名、预先反序列化校验 `freightData`/`settingsData` 合法性后再原子落盘。
+- **客户详情实时刷新与模态删客闭环**：`WXMemberCustomerVC.m` 监听主账本落盘通知 `WeChatPointsDataFileDidUpdateNotification`（详情页点「记一笔」后即时刷新）；模态弹窗状态下删客自动 dismiss 关闭页面；合并目标客户改为可搜索列表 `WXMergeTargetPickerVC`。
+- **单聊「贴地址」全格式解析与新客建档**：`Tweak.m` 升级 `WXParseClipboardShippingFields` 同时兼容「收货人/电话/地址」标签格式与顺丰地址格式；`WXPointsStore updateShipping:` 支持为尚未下单的新客自动建档落盘；详情页进抽屉点「档案」直接收起避免页面套娃；下单顺手抵扣运费失败时弹出清晰轻 Toast 提示。
+- **Emoji 头像安全**：新增 `WXUIFirstCharacter` 按完整字符簇（`rangeOfComposedCharacterSequenceAtIndex:0`）截取首字，替换全库 4 处 `substringToIndex:1`，杜绝 Emoji 开头客户名乱码。
+- **排版与 iPad 兼容收口**：详情页展开流水统一按 `record.stamp`（北京时间）展示实际发生时间；复购编辑草稿后同步刷新 `lastCopiedDraftText`；修复浅灰背景未选中筛选胶囊底色隐身问题；客户列表缓存月度净采购避免搜索击键重复全库扫表；长按毛玻璃红点角标补齐左右内边距；全库补齐所有 `ActionSheet` 的 `popoverPresentationController` 锚点并清理剩余 4 处死方法/死分支。

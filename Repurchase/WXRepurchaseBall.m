@@ -797,17 +797,28 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 
             NSMutableArray<UIView *> *parts = [NSMutableArray arrayWithObjects:icon, textCol, nil];
             if (countBadge > 0) {
+                UIView *badgePill = [UIView new];
+                badgePill.translatesAutoresizingMaskIntoConstraints = NO;
+                badgePill.backgroundColor = WXUIDangerColor();
+                badgePill.layer.cornerRadius = 9.5;
+                badgePill.clipsToBounds = YES;
                 UILabel *b = [UILabel new];
+                b.translatesAutoresizingMaskIntoConstraints = NO;
                 b.text = countBadge > 99 ? @"99+" : [NSString stringWithFormat:@"%ld", (long)countBadge];
-                b.font = [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightBold];
+                b.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightBold];
                 b.textColor = UIColor.whiteColor;
-                b.backgroundColor = WXUIDangerColor();
                 b.textAlignment = NSTextAlignmentCenter;
-                b.layer.cornerRadius = 9.5;
-                b.clipsToBounds = YES;
-                [b.heightAnchor constraintEqualToConstant:19.0].active = YES;
-                [b.widthAnchor constraintGreaterThanOrEqualToConstant:22.0].active = YES;
-                [parts addObject:b];
+                [badgePill addSubview:b];
+                [NSLayoutConstraint activateConstraints:@[
+                    [badgePill.heightAnchor constraintEqualToConstant:19.0],
+                    [badgePill.widthAnchor constraintGreaterThanOrEqualToConstant:19.0],
+                    [b.leadingAnchor constraintEqualToAnchor:badgePill.leadingAnchor constant:6.0],
+                    [b.trailingAnchor constraintEqualToAnchor:badgePill.trailingAnchor constant:-6.0],
+                    [b.centerYAnchor constraintEqualToAnchor:badgePill.centerYAnchor],
+                ]];
+                [badgePill setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+                [badgePill setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+                [parts addObject:badgePill];
             }
             UIImageView *chev = [[UIImageView alloc] initWithImage:WXUISymbol(@"chevron.forward", 11.5, UIImageSymbolWeightSemibold)];
             chev.tintColor = UIColor.tertiaryLabelColor;

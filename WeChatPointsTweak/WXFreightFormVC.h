@@ -18,3 +18,7 @@
 /// 每位金额、有效期、备注、带本月采购/退货米数标注的预览名单，以及防误发二次预览确认弹窗。
 @interface WXFreightBatchVC : UIViewController
 @end
+
+/// 历史批量发放 / 扣除记录（点任一批次可随时重看名单与补复制通知）
+@interface WXFreightBatchHistoryVC : UITableViewController
+@end

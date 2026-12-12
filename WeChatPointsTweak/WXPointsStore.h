@@ -16,6 +16,7 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 
 @interface WXPointsRecord : NSObject
 @property (nonatomic, copy)   NSString *date;
+@property (nonatomic, assign) NSTimeInterval stamp;
 @property (nonatomic, assign) NSInteger delta;
 @property (nonatomic, assign) NSInteger meters;
 @property (nonatomic, copy)   NSString *note;
@@ -213,6 +214,11 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 
 /// 删除一个备份文件（只删备份本体，不动当前数据；记操作日志）
 - (BOOL)deleteBackupFile:(NSString *)fileName;
+
+/// 一键全量打包备份（账本 + 合并映射 + 运费补贴 + 复购数据/话术/人设 + 插件配置）为 .wxbackup 单文件
+- (NSString *)exportFullBackupPackagePath:(NSError **)error;
+/// 从 .wxbackup 全量备份包导入还原（先自动留一份当前备份，再原子恢复全部模块并刷新）
+- (BOOL)importFullBackupPackageFromURL:(NSURL *)url error:(NSError **)error;
 
 /// 最近操作日志（每条 @{date, action, detail}，最新在前）
 - (NSArray<NSDictionary *> *)operationLogs;
