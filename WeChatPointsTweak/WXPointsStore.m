@@ -2502,7 +2502,7 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     [[WXSyncService sharedService] resetPullCursor];
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:@"WXMemberLevelsDidChange" object:nil];
-        [[NSNotificationCenter defaultCenter] postNotificationName:WXRepFollowChangedNotification object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepFollowChangedNotification" object:nil];
     });
     return YES;
 }
