@@ -1349,9 +1349,7 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
             NSString *srcName = [store aliasForWxid:weakSelf.wxid] ?: weakSelf.wxid;
             NSString *dstName = [store aliasForWxid:targetWxid] ?: targetWxid;
             WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"确认合并客户"
-                message:[NSString stringWithFormat:@"源客户：%@
-目标客户：%@
-说明：合并后源客户将被删除，积分、米数、流水与运费余额全部归入目标客户。", srcName, dstName]
+                message:[NSString stringWithFormat:@"源客户：%@\n目标客户：%@\n说明：合并后源客户将被删除，积分、米数、流水与运费余额全部归入目标客户。", srcName, dstName]
                 confirmTitle:@"确认合并"
                 cancelTitle:@"取消"
                 destructive:YES
@@ -1379,10 +1377,7 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
 - (void)confirmDeleteCurrentCustomer {
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *name = [store aliasForWxid:self.wxid] ?: self.wxid;
-    NSString *msg = [NSString stringWithFormat:@"客户：%@
-累计采购：%ld 米
-当前积分：%ld 分
-说明：删除前会自动备份，可在备份管理中恢复。",
+    NSString *msg = [NSString stringWithFormat:@"客户：%@\n累计采购：%ld 米\n当前积分：%ld 分\n说明：删除前会自动备份，可在备份管理中恢复。",
         name, (long)[store metersForWxid:self.wxid], (long)[store pointsForWxid:self.wxid]];
     __weak typeof(self) weakSelf = self;
     WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"删除该客户？"
