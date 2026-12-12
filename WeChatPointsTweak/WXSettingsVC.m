@@ -1715,6 +1715,9 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
             }],
             [WXSettingsHubItem item:@"记账指令" detail:@"指令前缀、重复确认和回执" icon:@"list.bullet.rectangle" open:^{
                 return [self editorForTitle:@"记账指令" sections:@[@"指令设置", @"行为开关"]];
+            }],
+            [WXSettingsHubItem item:@"复购与 AI 设置" detail:@"跟进规则、话术库、AI 助手与悬浮球" icon:@"sparkles" open:^{
+                return [WXRepurchaseSettingsVC settingsHome];
             }]
         ];
         NSArray *support = @[
@@ -2278,7 +2281,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
     if ([self.collapsed containsObject:@(real)]) return 0;
     switch (real) {
         case 0: return self.visibleSettingsSections.count ? 1 : 2;
-        case 1: return [self.settingsTitle isEqualToString:@"数据与安全"] ? 7 : 6;
+        case 1: return [self.settingsTitle isEqualToString:@"数据与安全"] ? 8 : 6;
         case 2: return 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
@@ -2515,6 +2518,14 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
             cell.textLabel.textColor = WXSettingsBrandColor();
             cell.imageView.image = WXSettingsRowIcon(@"safari.fill", WXSettingsBrandColor());
             [self setDetail:[NSString stringWithFormat:@"点击打开或修改网址：%@", [WXSyncService currentAdminURL]] forCell:cell];
+        } else if (row == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) {
+            cell.textLabel.text = @"管理密码免密时长";
+            cell.imageView.image = WXSettingsRowIcon(@"timer", WXUIBlueColor());
+            NSInteger mins = [WXAppLock shared].sessionGraceMinutes;
+            NSString *graceDesc = mins <= 0
+                ? @"每次验证（最严格）· 退后台自动锁定"
+                : [NSString stringWithFormat:@"%ld 分钟内免重复输密 · 高危操作仍强制验证", (long)mins];
+            [self setDetail:graceDesc forCell:cell];
         } else {
             cell.textLabel.text = @"板块排序";
             cell.imageView.image = WXSettingsRowIcon(@"arrow.up.arrow.down", WXSettingsBrandColor());
@@ -3172,6 +3183,9 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         if ([self.settingsTitle isEqualToString:@"数据与安全"]) [self openOrEditAdminURL];
         else [self openSectionOrderEditor];
     }
+    else if (sec == 1 && row == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) {
+        [self editPasswordGracePeriod];
+    }
     else if (sec == 2 && row == 10) [self showCommandGuide];
     else if (sec == 2 && row == 9) [self editReferralRate];
     else if (sec == 2 && (row == 0 || (row >= 3 && row <= 6))) [self editTextFieldAtIndex:row];
@@ -3473,6 +3487,29 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 #pragma mark - 密码保护范围 / 客户管理 / 模板恢复 / 日志清除
+
+
+- (void)editPasswordGracePeriod {
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"管理密码免密时长"
+        message:@"输一次密码后在此时间内进工作台免重复验证；切回后台立即锁定，删除/清空/批量运费等高危操作仍强制二次输密。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSNumber *> *opts = @[@0, @5, @15, @30, @60];
+    NSArray<NSString *> *labels = @[@"关闭（每次都需要验证）", @"5 分钟", @"15 分钟（推荐）", @"30 分钟", @"60 分钟"];
+    NSInteger cur = [WXAppLock shared].sessionGraceMinutes;
+    __weak typeof(self) weakSelf = self;
+    for (NSUInteger i = 0; i < opts.count; i++) {
+        NSInteger val = opts[i].integerValue;
+        NSString *t = (val == cur) ? [NSString stringWithFormat:@"✓ %@", labels[i]] : labels[i];
+        [ac addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [WXAppLock shared].sessionGraceMinutes = val;
+            [weakSelf.tableView reloadData];
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = self.view;
+    ac.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:ac animated:YES completion:nil];
+}
 
 - (void)editPasswordProtection {
     __weak typeof(self) weakSelf = self;

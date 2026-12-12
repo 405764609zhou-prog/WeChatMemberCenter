@@ -160,8 +160,8 @@ static NSString * const kWXDefaultSubNoticeTemplate = @"{客户名}\n"
 static NSString * const kWXDefaultSalutationFallback = @"老板";
 static NSString * const kWXDefaultNoticeRankTitle = @"目前排名";
 
-// 客户通知里默认开启排名（可在「客户通知」随时一键关闭）
-static BOOL const kWXDefaultShowRankInNotice = YES;
+// 客户通知里排名默认关闭（可在「客户通知」随时一键开启）
+static BOOL const kWXDefaultShowRankInNotice = NO;
 
 // 默认显示升级提醒、默认开启重复确认、默认关闭测试模式
 static BOOL const kWXDefaultShowUpgradeReminder = YES;
@@ -193,7 +193,7 @@ static BOOL const kWXDefaultNoticeUseBlocks = YES;
     @{ @"key":@"level",   @"enabled":@YES, @"text":@"会员等级：{等级}" },\
     @{ @"key":@"benefit", @"enabled":@YES, @"text":@"享受福利：{等级福利}" },\
     @{ @"key":@"upgrade", @"enabled":@YES, @"text":@"{升级提醒}\n" },\
-    @{ @"key":@"rank",    @"enabled":@YES, @"text":@"{排名行}" },\
+    @{ @"key":@"rank",    @"enabled":@NO,  @"text":@"{排名行}" },\
     @{ @"key":@"refer",   @"enabled":@YES, @"text":@"伙伴推荐：{累计推荐人数} 人 [握手]\n" },\
     @{ @"key":@"custom",  @"enabled":@YES, @"text":@"{自定义内容}" },\
     @{ @"key":@"foot",    @"enabled":@YES, @"text":@"感谢支持，有事随时喊我~" }\
@@ -242,7 +242,7 @@ static NSString * const kWXDefaultUpgradeBenefitTemplate  = @"升级后可享：
 static NSString * const kWXPluginVersion = @"0.21.4";
 
 // 配置结构版本号：升级时若低于此值，执行一次性迁移（如替换旧通知模板、初始化文案块/板块顺序）
-static NSInteger const kWXSettingsSchemaVersion = 7;
+static NSInteger const kWXSettingsSchemaVersion = 8;
 
 #pragma mark - 发送前拦截（方案A：在消息真正发出前识别指令并取消发送）
 // 目标：客户不再收到 #加100 这类原始指令。

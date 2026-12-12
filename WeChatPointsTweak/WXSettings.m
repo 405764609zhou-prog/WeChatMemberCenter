@@ -211,7 +211,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     self.activeTemplateName  = d[@"activeTemplateName"] ?: defs[@"activeTemplateName"];
     NSInteger referralRate = [d[@"referralPointsPerPerson"] integerValue];
     self.referralPointsPerPerson = referralRate > 0 && referralRate <= 999999999 ? referralRate : 100;
-    self.showReferralCountInNotice = WXBoolValue(d[@"showReferralCountInNotice"], YES);
+    self.showReferralCountInNotice = WXBoolValue(d[@"showReferralCountInNotice"], NO);
     self.showFreightBalanceInNotice = WXBoolValue(d[@"showFreightBalanceInNotice"], NO);
     self.showFreightExpiryInNotice = WXBoolValue(d[@"showFreightExpiryInNotice"], NO);
     self.alwaysShowShippingBanner = WXBoolValue(d[@"alwaysShowShippingBanner"], YES);
@@ -392,6 +392,16 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         self.schemaVersion = 7;
         changed = YES;
         NSLog(@"[WeChatPoints] migrated to schema 7: stripped fullwidth brackets around salutation");
+    }
+    if (self.schemaVersion < 8) {
+        // v0.21.4 R3：客户通知里的排名、推荐、运费补贴、截止日期统一默认关闭（之后手动开启会持久保存）
+        self.showRankInNotice = NO;
+        self.showReferralCountInNotice = NO;
+        self.showFreightBalanceInNotice = NO;
+        self.showFreightExpiryInNotice = NO;
+        self.schemaVersion = 8;
+        changed = YES;
+        NSLog(@"[WeChatPoints] migrated to schema 8: default off rank/referral/freight/expiry in notice");
     }
     return changed;
 }

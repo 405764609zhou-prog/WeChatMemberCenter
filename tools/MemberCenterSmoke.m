@@ -259,6 +259,9 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         [query.message isEqualToString:@"当前积分：100"]
         message:@"The query popup did not offer one-tap copying"];
     WXSettings *settings = [WXSettings shared];
+    [self check:!settings.showRankInNotice && !settings.showReferralCountInNotice &&
+        !settings.showFreightBalanceInNotice && !settings.showFreightExpiryInNotice
+        message:@"Notice rank, referral, freight balance, and expiry switches must default to OFF"];
     NSUInteger savedOptions = settings.salutationOptions;
     NSDictionary *savedTemplates = settings.memberNoticeTemplates;
     settings.memberNoticeTemplates = @{WXMemberPurchaseKind:@"{称呼}，{本次积分}"};
@@ -700,7 +703,8 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
                     NSStringFromClass([navigation.topViewController class]), detail.title, (long)detail.tableView.numberOfSections]];
             NSIndexPath *freightRow = [NSIndexPath indexPathForRow:0 inSection:3];
             UITableViewCell *freightBalance = [detail.tableView.dataSource tableView:detail.tableView cellForRowAtIndexPath:freightRow];
-            [self check:[freightBalance.textLabel.text isEqualToString:@"运费补贴余额 0.00 元"]
+            [self check:([freightBalance.accessibilityLabel isEqualToString:@"运费补贴余额 0.00 元"] ||
+                         [freightBalance.textLabel.text isEqualToString:@"运费补贴余额 0.00 元"])
                 message:@"Customer detail did not display the local zero freight balance"];
             NSMutableArray<UILabel *> *customerLabels = [NSMutableArray array];
             CollectLabelsInView(detail.tableView.tableHeaderView, customerLabels);
@@ -1622,9 +1626,12 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 
     NSDictionary *monthRank = [store rankingForPeriod:@"month" date:[NSDate date] error:NULL];
     NSDictionary *yearRank = [store rankingForPeriod:@"year" date:[NSDate date] error:NULL];
-    NSDictionary *recStats = [WXRepurchaseEngine recoveryStats];
-    [self check:[monthRank[@"period"] isEqualToString:@"month"] && [yearRank[@"period"] isEqualToString:@"year"] && recStats[@"followedCount"] != nil
-        message:@"v0.20.1: Monthly/yearly ranking or recoveryStats failed"];
+    NSDictionary *recThis = [WXRepurchaseEngine recoveryStatsForScope:WXRepReviewScopeThisMonth];
+    NSDictionary *recLast = [WXRepurchaseEngine recoveryStatsForScope:WXRepReviewScopeLastMonth];
+    NSDictionary *recAll  = [WXRepurchaseEngine recoveryStatsForScope:WXRepReviewScopeAllTime];
+    [self check:[monthRank[@"period"] isEqualToString:@"month"] && [yearRank[@"period"] isEqualToString:@"year"] &&
+        recThis[@"followedCount"] != nil && recLast[@"followedCount"] != nil && recAll[@"followedCount"] != nil
+        message:@"Monthly/yearly ranking or recoveryStatsForScope failed"];
 }
 
 - (void)verifyR2SafeAreaHeaders:(UINavigationController *)navigation {

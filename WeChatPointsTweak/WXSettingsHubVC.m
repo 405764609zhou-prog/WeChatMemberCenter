@@ -4,6 +4,7 @@
 @interface WXSettingsHubItem ()
 @property (nonatomic, copy, readwrite) NSString *title;
 @property (nonatomic, copy, readwrite) NSString *detail;
+@property (nonatomic, copy, readwrite) NSString *(^detailProvider)(void);
 @property (nonatomic, copy, readwrite) NSString *icon;
 @property (nonatomic, copy, readwrite) UIViewController *(^open)(void);
 @end
@@ -18,10 +19,24 @@
     item.open = open;
     return item;
 }
++ (instancetype)item:(NSString *)title detailProvider:(NSString *(^)(void))detailProvider icon:(NSString *)icon
+                open:(UIViewController *(^)(void))open {
+    WXSettingsHubItem *item = [self new];
+    item.title = title;
+    item.detailProvider = detailProvider;
+    item.icon = icon;
+    item.open = open;
+    return item;
+}
 @end
 
 static UIColor *WXHubAccentForItem(WXSettingsHubItem *item) {
-    return [item.icon containsString:@"star"] || [item.icon containsString:@"crown"] ? WXUIHonor() : WXUIAccent();
+    NSString *ic = item.icon ?: @"";
+    if ([ic containsString:@"star"] || [ic containsString:@"crown"]) return WXUIHonor();
+    if ([ic containsString:@"bubble"] || [ic containsString:@"lock"] || [ic containsString:@"shield"] || [ic containsString:@"book"]) return WXUIBlueColor();
+    if ([ic containsString:@"sparkle"] || [ic containsString:@"bell.slash"]) return WXUIWarningColor();
+    if ([ic containsString:@"waveform"] || [ic containsString:@"slider"] || [ic containsString:@"gear"]) return WXUINeutralColor();
+    return WXUIAccent();
 }
 
 static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
@@ -63,8 +78,8 @@ static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
         card.translatesAutoresizingMaskIntoConstraints = NO;
         [wrapper addSubview:card];
         [NSLayoutConstraint activateConstraints:@[
-            [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:20],
-            [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-20],
+            [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:16],
+            [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-16],
             [card.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:12],
             [card.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-4],
         ]];
@@ -118,8 +133,8 @@ static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
         [card addSubview:row];
 
         [NSLayoutConstraint activateConstraints:@[
-            [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:20],
-            [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-20],
+            [card.leadingAnchor constraintEqualToAnchor:wrapper.leadingAnchor constant:16],
+            [card.trailingAnchor constraintEqualToAnchor:wrapper.trailingAnchor constant:-16],
             [card.topAnchor constraintEqualToAnchor:wrapper.topAnchor constant:12],
             [card.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor constant:-4],
             [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
@@ -130,6 +145,13 @@ static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
         self.bannerWrapper = wrapper;
         self.tableView.tableHeaderView = wrapper;
     }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (self.onWillAppear) self.onWillAppear();
+    [self.tableView reloadData];
+    [self.view setNeedsLayout];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -167,7 +189,7 @@ static UIImage *WXHubBadgeImage(NSString *symbolName, UIColor *accent) {
     UIColor *accent = WXHubAccentForItem(item);
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
     content.text = item.title;
-    content.secondaryText = item.detail;
+    content.secondaryText = item.detailProvider ? item.detailProvider() : item.detail;
     content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     content.secondaryTextProperties.color = [UIColor secondaryLabelColor];

@@ -746,120 +746,192 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         overlay.backgroundColor = UIColor.clearColor;
         UIView *backdrop = [[UIView alloc] initWithFrame:overlay.bounds];
         backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        backdrop.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.12];
+        backdrop.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.16];
         UITapGestureRecognizer *backdropTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onFloatingMenuBackdropTap:)];
         [backdrop addGestureRecognizer:backdropTap];
         [overlay addSubview:backdrop];
         [self.rootView addSubview:overlay];
 
-        CGFloat menuW = MIN(252.0, CGRectGetWidth(self.rootView.bounds) - 32.0);
+        NSInteger todayCnt = (NSInteger)[WXRepurchaseEngine todayList].count;
+        CGFloat menuW = MIN(266.0, CGRectGetWidth(self.rootView.bounds) - 28.0);
         WXUILiquidGlassView *card = [[WXUILiquidGlassView alloc] initWithCornerRadius:24.0 circular:NO];
         card.translatesAutoresizingMaskIntoConstraints = YES;
         UIView *cardBody = [card glassContentView];
 
-        UIStackView *list = [UIStackView new];
-        list.axis = UILayoutConstraintAxisVertical;
-        list.spacing = 0;
-        list.translatesAutoresizingMaskIntoConstraints = NO;
-        [cardBody addSubview:list];
-        [NSLayoutConstraint activateConstraints:@[
-            [list.leadingAnchor constraintEqualToAnchor:cardBody.leadingAnchor],
-            [list.trailingAnchor constraintEqualToAnchor:cardBody.trailingAnchor],
-            [list.topAnchor constraintEqualToAnchor:cardBody.topAnchor constant:8.0],
-            [list.bottomAnchor constraintEqualToAnchor:cardBody.bottomAnchor constant:-8.0],
-        ]];
+        // 1. 顶部精简状态栏：翡翠绿圆点 + 「快捷入口」 + 待跟进状态胶囊
+        UIView *brandDot = [UIView new];
+        brandDot.translatesAutoresizingMaskIntoConstraints = NO;
+        brandDot.backgroundColor = WXUIAccent();
+        brandDot.layer.cornerRadius = 4.0;
+        [brandDot.widthAnchor constraintEqualToConstant:8.0].active = YES;
+        [brandDot.heightAnchor constraintEqualToConstant:8.0].active = YES;
 
-        // 标题头（保留与原长按菜单一致的提示）
-        UILabel *headTitle = [UILabel new];
-        headTitle.text = @"会员与复购快捷入口";
-        headTitle.font = WXUIFont(13.0, UIFontWeightSemibold);
-        headTitle.textColor = UIColor.secondaryLabelColor;
-        UILabel *headSub = [UILabel new];
-        headSub.text = @"单聊点一下记账 · 主界面点一下进工作台";
-        headSub.font = WXUIFont(11.5, UIFontWeightRegular);
-        headSub.textColor = UIColor.tertiaryLabelColor;
-        UIStackView *headCol = WXUIStack(@[headTitle, headSub], UILayoutConstraintAxisVertical, 2.0);
-        UIView *headWrap = [UIView new];
-        headCol.translatesAutoresizingMaskIntoConstraints = NO;
-        [headWrap addSubview:headCol];
-        [NSLayoutConstraint activateConstraints:@[
-            [headCol.leadingAnchor constraintEqualToAnchor:headWrap.leadingAnchor constant:16.0],
-            [headCol.trailingAnchor constraintEqualToAnchor:headWrap.trailingAnchor constant:-16.0],
-            [headCol.topAnchor constraintEqualToAnchor:headWrap.topAnchor constant:6.0],
-            [headCol.bottomAnchor constraintEqualToAnchor:headWrap.bottomAnchor constant:-8.0],
-        ]];
-        [list addArrangedSubview:headWrap];
+        UILabel *headTitle = WXUILabel(@"快捷入口", UIFontTextStyleFootnote, UIColor.labelColor);
+        headTitle.font = WXUIFont(13.5, UIFontWeightSemibold);
+        UIView *headSpacer = [UIView new];
+        [headSpacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
 
+        NSString *statusText = todayCnt > 0
+            ? [NSString stringWithFormat:@"待跟进 %ld 人", (long)todayCnt]
+            : @"今日已清零";
+        UIColor *statusColor = todayCnt > 0 ? WXUIWarningColor() : WXUIAccent();
+        UIView *statusPill = WXUIStatusPill(statusText, nil, statusColor, [statusColor colorWithAlphaComponent:0.13], NULL, NULL);
+        UIStackView *headRow = WXUIStack(@[brandDot, headTitle, headSpacer, statusPill], UILayoutConstraintAxisHorizontal, 6.0);
+        headRow.alignment = UIStackViewAlignmentCenter;
+
+        // 2. 中部高频双入口（半透明玻璃内嵌卡片 + 32pt 语义 Squircle 徽标）
         __weak WXRepBallController *weakSelf = self;
-        void (^addItem)(NSString *, NSString *, BOOL, dispatch_block_t) = ^(NSString *title, NSString *symbol, BOOL destructive, dispatch_block_t block) {
-            UIView *sep = [UIView new];
-            sep.backgroundColor = WXUISeparator();
-            [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
-            [list addArrangedSubview:sep];
-
+        UIButton *(^makePrimaryRow)(NSString *, NSString *, NSString *, UIColor *, NSInteger, dispatch_block_t) =
+        ^UIButton *(NSString *title, NSString *sub, NSString *sym, UIColor *tint, NSInteger countBadge, dispatch_block_t block) {
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
             btn.accessibilityLabel = title;
-            UIColor *fg = destructive ? WXUIDangerColor() : UIColor.labelColor;
-            UIImageView *iv = [[UIImageView alloc] initWithImage:WXUISymbol(symbol, 16.0, UIImageSymbolWeightSemibold)];
-            iv.tintColor = destructive ? WXUIDangerColor() : WXUIAccent();
-            iv.contentMode = UIViewContentModeScaleAspectFit;
-            iv.userInteractionEnabled = NO;
-            [iv.widthAnchor constraintEqualToConstant:22.0].active = YES;
+            UIView *icon = WXUIIconBadgeView(sym, tint, 32.0);
+            UILabel *tLbl = WXUILabel(title, UIFontTextStyleSubheadline, UIColor.labelColor);
+            tLbl.font = WXUIFont(15.0, UIFontWeightSemibold);
+            tLbl.numberOfLines = 1;
+            UILabel *sLbl = WXUILabel(sub, UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
+            sLbl.font = WXUIFont(11.5, UIFontWeightRegular);
+            sLbl.numberOfLines = 1;
+            UIStackView *textCol = WXUIStack(@[tLbl, sLbl], UILayoutConstraintAxisVertical, 1.5);
+            [textCol setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 
-            UILabel *lbl = [UILabel new];
-            lbl.text = title;
-            lbl.font = WXUIFont(15.0, UIFontWeightMedium);
-            lbl.textColor = fg;
-            lbl.numberOfLines = 1;
-            lbl.adjustsFontSizeToFitWidth = YES;
-            lbl.minimumScaleFactor = 0.80;
-            lbl.userInteractionEnabled = NO;
+            NSMutableArray<UIView *> *parts = [NSMutableArray arrayWithObjects:icon, textCol, nil];
+            if (countBadge > 0) {
+                UILabel *b = [UILabel new];
+                b.text = countBadge > 99 ? @"99+" : [NSString stringWithFormat:@"%ld", (long)countBadge];
+                b.font = [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightBold];
+                b.textColor = UIColor.whiteColor;
+                b.backgroundColor = WXUIDangerColor();
+                b.textAlignment = NSTextAlignmentCenter;
+                b.layer.cornerRadius = 9.5;
+                b.clipsToBounds = YES;
+                [b.heightAnchor constraintEqualToConstant:19.0].active = YES;
+                [b.widthAnchor constraintGreaterThanOrEqualToConstant:22.0].active = YES;
+                [parts addObject:b];
+            }
+            UIImageView *chev = [[UIImageView alloc] initWithImage:WXUISymbol(@"chevron.forward", 11.5, UIImageSymbolWeightSemibold)];
+            chev.tintColor = UIColor.tertiaryLabelColor;
+            chev.contentMode = UIViewContentModeScaleAspectFit;
+            [chev.widthAnchor constraintEqualToConstant:9.0].active = YES;
+            [parts addObject:chev];
 
-            UIStackView *row = WXUIStack(@[iv, lbl], UILayoutConstraintAxisHorizontal, 12.0);
+            UIStackView *row = WXUIStack(parts, UILayoutConstraintAxisHorizontal, 10.0);
             row.alignment = UIStackViewAlignmentCenter;
             row.translatesAutoresizingMaskIntoConstraints = NO;
             row.userInteractionEnabled = NO;
             [btn addSubview:row];
             [NSLayoutConstraint activateConstraints:@[
-                [btn.heightAnchor constraintGreaterThanOrEqualToConstant:48.0],
-                [row.leadingAnchor constraintEqualToAnchor:btn.leadingAnchor constant:16.0],
-                [row.trailingAnchor constraintEqualToAnchor:btn.trailingAnchor constant:-16.0],
-                [row.topAnchor constraintEqualToAnchor:btn.topAnchor constant:10.0],
-                [row.bottomAnchor constraintEqualToAnchor:btn.bottomAnchor constant:-10.0],
+                [btn.heightAnchor constraintGreaterThanOrEqualToConstant:52.0],
+                [row.leadingAnchor constraintEqualToAnchor:btn.leadingAnchor constant:12.0],
+                [row.trailingAnchor constraintEqualToAnchor:btn.trailingAnchor constant:-12.0],
+                [row.topAnchor constraintEqualToAnchor:btn.topAnchor constant:9.0],
+                [row.bottomAnchor constraintEqualToAnchor:btn.bottomAnchor constant:-9.0],
             ]];
             [btn addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
                 [weakSelf dismissFloatingMenuRestoringFocus:NO];
                 if (block) block();
             }] forControlEvents:UIControlEventTouchUpInside];
-            [list addArrangedSubview:btn];
+            return btn;
         };
 
-        // 严格保持原菜单文案与顺序
-        addItem(@"打开会员工作台", @"square.grid.2x2.fill", NO, ^{
+        UIButton *wbBtn = makePrimaryRow(@"会员工作台", @"数据、客户、批量运费与榜单", @"square.grid.2x2.fill", WXUIAccent(), 0, ^{
             [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallWorkbenchNotification object:nil];
         });
-        addItem(@"打开复购管家", @"sparkles", NO, ^{
+        UIButton *repBtn = makePrimaryRow(@"复购管家", @"待跟进队列与 AI 话术", @"calendar.badge.clock", WXUIWarningColor(), todayCnt, ^{
             [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepOpenMainNotification" object:nil];
         });
-        addItem(@"复购设置与 AI 配置", @"gearshape.fill", NO, ^{
-            [[NSNotificationCenter defaultCenter] postNotificationName:WXRepBallSettingsNotification object:nil];
-        });
-        addItem(self.collapsed ? @"展开悬浮球" : @"缩到侧边",
-                self.collapsed ? @"arrow.up.left.and.arrow.down.right" : @"sidebar.right", NO, ^{
-            WXRepBallController *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            if (strongSelf.collapsed) [strongSelf expandBall];
-            else { [strongSelf cancelCollapse]; [strongSelf collapseBall]; }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (strongSelf.window.isKeyWindow && strongSelf.window.rootViewController.presentedViewController == nil) {
-                    [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
-                }
+
+        UIView *midSep = [UIView new];
+        midSep.backgroundColor = WXUISeparator();
+        [midSep.heightAnchor constraintEqualToConstant:0.5].active = YES;
+        UIView *midSepWrap = [UIView new];
+        midSep.translatesAutoresizingMaskIntoConstraints = NO;
+        [midSepWrap addSubview:midSep];
+        [NSLayoutConstraint activateConstraints:@[
+            [midSep.leadingAnchor constraintEqualToAnchor:midSepWrap.leadingAnchor constant:54.0],
+            [midSep.trailingAnchor constraintEqualToAnchor:midSepWrap.trailingAnchor constant:-12.0],
+            [midSep.topAnchor constraintEqualToAnchor:midSepWrap.topAnchor],
+            [midSep.bottomAnchor constraintEqualToAnchor:midSepWrap.bottomAnchor],
+        ]];
+
+        UIView *innerGlassCard = [UIView new];
+        innerGlassCard.backgroundColor = [WXMemberUI translucentGlassCardBackground];
+        innerGlassCard.layer.cornerCurve = kCACornerCurveContinuous;
+        innerGlassCard.layer.cornerRadius = 16.0;
+        innerGlassCard.layer.borderWidth = 0.6;
+        innerGlassCard.layer.borderColor = [WXMemberUI translucentGlassBorderColor].CGColor;
+        innerGlassCard.clipsToBounds = YES;
+        UIStackView *innerStack = WXUIStack(@[wbBtn, midSepWrap, repBtn], UILayoutConstraintAxisVertical, 0.0);
+        innerStack.translatesAutoresizingMaskIntoConstraints = NO;
+        [innerGlassCard addSubview:innerStack];
+        [NSLayoutConstraint activateConstraints:@[
+            [innerStack.leadingAnchor constraintEqualToAnchor:innerGlassCard.leadingAnchor],
+            [innerStack.trailingAnchor constraintEqualToAnchor:innerGlassCard.trailingAnchor],
+            [innerStack.topAnchor constraintEqualToAnchor:innerGlassCard.topAnchor],
+            [innerStack.bottomAnchor constraintEqualToAnchor:innerGlassCard.bottomAnchor],
+        ]];
+
+        // 3. 底部并排半透明胶囊控制栏（贴边收起 | 隐藏悬浮球）
+        UIButton *(^makePillBtn)(NSString *, NSString *, BOOL, dispatch_block_t) =
+        ^UIButton *(NSString *title, NSString *sym, BOOL danger, dispatch_block_t block) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+            [b setTitle:title forState:UIControlStateNormal];
+            [b setImage:WXUISymbol(sym, 13.0, UIImageSymbolWeightSemibold) forState:UIControlStateNormal];
+            b.imageEdgeInsets = UIEdgeInsetsMake(0, 0, 0, 4);
+            UIColor *fg = danger ? WXUIDangerColor() : UIColor.labelColor;
+            b.tintColor = danger ? WXUIDangerColor() : UIColor.secondaryLabelColor;
+            [b setTitleColor:fg forState:UIControlStateNormal];
+            b.titleLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
+            b.titleLabel.adjustsFontSizeToFitWidth = YES;
+            b.titleLabel.minimumScaleFactor = 0.80;
+            b.backgroundColor = danger
+                ? [WXUIDangerColor() colorWithAlphaComponent:0.10]
+                : [WXMemberUI translucentGlassCardBackground];
+            b.layer.cornerCurve = kCACornerCurveContinuous;
+            b.layer.cornerRadius = 14.0;
+            b.layer.borderWidth = 0.6;
+            b.layer.borderColor = danger
+                ? [WXUIDangerColor() colorWithAlphaComponent:0.20].CGColor
+                : [WXMemberUI translucentGlassBorderColor].CGColor;
+            b.contentEdgeInsets = UIEdgeInsetsMake(9, 8, 9, 8);
+            [b.heightAnchor constraintGreaterThanOrEqualToConstant:40.0].active = YES;
+            [b addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+                [weakSelf dismissFloatingMenuRestoringFocus:NO];
+                if (block) block();
+            }] forControlEvents:UIControlEventTouchUpInside];
+            return b;
+        };
+
+        UIButton *collapseBtn = makePillBtn(
+            self.collapsed ? @"展开球体" : @"贴边收起",
+            self.collapsed ? @"arrow.up.left.and.arrow.down.right" : @"sidebar.right",
+            NO, ^{
+                WXRepBallController *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (strongSelf.collapsed) [strongSelf expandBall];
+                else { [strongSelf cancelCollapse]; [strongSelf collapseBall]; }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (strongSelf.window.isKeyWindow && strongSelf.window.rootViewController.presentedViewController == nil) {
+                        [[NSNotificationCenter defaultCenter] postNotificationName:@"WXRepRestoreHostFocusNotification" object:nil];
+                    }
+                });
             });
-        });
-        addItem(@"隐藏悬浮球（设置里可恢复）", @"eye.slash.fill", YES, ^{
+        UIButton *hideBtn = makePillBtn(@"隐藏悬浮球", @"eye.slash.fill", YES, ^{
             [WXRepCommon setBallEnabled:NO];
             [weakSelf refresh];
         });
+        UIStackView *bottomRow = WXUIStack(@[collapseBtn, hideBtn], UILayoutConstraintAxisHorizontal, 8.0);
+        bottomRow.distribution = UIStackViewDistributionFillEqually;
+
+        UIStackView *outer = WXUIStack(@[headRow, innerGlassCard, bottomRow], UILayoutConstraintAxisVertical, 10.0);
+        outer.translatesAutoresizingMaskIntoConstraints = NO;
+        [cardBody addSubview:outer];
+        [NSLayoutConstraint activateConstraints:@[
+            [outer.leadingAnchor constraintEqualToAnchor:cardBody.leadingAnchor constant:12.0],
+            [outer.trailingAnchor constraintEqualToAnchor:cardBody.trailingAnchor constant:-12.0],
+            [outer.topAnchor constraintEqualToAnchor:cardBody.topAnchor constant:12.0],
+            [outer.bottomAnchor constraintEqualToAnchor:cardBody.bottomAnchor constant:-12.0],
+        ]];
 
         CGSize fit = [card systemLayoutSizeFittingSize:CGSizeMake(menuW, UILayoutFittingCompressedSize.height)
             withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
@@ -869,9 +941,9 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         UIEdgeInsets safe = self.rootView.safeAreaInsets;
         BOOL onLeft = self.ball.center.x < rootW / 2.0;
         CGFloat menuX = onLeft
-            ? MIN(rootW - menuW - 16.0, MAX(16.0, CGRectGetMaxX(self.ball.frame) + 10.0))
-            : MAX(16.0, CGRectGetMinX(self.ball.frame) - menuW - 10.0);
-        if (rootW - menuW < 80.0) {
+            ? MIN(rootW - menuW - 14.0, MAX(14.0, CGRectGetMaxX(self.ball.frame) + 10.0))
+            : MAX(14.0, CGRectGetMinX(self.ball.frame) - menuW - 10.0);
+        if (rootW - menuW < 76.0) {
             menuX = (rootW - menuW) / 2.0;
         }
         CGFloat menuY = MIN(MAX(safe.top + 16.0, self.ball.center.y - menuH * 0.5),
@@ -880,11 +952,11 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         [overlay addSubview:card];
 
         overlay.alpha = 0.0;
-        card.transform = CGAffineTransformMakeScale(0.92, 0.92);
-        [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0.0 : 0.22)
+        card.transform = CGAffineTransformMakeScale(0.90, 0.90);
+        [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0.0 : 0.24)
                               delay:0
-             usingSpringWithDamping:0.84
-              initialSpringVelocity:0.4
+             usingSpringWithDamping:0.82
+              initialSpringVelocity:0.45
                             options:UIViewAnimationOptionCurveEaseOut
                          animations:^{
             overlay.alpha = 1.0;

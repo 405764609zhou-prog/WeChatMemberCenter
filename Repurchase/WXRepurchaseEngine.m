@@ -607,19 +607,29 @@ static BOOL sSnapNamesHydrated = NO;
 }
 
 + (NSDictionary *)recoveryStats {
-    return [self recoveryStatsForMonthOnly:NO];
+    return [self recoveryStatsForScope:WXRepReviewScopeThisMonth];
 }
 
 + (NSDictionary *)recoveryStatsForMonthOnly:(BOOL)monthOnly {
+    return [self recoveryStatsForScope:(monthOnly ? WXRepReviewScopeThisMonth : WXRepReviewScopeAllTime)];
+}
+
++ (NSDictionary *)recoveryStatsForScope:(WXRepReviewScope)scope {
     NSDate *now = [NSDate date];
     NSCalendar *cal = [WXRepCommon businessCalendar];
-    NSDate *cutoff = nil;
-    if (monthOnly) {
+    NSDate *startCutoff = nil;
+    NSDate *endExclusive = nil;
+    if (scope == WXRepReviewScopeThisMonth) {
         NSDateComponents *comps = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth) fromDate:now];
         comps.day = 1;
-        cutoff = [cal dateFromComponents:comps] ?: [cal dateByAddingUnit:NSCalendarUnitDay value:-30 toDate:now options:0];
-    } else {
-        cutoff = [cal dateByAddingUnit:NSCalendarUnitDay value:-30 toDate:now options:0];
+        startCutoff = [cal dateFromComponents:comps];
+    } else if (scope == WXRepReviewScopeLastMonth) {
+        NSDateComponents *comps = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth) fromDate:now];
+        comps.day = 1;
+        endExclusive = [cal dateFromComponents:comps];
+        if (endExclusive) {
+            startCutoff = [cal dateByAddingUnit:NSCalendarUnitMonth value:-1 toDate:endExclusive options:0];
+        }
     }
     NSArray *history = [WXRepCommon followHistory];
     NSDictionary *db = [WXRepCommon readMainDatabase];
@@ -639,7 +649,9 @@ static BOOL sSnapNamesHydrated = NO;
         NSString *wxid = [h[@"wxid"] isKindOfClass:[NSString class]] ? h[@"wxid"] : @"";
         NSString *day = [h[@"day"] isKindOfClass:[NSString class]] ? h[@"day"] : @"";
         NSDate *fDate = [WXRepCommon dateFromDayKey:day];
-        if (!wxid.length || !fDate || [fDate compare:cutoff] == NSOrderedAscending) continue;
+        if (!wxid.length || !fDate) continue;
+        if (startCutoff && [fDate compare:startCutoff] == NSOrderedAscending) continue;
+        if (endExclusive && [fDate compare:endExclusive] != NSOrderedAscending) continue;
         [followedCustomers addObject:wxid];
 
         NSDictionary *bucket = [db[wxid] isKindOfClass:[NSDictionary class]] ? db[wxid] : nil;

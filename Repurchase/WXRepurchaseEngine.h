@@ -15,6 +15,12 @@
 @property (nonatomic, strong) NSDictionary *board;
 @end
 
+typedef NS_ENUM(NSInteger, WXRepReviewScope) {
+    WXRepReviewScopeThisMonth = 0,
+    WXRepReviewScopeLastMonth = 1,
+    WXRepReviewScopeAllTime   = 2
+};
+
 @interface WXRepurchaseEngine : NSObject
 
 /// 主数据版本、自有数据版本和日期均未变化时复用分析快照
@@ -39,8 +45,9 @@
 /// 算法自检报告：逐客户列出采购日、有效间隔、周期与判定式
 + (NSString *)auditReport;
 
-/// 挽回战果统计：近 30 天（或本月）跟进客户数、跟进后 7 天内复购单数、成交米数、均单与唤醒沉睡老客数
+/// 挽回战果统计：本月 / 上月 / 累计跟进客户数、跟进后 7 天内复购单数、成交米数、均单与唤醒沉睡老客数
 + (NSDictionary *)recoveryStats;
 + (NSDictionary *)recoveryStatsForMonthOnly:(BOOL)monthOnly;
++ (NSDictionary *)recoveryStatsForScope:(WXRepReviewScope)scope;
 
 @end

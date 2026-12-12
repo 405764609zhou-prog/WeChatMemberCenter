@@ -692,9 +692,25 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
 
 @interface WXMemberWorkbenchVC ()
 @property (nonatomic, strong) UISegmentedControl *overviewScopeSegment; // 0 本月, 1 累计
+@property (nonatomic, strong) WXUIBentoGridCard *coreCard;
 @property (nonatomic, strong) WXUIBentoMetricView *metric1;
 @property (nonatomic, strong) WXUIBentoMetricView *metric2;
 @property (nonatomic, strong) WXUIBentoMetricView *metric3;
+@property (nonatomic, strong) UIView *goalFooterContainer;
+@property (nonatomic, strong) UIView *momPillView;
+@property (nonatomic, strong) UILabel *momPillLabel;
+@property (nonatomic, strong) UIButton *goalEditButton;
+@property (nonatomic, strong) UIView *metersGoalRow;
+@property (nonatomic, strong) UILabel *metersGoalDetailLabel;
+@property (nonatomic, strong) UILabel *metersGoalPctLabel;
+@property (nonatomic, strong) UIProgressView *metersGoalBar;
+@property (nonatomic, strong) UIView *freightGoalRow;
+@property (nonatomic, strong) UILabel *freightGoalDetailLabel;
+@property (nonatomic, strong) UILabel *freightGoalPctLabel;
+@property (nonatomic, strong) UIProgressView *freightGoalBar;
+@property (nonatomic, strong) UILabel *goalHintLabel;
+@property (nonatomic, copy) NSDictionary *cachedLastMonthly;
+@property (nonatomic, copy) NSDictionary *cachedFreightOverview;
 @property (nonatomic, strong) UIControl *syncPillButton;
 @property (nonatomic, strong) UIView *syncDot;
 @property (nonatomic, strong) UILabel *syncPillLabel;
@@ -792,6 +808,87 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
     WXUIBentoGridCard *coreCard = [[WXUIBentoGridCard alloc]
         initWithMetrics:@[self.metric1, self.metric2, self.metric3] title:nil];
     [coreCard updateHeaderView:cardTopRow];
+    self.coreCard = coreCard;
+
+    // 2b. 核心卡页脚：较上月环比胶囊 + 本月采购目标 / 运费预算进度条（仅在「本月」视图展示）
+    UIView *footerSep = [UIView new];
+    footerSep.backgroundColor = WXUISeparator();
+    [footerSep.heightAnchor constraintEqualToConstant:0.5].active = YES;
+
+    UILabel *momLbl = nil;
+    self.momPillView = WXUIStatusPill(@"较上月 —", nil, WXUIAccent(), WXUIAccentSurface(), &momLbl, NULL);
+    self.momPillLabel = momLbl;
+
+    self.goalEditButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.goalEditButton setTitle:@"设目标" forState:UIControlStateNormal];
+    [self.goalEditButton setImage:WXUISymbol(@"target", 12.5, UIImageSymbolWeightSemibold) forState:UIControlStateNormal];
+    self.goalEditButton.imageEdgeInsets = UIEdgeInsetsMake(0, 0, 0, 3);
+    self.goalEditButton.tintColor = WXUIAccent();
+    [self.goalEditButton setTitleColor:WXUIAccent() forState:UIControlStateNormal];
+    self.goalEditButton.titleLabel.font = WXUIFont(12.5, UIFontWeightSemibold);
+    self.goalEditButton.contentEdgeInsets = UIEdgeInsetsMake(4, 6, 4, 2);
+    [self.goalEditButton addTarget:self action:@selector(editMonthlyGoalsTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    UIView *goalSpacer = [UIView new];
+    [goalSpacer setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *goalHeadRow = WXWorkbenchStack(@[self.momPillView, goalSpacer, self.goalEditButton], UILayoutConstraintAxisHorizontal, 8.0);
+    goalHeadRow.alignment = UIStackViewAlignmentCenter;
+
+    UIView *(^makeProgressBlock)(NSString *, UIColor *, UILabel **, UILabel **, UIProgressView **) =
+    ^UIView *(NSString *title, UIColor *tint, UILabel **outDetail, UILabel **outPct, UIProgressView **outBar) {
+        UILabel *tL = WXUILabel(title, UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
+        tL.font = WXUIFont(12.0, UIFontWeightMedium);
+        UILabel *dL = [UILabel new];
+        dL.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightMedium];
+        dL.textColor = UIColor.labelColor;
+        dL.numberOfLines = 1;
+        dL.adjustsFontSizeToFitWidth = YES;
+        dL.minimumScaleFactor = 0.78;
+        UILabel *pL = [UILabel new];
+        pL.font = [UIFont monospacedDigitSystemFontOfSize:12.5 weight:UIFontWeightBold];
+        pL.textColor = tint;
+        pL.textAlignment = NSTextAlignmentRight;
+        [pL setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [pL setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+        UIView *sp = [UIView new];
+        [sp setContentHuggingPriority:UILayoutPriorityFittingSizeLevel forAxis:UILayoutConstraintAxisHorizontal];
+        UIStackView *top = WXWorkbenchStack(@[tL, dL, sp, pL], UILayoutConstraintAxisHorizontal, 6.0);
+        top.alignment = UIStackViewAlignmentCenter;
+
+        UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+        bar.progressTintColor = tint;
+        bar.trackTintColor = WXUISecondarySurface();
+        bar.layer.cornerRadius = 3.5;
+        bar.clipsToBounds = YES;
+        [bar.heightAnchor constraintEqualToConstant:7.0].active = YES;
+
+        if (outDetail) *outDetail = dL;
+        if (outPct) *outPct = pL;
+        if (outBar) *outBar = bar;
+        return WXWorkbenchStack(@[top, bar], UILayoutConstraintAxisVertical, 5.0);
+    };
+
+    UILabel *mDet = nil, *mPct = nil, *fDet = nil, *fPct = nil;
+    UIProgressView *mBar = nil, *fBar = nil;
+    self.metersGoalRow = makeProgressBlock(@"采购目标", WXUIAccent(), &mDet, &mPct, &mBar);
+    self.metersGoalDetailLabel = mDet;
+    self.metersGoalPctLabel = mPct;
+    self.metersGoalBar = mBar;
+
+    self.freightGoalRow = makeProgressBlock(@"运费预算", WXUIBlueColor(), &fDet, &fPct, &fBar);
+    self.freightGoalDetailLabel = fDet;
+    self.freightGoalPctLabel = fPct;
+    self.freightGoalBar = fBar;
+
+    self.goalHintLabel = WXUILabel(@"可设置本月采购米数目标与运费预算，实时看达成进度", UIFontTextStyleCaption1, UIColor.tertiaryLabelColor);
+    self.goalHintLabel.font = WXUIFont(11.5, UIFontWeightRegular);
+
+    UIStackView *goalStack = WXWorkbenchStack(@[footerSep, goalHeadRow, self.metersGoalRow, self.freightGoalRow, self.goalHintLabel],
+                                              UILayoutConstraintAxisVertical, 9.0);
+    [goalStack setCustomSpacing:10.0 afterView:footerSep];
+    self.goalFooterContainer = goalStack;
+    [coreCard setFooterView:goalStack];
 
     // 3. 首屏 4 格高频捷径栏（客户管理 / 今日跟进 / 批量运费 / 商城榜单）
     WXWorkbenchTile *customersTile = [[WXWorkbenchTile alloc] initWithTitle:@"客户管理" symbol:@"person.2.fill" tint:WXUIBlueColor()];
@@ -820,30 +917,18 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
         summary:@"" symbol:@"envelope.fill" tint:WXUIWarningColor()];
     [self.pendingClaimRow addTarget:self action:@selector(pendingClaimTapped) forControlEvents:UIControlEventTouchUpInside];
 
-    WXWorkbenchRow *levels = [[WXWorkbenchRow alloc] initWithTitle:@"会员等级"
-        summary:@"门槛、福利与自动判级" symbol:@"medal.fill" tint:WXUIHonor()];
-    [levels addTarget:self action:@selector(openMemberLevels) forControlEvents:UIControlEventTouchUpInside];
-
-    WXWorkbenchRow *freightSettings = [[WXWorkbenchRow alloc] initWithTitle:@"运费设置"
-        summary:@"补贴总览与默认有效期" symbol:@"shippingbox.and.arrow.backward.fill" tint:WXUIAccent()];
-    [freightSettings addTarget:self action:@selector(openFreightManagement) forControlEvents:UIControlEventTouchUpInside];
-
-    WXWorkbenchRow *notices = [[WXWorkbenchRow alloc] initWithTitle:@"通知模板"
-        summary:@"拿货、运费与称呼文案" symbol:@"text.bubble.fill" tint:WXUIBlueColor()];
-    [notices addTarget:self action:@selector(openCustomerNotice) forControlEvents:UIControlEventTouchUpInside];
-
     WXWorkbenchRow *adminWeb = [[WXWorkbenchRow alloc] initWithTitle:@"管理后台"
         summary:@"网页端榜单氛围与发奖" symbol:@"safari.fill" tint:WXUIBlueColor()];
     [adminWeb addTarget:self action:@selector(openAdminWebPanel) forControlEvents:UIControlEventTouchUpInside];
 
     WXWorkbenchRow *memberSettings = [[WXWorkbenchRow alloc] initWithTitle:@"常用设置"
-        summary:@"指令、密码免密、备份与诊断" symbol:@"gearshape.fill" tint:WXUINeutralColor()];
+        summary:@"通知、等级、运费规则、复购与安全" symbol:@"gearshape.fill" tint:WXUINeutralColor()];
     [memberSettings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
 
     UIView *manageCard = WXWorkbenchGroupedCard(@[
-        self.syncRow, self.pendingClaimRow, levels, freightSettings, notices, adminWeb, memberSettings
+        self.syncRow, self.pendingClaimRow, adminWeb, memberSettings
     ]);
-    UIStackView *manageGroup = WXWorkbenchStack(@[WXUISectionHeader(@"管理与配置"), manageCard],
+    UIStackView *manageGroup = WXWorkbenchStack(@[WXUISectionHeader(@"同步与工具"), manageCard],
                                                 UILayoutConstraintAxisVertical, 10.0);
 
     UIStackView *rootStack = WXWorkbenchStack(@[searchBarBtn, coreCard, quickGrid, manageGroup],
@@ -856,6 +941,7 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
     [center addObserver:self selector:@selector(outboxArchived:) name:WXSyncOutboxArchivedNotification object:nil];
     [center addObserver:self selector:@selector(cloudPulled:) name:WXPointsDidPullCloudNotification object:nil];
     [center addObserver:self selector:@selector(appDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [center addObserver:self selector:@selector(freightDidChange:) name:WXFreightDidChangeNotification object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -933,6 +1019,104 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
     }
 }
 
+- (void)freightDidChange:(NSNotification *)notification {
+    if (self.viewIfLoaded.window) [self refreshLedger];
+}
+
+- (void)editMonthlyGoalsTapped {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    NSInteger curMetersGoal = [ud integerForKey:@"WXP_MonthlyMetersGoal"];
+    NSInteger curFreightCents = [ud integerForKey:@"WXP_MonthlyFreightBudgetCents"];
+    UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"设置本月目标"
+        message:@"填写后将在工作台展示实时达成进度；填 0 或留空可隐藏对应进度条。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"月采购目标（米），如 50000";
+        tf.keyboardType = UIKeyboardTypeNumberPad;
+        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+        if (curMetersGoal > 0) tf.text = [NSString stringWithFormat:@"%ld", (long)curMetersGoal];
+    }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"月运费补贴预算（元），如 2000";
+        tf.keyboardType = UIKeyboardTypeDecimalPad;
+        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+        if (curFreightCents > 0) tf.text = [WXFreightStore amountFromCents:curFreightCents];
+    }];
+    __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *mStr = [ac.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+        NSString *fStr = [ac.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+        NSInteger mGoal = MAX(0, [mStr integerValue]);
+        NSInteger fGoal = fStr.length ? [WXFreightStore centsFromAmount:fStr] : 0;
+        [ud setInteger:mGoal forKey:@"WXP_MonthlyMetersGoal"];
+        [ud setInteger:fGoal forKey:@"WXP_MonthlyFreightBudgetCents"];
+        [weakSelf applyOverviewMetrics];
+    }]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)updateGoalProgressFooter {
+    BOOL showAll = (self.overviewScopeSegment.selectedSegmentIndex == 1);
+    self.goalFooterContainer.hidden = showAll;
+    if (showAll) return;
+
+    NSInteger curMeters = [self.cachedMonthly[@"monthlyNetMeters"] integerValue];
+    NSInteger lastMeters = [self.cachedLastMonthly[@"monthlyNetMeters"] integerValue];
+    if (lastMeters > 0) {
+        double pct = ((double)(curMeters - lastMeters) * 100.0) / (double)lastMeters;
+        BOOL up = (pct >= 0.0);
+        UIColor *c = up ? WXUIAccent() : WXUIWarningColor();
+        self.momPillLabel.text = [NSString stringWithFormat:@"较上月 %@%.1f%%", up ? @"+" : @"", pct];
+        self.momPillLabel.textColor = c;
+        self.momPillView.backgroundColor = [c colorWithAlphaComponent:0.12];
+    } else if (curMeters > 0) {
+        self.momPillLabel.text = @"较上月 新增开单";
+        self.momPillLabel.textColor = WXUIAccent();
+        self.momPillView.backgroundColor = WXUIAccentSurface();
+    } else {
+        self.momPillLabel.text = @"上月暂无对比基数";
+        self.momPillLabel.textColor = UIColor.secondaryLabelColor;
+        self.momPillView.backgroundColor = WXUISecondarySurface();
+    }
+
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    NSInteger metersGoal = [ud integerForKey:@"WXP_MonthlyMetersGoal"];
+    NSInteger freightBudget = [ud integerForKey:@"WXP_MonthlyFreightBudgetCents"];
+
+    BOOL hasMetersGoal = (metersGoal > 0);
+    BOOL hasFreightGoal = (freightBudget > 0);
+    self.metersGoalRow.hidden = !hasMetersGoal;
+    self.freightGoalRow.hidden = !hasFreightGoal;
+    self.goalHintLabel.hidden = (hasMetersGoal || hasFreightGoal);
+    [self.goalEditButton setTitle:((hasMetersGoal || hasFreightGoal) ? @"调目标" : @"设目标") forState:UIControlStateNormal];
+
+    if (hasMetersGoal) {
+        double ratio = MAX(0.0, (double)curMeters / (double)metersGoal);
+        self.metersGoalBar.progress = (float)MIN(1.0, ratio);
+        self.metersGoalDetailLabel.text = [NSString stringWithFormat:@"%@ / %@ 米",
+            [self formattedMetricNumber:@(MAX(0, curMeters))],
+            [self formattedMetricNumber:@(metersGoal)]];
+        self.metersGoalPctLabel.text = [NSString stringWithFormat:@"%.1f%%", ratio * 100.0];
+        UIColor *mColor = ratio >= 1.0 ? WXUIAccent() : WXUIAccent();
+        self.metersGoalBar.progressTintColor = mColor;
+        self.metersGoalPctLabel.textColor = mColor;
+    }
+
+    if (hasFreightGoal) {
+        NSInteger grantedCents = [self.cachedFreightOverview[@"granted"] integerValue];
+        double ratio = MAX(0.0, (double)grantedCents / (double)freightBudget);
+        self.freightGoalBar.progress = (float)MIN(1.0, ratio);
+        self.freightGoalDetailLabel.text = [NSString stringWithFormat:@"¥%@ / ¥%@",
+            [WXFreightStore amountFromCents:grantedCents],
+            [WXFreightStore amountFromCents:freightBudget]];
+        self.freightGoalPctLabel.text = [NSString stringWithFormat:@"%.1f%%", ratio * 100.0];
+        UIColor *fColor = ratio >= 1.0 ? WXUIDangerColor() : (ratio >= 0.85 ? WXUIWarningColor() : WXUIBlueColor());
+        self.freightGoalBar.progressTintColor = fColor;
+        self.freightGoalPctLabel.textColor = fColor;
+    }
+}
+
 - (void)applyOverviewMetrics {
     BOOL showAll = (self.overviewScopeSegment.selectedSegmentIndex == 1);
     if (showAll) {
@@ -950,6 +1134,7 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
         [self.metric2 setValue:[self formattedMetricNumber:self.cachedMonthly[@"monthlyNetMeters"]] unit:@"米" accentColor:UIColor.labelColor];
         [self.metric3 setValue:[self formattedMetricNumber:self.cachedMonthly[@"monthlyNetPoints"]] unit:@"分" accentColor:UIColor.labelColor];
     }
+    [self updateGoalProgressFooter];
 }
 
 - (void)refreshLedger {
@@ -962,8 +1147,14 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         WXPointsStore *store = WXPointsStore.sharedStore;
+        NSDate *now = NSDate.date;
+        NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+        cal.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+        NSDate *lastMonth = [cal dateByAddingUnit:NSCalendarUnitMonth value:-1 toDate:now options:0] ?: now;
         NSDictionary *totals = [store ledgerTotals];
-        NSDictionary *monthly = [store ledgerSummaryForMonth:NSDate.date];
+        NSDictionary *monthly = [store ledgerSummaryForMonth:now];
+        NSDictionary *lastMonthly = [store ledgerSummaryForMonth:lastMonth];
+        NSDictionary *freightOverview = [[WXFreightStore shared] overviewAt:now];
         dispatch_async(dispatch_get_main_queue(), ^{
             typeof(self) self = weakSelf;
             if (!self) return;
@@ -971,6 +1162,8 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
             if (gen == self.ledgerGeneration) {
                 self.cachedTotals = totals;
                 self.cachedMonthly = monthly;
+                self.cachedLastMonthly = lastMonthly;
+                self.cachedFreightOverview = freightOverview;
                 [self applyOverviewMetrics];
             }
             if (self.reloadLedgerPending) {
@@ -1032,21 +1225,6 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
 - (void)openSettings {
     if (self.navigationController && self.navigationController.topViewController != self) return;
     [self.navigationController pushViewController:[WXSettingsVC managementPageForCustomers:NO] animated:YES];
-}
-
-- (void)openMemberLevels {
-    if (self.navigationController && self.navigationController.topViewController != self) return;
-    [self.navigationController pushViewController:[WXSettingsVC memberLevelsPage] animated:YES];
-}
-
-- (void)openFreightManagement {
-    if (self.navigationController && self.navigationController.topViewController != self) return;
-    [self.navigationController pushViewController:[WXSettingsVC freightManagementPage] animated:YES];
-}
-
-- (void)openCustomerNotice {
-    if (self.navigationController && self.navigationController.topViewController != self) return;
-    [self.navigationController pushViewController:[WXSettingsVC customerNoticePage] animated:YES];
 }
 
 - (void)openAdminWebPanel {

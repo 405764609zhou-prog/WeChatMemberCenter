@@ -3698,28 +3698,29 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @end
 
 @interface WXRepReviewCardView : UIView
-@property (nonatomic, assign) BOOL monthOnly;
+@property (nonatomic, assign) WXRepReviewScope scope;
 @property (nonatomic, strong) UISegmentedControl *periodSeg;
 @property (nonatomic, strong) NSArray<UILabel *> *valueLabels;
 @property (nonatomic, strong) UILabel *insightLabel;
+- (void)refreshStats;
 @end
 
 @implementation WXRepReviewCardView
 - (instancetype)initWithFrame:(CGRect)frame {
     if (self = [super initWithFrame:frame]) {
-        self.monthOnly = YES;
+        self.scope = WXRepReviewScopeThisMonth;
         WXUIStyleCard(self, nil);
         self.clipsToBounds = YES;
 
         UILabel *titleL = [UILabel new];
         titleL.text = @"复购效果复盘";
-        titleL.font = WXUIFont(16.0, UIFontWeightSemibold);
+        titleL.font = WXUIFont(15.5, UIFontWeightSemibold);
         titleL.textColor = UIColor.labelColor;
 
-        UISegmentedControl *seg = [WXMemberUI styledSegmentedControlWithItems:@[@"本月", @"近30天"]];
+        UISegmentedControl *seg = [WXMemberUI styledSegmentedControlWithItems:@[@"本月", @"上月", @"累计"]];
         seg.selectedSegmentIndex = 0;
         [seg addTarget:self action:@selector(onTogglePeriod:) forControlEvents:UIControlEventValueChanged];
-        [seg.widthAnchor constraintGreaterThanOrEqualToConstant:124].active = YES;
+        [seg.widthAnchor constraintGreaterThanOrEqualToConstant:156].active = YES;
         self.periodSeg = seg;
 
         UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[titleL, seg]];
@@ -3728,60 +3729,94 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         topRow.distribution = UIStackViewDistributionEqualSpacing;
 
         NSArray<NSString *> *caps = @[@"已跟进", @"7日回单", @"转化率", @"拉回米数"];
+        NSArray<NSString *> *syms = @[@"person.2.fill", @"bag.fill", @"chart.line.uptrend.xyaxis", @"shippingbox.fill"];
+        NSArray<UIColor *> *tints = @[WXUIBlueColor(), WXUIAccent(), WXUIWarningColor(), WXUIHonor()];
         NSMutableArray<UILabel *> *vals = [NSMutableArray array];
         NSMutableArray<UIView *> *tiles = [NSMutableArray array];
         for (NSInteger i = 0; i < 4; i++) {
             UIView *tile = [UIView new];
-            WXUIStyleInsetCard(tile);
-            UIStackView *col = [UIStackView new];
-            col.translatesAutoresizingMaskIntoConstraints = NO;
-            col.axis = UILayoutConstraintAxisVertical;
-            col.alignment = UIStackViewAlignmentLeading;
-            col.spacing = 4;
+            tile.backgroundColor = UIColor.clearColor;
+
+            UIImageView *iv = [[UIImageView alloc] initWithImage:WXUISymbol(syms[i], 12.5, UIImageSymbolWeightMedium)];
+            iv.tintColor = tints[i];
+            iv.contentMode = UIViewContentModeScaleAspectFit;
+            [iv.widthAnchor constraintEqualToConstant:15.0].active = YES;
+            [iv.heightAnchor constraintEqualToConstant:15.0].active = YES;
+
+            UILabel *cl = [UILabel new];
+            cl.text = caps[i];
+            cl.font = WXUIFont(12.5, UIFontWeightMedium);
+            cl.textColor = UIColor.secondaryLabelColor;
+
+            UIStackView *head = WXUIStack(@[iv, cl], UILayoutConstraintAxisHorizontal, 4.0);
+            head.alignment = UIStackViewAlignmentCenter;
+
             UILabel *vl = [UILabel new];
-            vl.font = [UIFont monospacedDigitSystemFontOfSize:20 weight:UIFontWeightBold];
+            vl.font = [UIFont monospacedDigitSystemFontOfSize:21 weight:UIFontWeightBold];
             vl.textColor = UIColor.labelColor;
             vl.numberOfLines = 1;
             vl.adjustsFontSizeToFitWidth = YES;
-            vl.minimumScaleFactor = 0.55;
+            vl.minimumScaleFactor = 0.60;
             vl.lineBreakMode = NSLineBreakByClipping;
-            UILabel *cl = [UILabel new];
-            cl.text = caps[i];
-            cl.font = WXUIFont(13.0, UIFontWeightMedium);
-            cl.textColor = UIColor.secondaryLabelColor;
-            [col addArrangedSubview:cl];
-            [col addArrangedSubview:vl];
+
+            UIStackView *col = WXUIStack(@[head, vl], UILayoutConstraintAxisVertical, 5.0);
+            col.alignment = UIStackViewAlignmentLeading;
+            col.translatesAutoresizingMaskIntoConstraints = NO;
             [tile addSubview:col];
             [NSLayoutConstraint activateConstraints:@[
-                [col.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:12],
-                [col.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-12],
-                [col.topAnchor constraintEqualToAnchor:tile.topAnchor constant:10],
-                [col.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-10],
+                [col.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:6],
+                [col.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-6],
+                [col.topAnchor constraintEqualToAnchor:tile.topAnchor constant:8],
+                [col.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-8],
             ]];
             [tiles addObject:tile];
             [vals addObject:vl];
         }
         self.valueLabels = vals;
-        UIStackView *row1 = WXUIStack(@[tiles[0], tiles[1]], UILayoutConstraintAxisHorizontal, 10.0);
-        row1.distribution = UIStackViewDistributionFillEqually;
-        UIStackView *row2 = WXUIStack(@[tiles[2], tiles[3]], UILayoutConstraintAxisHorizontal, 10.0);
-        row2.distribution = UIStackViewDistributionFillEqually;
-        UIStackView *kpiRow = WXUIStack(@[row1, row2], UILayoutConstraintAxisVertical, 10.0);
+
+        UIView *(^makePairRow)(UIView *, UIView *) = ^UIView *(UIView *left, UIView *right) {
+            UIView *box = [UIView new];
+            UIStackView *row = WXUIStack(@[left, right], UILayoutConstraintAxisHorizontal, 16.0);
+            row.distribution = UIStackViewDistributionFillEqually;
+            row.translatesAutoresizingMaskIntoConstraints = NO;
+            [box addSubview:row];
+            UIView *vSep = [UIView new];
+            vSep.translatesAutoresizingMaskIntoConstraints = NO;
+            vSep.backgroundColor = WXUISeparator();
+            [box addSubview:vSep];
+            [NSLayoutConstraint activateConstraints:@[
+                [row.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
+                [row.trailingAnchor constraintEqualToAnchor:box.trailingAnchor],
+                [row.topAnchor constraintEqualToAnchor:box.topAnchor],
+                [row.bottomAnchor constraintEqualToAnchor:box.bottomAnchor],
+                [vSep.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
+                [vSep.widthAnchor constraintEqualToConstant:0.5],
+                [vSep.topAnchor constraintEqualToAnchor:box.topAnchor constant:8.0],
+                [vSep.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-8.0],
+            ]];
+            return box;
+        };
+
+        UIView *midSep = [UIView new];
+        midSep.backgroundColor = WXUISeparator();
+        [midSep.heightAnchor constraintEqualToConstant:0.5].active = YES;
+        UIStackView *kpiGrid = WXUIStack(@[makePairRow(tiles[0], tiles[1]), midSep, makePairRow(tiles[2], tiles[3])],
+                                         UILayoutConstraintAxisVertical, 4.0);
 
         UIView *sep = [UIView new];
         sep.backgroundColor = WXUISeparator();
         [sep.heightAnchor constraintEqualToConstant:0.5].active = YES;
 
         UILabel *ins = [UILabel new];
-        ins.font = WXUIFont(13.0, UIFontWeightRegular);
+        ins.font = WXUIFont(12.5, UIFontWeightRegular);
         ins.textColor = UIColor.secondaryLabelColor;
         ins.numberOfLines = 0;
         self.insightLabel = ins;
 
-        UIStackView *root = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, kpiRow, sep, ins]];
+        UIStackView *root = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, kpiGrid, sep, ins]];
         root.translatesAutoresizingMaskIntoConstraints = NO;
         root.axis = UILayoutConstraintAxisVertical;
-        root.spacing = 12;
+        root.spacing = 10;
         [self addSubview:root];
         [NSLayoutConstraint activateConstraints:@[
             [root.topAnchor constraintEqualToAnchor:self.topAnchor constant:14],
@@ -3795,12 +3830,12 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 
 - (void)onTogglePeriod:(UISegmentedControl *)seg {
-    self.monthOnly = (seg.selectedSegmentIndex == 0);
+    self.scope = (WXRepReviewScope)seg.selectedSegmentIndex;
     [self refreshStats];
 }
 
 - (void)refreshStats {
-    NSDictionary *st = [WXRepurchaseEngine recoveryStatsForMonthOnly:self.monthOnly];
+    NSDictionary *st = [WXRepurchaseEngine recoveryStatsForScope:self.scope];
     NSInteger followed = [st[@"followedCount"] integerValue];
     NSInteger convCust = [st[@"convertedCustomers"] integerValue];
     NSInteger orders = [st[@"convertedOrders"] integerValue];
@@ -3810,19 +3845,27 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     NSInteger sleepers = [st[@"awakenedSleepers"] integerValue];
     NSInteger rate = followed > 0 ? (NSInteger)llround((double)convCust * 100.0 / (double)followed) : 0;
 
-    self.valueLabels[0].text = [NSString stringWithFormat:@"%ld人", (long)followed];
-    self.valueLabels[1].text = [NSString stringWithFormat:@"%ld单", (long)orders];
+    static NSNumberFormatter *fmt;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fmt = [NSNumberFormatter new];
+        fmt.numberStyle = NSNumberFormatterDecimalStyle;
+    });
+    self.valueLabels[0].text = [NSString stringWithFormat:@"%ld 人", (long)followed];
+    self.valueLabels[1].text = [NSString stringWithFormat:@"%ld 单", (long)orders];
     self.valueLabels[2].text = followed > 0 ? [NSString stringWithFormat:@"%ld%%", (long)rate] : @"—";
-    self.valueLabels[3].text = [NSString stringWithFormat:@"%ld米", (long)meters];
+    self.valueLabels[3].text = [NSString stringWithFormat:@"%@ 米", [fmt stringFromNumber:@(meters)] ?: @"0"];
+    self.valueLabels[3].textColor = meters > 0 ? WXUIAccent() : UIColor.labelColor;
 
+    NSString *scopeName = self.scope == WXRepReviewScopeLastMonth ? @"上月"
+        : (self.scope == WXRepReviewScopeAllTime ? @"累计" : @"本月");
     if (followed == 0) {
-        self.insightLabel.text = @"联系客户后在跟进页点「记录跟进结果」，这里会自动统计转化率与拉回米数。";
+        self.insightLabel.text = [NSString stringWithFormat:@"%@暂无跟进记录，联系客户后点「记录跟进结果」将自动统计回单与拉回米数。", scopeName];
     } else if (orders == 0) {
-        self.insightLabel.text = [NSString stringWithFormat:@"%@已跟进 %ld 位客户，7 天内下单会自动计入回单与拉回米数。",
-            self.monthOnly ? @"本月" : @"近30天", (long)followed];
+        self.insightLabel.text = [NSString stringWithFormat:@"%@已跟进 %ld 位客户，7 天内下单会自动计入回单与拉回米数。", scopeName, (long)followed];
     } else {
-        self.insightLabel.text = [NSString stringWithFormat:@"均单 %ld 米 · 平均跟进后 %.1f 天回单 · 唤醒沉睡老客 %ld 位",
-            (long)avgM, avgDays, (long)sleepers];
+        self.insightLabel.text = [NSString stringWithFormat:@"均单 %@ 米 · 平均 %.1f 天回单 · 唤醒沉睡老客 %ld 位",
+            [fmt stringFromNumber:@(avgM)] ?: @"0", avgDays, (long)sleepers];
     }
 }
 @end
@@ -3830,26 +3873,61 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 @implementation WXRepurchaseSettingsVC
 + (UIViewController *)settingsHome {
     NSArray *primary = @[
-        [WXSettingsHubItem item:@"跟进规则" detail:@"补货提醒、新客回访和免打扰天数" icon:@"calendar.badge.clock" open:^{
+        [WXSettingsHubItem item:@"跟进规则" detailProvider:^NSString *{
+            return [NSString stringWithFormat:@"提前 %ld 天 · 新客 %ld 天回访 · 沉睡 %.1f 倍",
+                    (long)[WXRepCommon advanceDays], (long)[WXRepCommon newVisitDays], [WXRepCommon sleepMultiplier]];
+        } icon:@"calendar.badge.clock" open:^{
             return [self editorWithTitle:@"跟进规则" sections:@[@0] AIConnections:NO];
         }],
-        [WXSettingsHubItem item:@"话术库" detail:@"按 8 种客户情形管理、编辑和新增话术" icon:@"text.book.closed" open:^{
+        [WXSettingsHubItem item:@"话术库" detailProvider:^NSString *{
+            NSUInteger total = 0;
+            for (NSNumber *n in [WXRepCommon allScenes]) {
+                total += [WXRepCommon templatesForScene:(WXRepScene)[n integerValue]].count;
+            }
+            return [NSString stringWithFormat:@"8 类客户情形 · 共 %lu 条话术，支持增删", (unsigned long)total];
+        } icon:@"text.book.closed" open:^{
             return [WXRepLibraryVC new];
         }],
-        [WXSettingsHubItem item:@"AI 网页助手" detail:@"固定对话链接、多套说话人设与本月活动" icon:@"sparkles" open:^{
+        [WXSettingsHubItem item:@"AI 话术与人设" detailProvider:^NSString *{
+            NSDictionary *st = [WXRepCommon readOwnStore];
+            NSString *role = [st[@"draftRole"] isKindOfClass:[NSString class]] && [st[@"draftRole"] length]
+                ? st[@"draftRole"] : [WXRepAIService defaultRoleName];
+            NSString *promo = [st[@"monthPromo"] isKindOfClass:[NSString class]] && [st[@"monthPromo"] length]
+                ? @" · 已设本月活动" : @"";
+            return [NSString stringWithFormat:@"人设：%@%@", role, promo];
+        } icon:@"sparkles" open:^{
             return [WXRepWebAIVC new];
+        }],
+        [WXSettingsHubItem item:@"免打扰名单" detailProvider:^NSString *{
+            NSUInteger cnt = [WXRepCommon mutedCustomerWxids].count;
+            return cnt > 0
+                ? [NSString stringWithFormat:@"当前 %lu 位客户已静音 · 点击随时恢复", (unsigned long)cnt]
+                : @"当前无人免打扰 · 全部正常提醒";
+        } icon:@"bell.slash" open:^{
+            return [WXRepMutedListVC new];
         }]
     ];
     NSArray *support = @[
-        [WXSettingsHubItem item:@"快捷入口与诊断" detail:@"悬浮球、免打扰名单、导出/清空记录与刷新" icon:@"slider.horizontal.3" open:^{
-            return [self editorWithTitle:@"快捷入口与诊断" sections:@[@3, @4] AIConnections:NO];
+        [WXSettingsHubItem item:@"悬浮球与系统维护" detailProvider:^NSString *{
+            BOOL ballOn = [WXRepCommon ballEnabled];
+            BOOL autoCol = [WXRepCommon autoCollapseEnabled];
+            return ballOn
+                ? (autoCol ? @"悬浮球已开 · 3 秒自动贴边 · 自检与导出" : @"悬浮球已开 · 常驻展开 · 自检与导出")
+                : @"悬浮球已隐藏 · 算法自检与记录导出";
+        } icon:@"slider.horizontal.3" open:^{
+            return [self editorWithTitle:@"悬浮球与系统维护" sections:@[@3, @4] AIConnections:NO];
         }]
     ];
     WXSettingsHubVC *hub = [[WXSettingsHubVC alloc] initWithTitle:@"复购设置" primary:primary support:support];
-    hub.customHeaderView = [WXRepReviewCardView new];
-    hub.primaryHeaderTitle = @"跟进与话术配置";
-    hub.supportHeaderTitle = @"快捷入口与系统诊断";
-    hub.supportFooterText = @"复购规则全部在本地计算；提示词在本地组装，由你手动复制到常用 AI 网页使用。";
+    WXRepReviewCardView *reviewCard = [WXRepReviewCardView new];
+    hub.customHeaderView = reviewCard;
+    __weak WXRepReviewCardView *weakReview = reviewCard;
+    hub.onWillAppear = ^{
+        [weakReview refreshStats];
+    };
+    hub.primaryHeaderTitle = @"核心配置";
+    hub.supportHeaderTitle = @"入口与维护";
+    hub.supportFooterText = @"复购规则全部在本地计算；提示词在本地组装，不上传聊天记录。";
     return hub;
 }
 
@@ -3930,24 +4008,42 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     }
 }
 
+- (BOOL)isGroupedRulesMode {
+    return !self.AIConnections && self.visibleSections.count == 1 && self.visibleSections.firstObject.integerValue == 0;
+}
+- (NSArray<NSArray<NSNumber *> *> *)groupedRuleMap {
+    return @[@[@0, @5, @6], @[@1, @2, @3, @4], @[@7, @8, @9, @10]];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t {
     if (self.AIConnections) return 2;
+    if ([self isGroupedRulesMode]) return 3;
     return self.visibleSections.count ?: 5;
 }
 - (NSInteger)settingsSectionForDisplay:(NSInteger)section {
     if (self.AIConnections) return section == 0 ? 2 : 4;
+    if ([self isGroupedRulesMode]) return 0;
     return self.visibleSections.count ? self.visibleSections[section].integerValue : section;
 }
 - (BOOL)showsConnectionMaintenance {
     return [self.title isEqualToString:@"AI 高级设置"];
 }
 - (NSIndexPath *)settingsIndexForDisplay:(NSIndexPath *)index {
+    if ([self isGroupedRulesMode]) {
+        NSArray<NSArray<NSNumber *> *> *map = [self groupedRuleMap];
+        NSInteger sec = MIN(MAX(0, index.section), (NSInteger)map.count - 1);
+        NSArray<NSNumber *> *rows = map[(NSUInteger)sec];
+        NSInteger r = MIN(MAX(0, index.row), (NSInteger)rows.count - 1);
+        return [NSIndexPath indexPathForRow:rows[(NSUInteger)r].integerValue inSection:0];
+    }
     NSInteger section = [self settingsSectionForDisplay:index.section];
     NSInteger row = index.row + ([self showsConnectionMaintenance] && section == 4 ? 8 : 0);
     return [NSIndexPath indexPathForRow:row inSection:section];
 }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     if (self.AIConnections) return 3;
+    if ([self isGroupedRulesMode]) {
+        return (NSInteger)[self groupedRuleMap][(NSUInteger)MIN(MAX(0, s), 2)].count;
+    }
     s = [self settingsSectionForDisplay:s];
     if (s == 4 && self.visibleSections.count) return [self showsConnectionMaintenance] ? 2 : 8;
     // v1.4.0：话术库统一为 8 情形单入口；v0.20.1 规则细化为 10 项 + 恢复默认
@@ -3955,11 +4051,19 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     if (self.AIConnections) return s == 0 ? @"AI 服务与上手指引（新手先点第 1 项）" : @"话术风格与缓存";
+    if ([self isGroupedRulesMode]) {
+        return @[@"核心提醒时机", @"新客与沉睡判定", @"防骚扰与换礼"][MIN(MAX(0, s), 2)];
+    }
     s = [self settingsSectionForDisplay:s];
     if ([self showsConnectionMaintenance] && s == 4) return @"连接与缓存";
     return @[@"提醒规则", @"话术库", @"生成方式", @"悬浮快捷入口", @"诊断与维护"][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    if ([self isGroupedRulesMode]) {
+        if (s == 0) return @"刚采购的客户会进入免打扰期，样本不足时自动进入观察中。";
+        if (s == 2) return @"你手动安排的跟进预约日期始终优先于自动节奏。";
+        return nil;
+    }
     s = [self settingsSectionForDisplay:s];
     if (s == 0) return @"刚采购的客户会进入免打扰期。样本不足时继续观察。你手动安排的跟进日期以预约为准。";
     if (s == 2) return @"复购分析在本地完成。开启 AI 后，仅用脱敏会员摘要（价值分层、当前积分、情形、状态、距上次进货天数、可信周期与上次跟进）生成草稿。称呼在本机填入，客户姓名、手机号与聊天记录留在设备上。";
@@ -3986,28 +4090,44 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 
     if (ip.section == 0) {
+        UITableViewCell *kv = [t dequeueReusableCellWithIdentifier:@"FollowUpRuleKV"];
+        if (!kv) kv = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"FollowUpRuleKV"];
+        kv.backgroundColor = WXUISurface();
+        kv.textLabel.font = WXUIFont(15.5, UIFontWeightMedium);
+        kv.textLabel.textColor = UIColor.labelColor;
+        kv.detailTextLabel.font = [UIFont monospacedDigitSystemFontOfSize:14.5 weight:UIFontWeightSemibold];
+        kv.detailTextLabel.textColor = WXUIAccent();
+        kv.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        kv.accessoryView = nil;
         NSString *val = @"";
         switch (ip.row) {
-            case 0: c.textLabel.text = @"补货前提前提醒"; val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon advanceDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"bell.badge" tint:[WXRepTheme brand]]; break;
-            case 1: c.textLabel.text = @"首次采购后回访"; val = [NSString stringWithFormat:@"第 %ld 天", (long)[WXRepCommon newVisitDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"person.badge.clock" tint:[UIColor systemBlueColor]]; break;
-            case 2: c.textLabel.text = @"新客促二单天数"; val = [NSString stringWithFormat:@"满 %ld 天未复购提醒", (long)[WXRepCommon newSecondOrderDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"repeat" tint:[UIColor systemTealColor]]; break;
-            case 3: c.textLabel.text = @"新客转沉睡天数"; val = [NSString stringWithFormat:@"满 %ld 天无二单标沉睡", (long)[WXRepCommon newSleepDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"moon.stars" tint:[UIColor systemOrangeColor]]; break;
-            case 4: c.textLabel.text = @"老客沉睡判定";   val = [NSString stringWithFormat:@"超过 %.1f 倍周期（保底 +10 天）", [WXRepCommon sleepMultiplier]]; c.imageView.image = [WXRepTheme badgeIcon:@"moon.zzz" tint:[UIColor systemOrangeColor]]; break;
-            case 5: c.textLabel.text = @"采购后免打扰";   val = [NSString stringWithFormat:@"%ld 天内不提醒", (long)[WXRepCommon graceDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"hand.raised" tint:[UIColor systemTealColor]]; break;
-            case 6: c.textLabel.text = @"最短可信周期";   val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon minCycleDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"calendar" tint:[UIColor systemIndigoColor]]; break;
-            case 7: c.textLabel.text = @"跟进后防骚扰冷却"; val = [NSString stringWithFormat:@"%ld 天（标记跟进后暂缓）", (long)[WXRepCommon followCooldownDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"hourglass" tint:[UIColor systemPurpleColor]]; break;
-            case 8: c.textLabel.text = @"沉睡唤醒冷却";   val = [NSString stringWithFormat:@"%ld 天（唤醒后间隔）", (long)[WXRepCommon sleepCooldownDays]]; c.imageView.image = [WXRepTheme badgeIcon:@"timer" tint:[UIColor systemPinkColor]]; break;
+            case 0: kv.textLabel.text = @"补货前提前提醒"; val = [NSString stringWithFormat:@"提前 %ld 天", (long)[WXRepCommon advanceDays]]; kv.imageView.image = [WXRepTheme badgeIcon:@"bell.badge.fill" tint:WXUIAccent()]; break;
+            case 1: kv.textLabel.text = @"首次采购后回访"; val = [NSString stringWithFormat:@"第 %ld 天", (long)[WXRepCommon newVisitDays]]; kv.imageView.image = [WXRepTheme badgeIcon:@"person.badge.clock.fill" tint:WXUIBlueColor()]; break;
+            case 2: kv.textLabel.text = @"新客促二单提醒"; val = [NSString stringWithFormat:@"满 %ld 天", (long)[WXRepCommon newSecondOrderDays]]; kv.imageView.image = [WXRepTheme badgeIcon:@"repeat" tint:WXUIAccent()]; break;
+            case 3: kv.textLabel.text = @"新客转沉睡天数"; val = [NSString stringWithFormat:@"满 %ld 天", (long)[WXRepCommon newSleepDays]]; kv.imageView.image = [WXRepTheme badgeIcon:@"moon.stars.fill" tint:WXUIWarningColor()]; break;
+            case 4: kv.textLabel.text = @"老客沉睡判定";   val = [NSString stringWithFormat:@"%.1f 倍周期", [WXRepCommon sleepMultiplier]]; kv.imageView.image = [WXRepTheme badgeIcon:@"moon.zzz.fill" tint:WXUIWarningColor()]; break;
+            case 5: kv.textLabel.text = @"采购后免打扰期"; val = [NSString stringWithFormat:@"%ld 天内", (long)[WXRepCommon graceDays]]; kv.imageView.image = [WXRepTheme badgeIcon:@"hand.raised.fill" tint:WXUIBlueColor()]; break;
+            case 6: kv.textLabel.text = @"最短可信周期";   val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon minCycleDays]]; kv.imageView.image = [WXRepTheme badgeIcon:@"calendar" tint:WXUIBlueColor()]; break;
+            case 7: kv.textLabel.text = @"跟进防骚扰冷却"; val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon followCooldownDays]]; kv.imageView.image = [WXRepTheme badgeIcon:@"hourglass" tint:WXUIWarningColor()]; break;
+            case 8: kv.textLabel.text = @"沉睡唤醒冷却";   val = [NSString stringWithFormat:@"%ld 天", (long)[WXRepCommon sleepCooldownDays]]; kv.imageView.image = [WXRepTheme badgeIcon:@"timer" tint:WXUIWarningColor()]; break;
             case 9: {
-                c.textLabel.text = @"积分够换礼提醒线";
+                kv.textLabel.text = @"够换礼提醒门槛";
                 NSInteger rp = [WXRepCommon redeemHintPoints];
-                val = rp > 0 ? [NSString stringWithFormat:@"满 %ld 分标「🎁够换礼」", (long)rp] : @"已关闭（填 0 关闭）";
-                c.imageView.image = [WXRepTheme badgeIcon:@"gift" tint:[WXRepTheme brand]];
+                val = rp > 0 ? [NSString stringWithFormat:@"满 %ld 分", (long)rp] : @"已关闭";
+                if (rp <= 0) kv.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+                kv.imageView.image = [WXRepTheme badgeIcon:@"gift.fill" tint:WXUIHonor()];
                 break;
             }
-            case 10: c.textLabel.text = @"恢复全部默认参数"; val = @""; c.imageView.image = [WXRepTheme badgeIcon:@"arrow.counterclockwise" tint:[UIColor systemGrayColor]]; break;
+            case 10:
+                kv.textLabel.text = @"恢复全部默认参数";
+                kv.textLabel.textColor = WXUIDangerColor();
+                val = @"";
+                kv.accessoryType = UITableViewCellAccessoryNone;
+                kv.imageView.image = [WXRepTheme badgeIcon:@"arrow.counterclockwise" tint:WXUINeutralColor()];
+                break;
         }
-        c.detailTextLabel.text = val;
-        return c;
+        kv.detailTextLabel.text = val;
+        return kv;
     }
     if (ip.section == 1) {
         NSUInteger total = 0;
@@ -4077,7 +4197,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         s.onTintColor = [WXRepTheme brand];
         if (ip.row == 0) {
             c.textLabel.text = @"显示悬浮球";
-            c.detailTextLabel.text = @"单击复购管家 · 双击会员工作台 · 长按全菜单";
+            c.detailTextLabel.text = @"单聊点一下记账 · 主界面点一下进工作台 · 长按快捷菜单";
             c.imageView.image = [WXRepTheme badgeIcon:@"circle.circle" tint:[WXRepTheme brand]];
             s.on = [WXRepCommon ballEnabled];
             [s addTarget:self action:@selector(onBallSwitch:) forControlEvents:UIControlEventValueChanged];
@@ -5028,7 +5148,7 @@ static BOOL (^sWXRepBallTapHandler)(void) = nil;
     [main loadViewIfNeeded];
     main.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
         style:UIBarButtonItemStylePlain target:main action:@selector(closeSelf)];
-    [main addMemberWorkbenchShortcut];
+    // 已移除与悬浮球重复的「会员工作台」导航栏图标，右上角仅保留复购设置按钮
     [presenter presentViewController:nav animated:YES completion:nil];
 }
 
