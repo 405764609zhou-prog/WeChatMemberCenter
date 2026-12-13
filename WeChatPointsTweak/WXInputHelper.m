@@ -13,6 +13,7 @@
 //
 
 #import "WXInputHelper.h"
+#import "WXContactHelper.h"
 #import <UIKit/UIKit.h>
 
 @implementation WXInputHelper
@@ -217,6 +218,7 @@ static UIWindow *WXKeyWindow(void) {
 @property (nonatomic, weak) UIWindow *window;
 @property (nonatomic, weak) UITextView *field;
 @property (nonatomic, copy) NSString *command;
+@property (nonatomic, copy) NSString *chatAccount;
 @end
 
 @implementation WXNoticeComposerContext
@@ -224,9 +226,9 @@ static UIWindow *WXKeyWindow(void) {
 + (instancetype)captureInController:(UIViewController *)controller
     command:(NSString *)command allowEmpty:(BOOL)allowEmpty {
     UIView *screen = controller.viewIfLoaded;
-    if (!screen.window || !command.length) return nil;
+    if (!screen.window || (!command.length && !allowEmpty)) return nil;
     NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-    NSString *expected = [command stringByTrimmingCharactersInSet:whitespace];
+    NSString *expected = [command stringByTrimmingCharactersInSet:whitespace] ?: @"";
     NSMutableArray<UITextView *> *fields = [NSMutableArray array];
     WXCollectTextViews(screen, fields);
 
@@ -236,7 +238,7 @@ static UIWindow *WXKeyWindow(void) {
     for (UITextView *field in fields) {
         if (![WXInputHelper isChatInputView:field] || field.window != screen.window) continue;
         NSString *input = [field.text stringByTrimmingCharactersInSet:whitespace];
-        if ([input isEqualToString:expected]) {
+        if (expected.length && [input isEqualToString:expected]) {
             if (!match || field.isFirstResponder) match = field;
         } else if (allowEmpty && !input.length) {
             emptyCount++;
@@ -250,6 +252,7 @@ static UIWindow *WXKeyWindow(void) {
     context.window = screen.window;
     context.field = target;
     context.command = expected;
+    context.chatAccount = [WXContactHelper accountForChatController:controller];
     return context;
 }
 
@@ -258,6 +261,7 @@ static UIWindow *WXKeyWindow(void) {
     UITextView *field = self.field;
     if (!field || controller != self.owner || field.window != self.window || !field.window ||
         !field.editable || field.markedTextRange || ![field isDescendantOfView:controller.viewIfLoaded]) return NO;
+    if (self.chatAccount.length && ![WXContactHelper isChatForWxid:self.chatAccount controller:controller]) return NO;
     for (UIView *ancestor = field; ancestor; ancestor = ancestor.superview) {
         if (ancestor.hidden || ancestor.alpha <= 0.01 || !ancestor.userInteractionEnabled) return NO;
         if (ancestor == controller.viewIfLoaded) break;

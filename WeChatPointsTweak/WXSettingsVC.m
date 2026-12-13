@@ -3673,8 +3673,8 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)showMergeResult:(NSNumber *)okNum {
     [self simpleAlert:[okNum boolValue]
-        ? @"合并成功：两个客户已并为一个，源客户已删除、数据相加。合并前已自动备份，如需回退可在「数据管理→从备份恢复」。"
-        : @"合并失败：源客户不存在或目标无效。"];
+        ? @"本机客户、账本与运费已合并。请在工作台查看商城同步状态。"
+        : @"本机合并未完成，请核对客户和设备存储状态。"];
 }
 
 /// 删除单个客户：二次确认 + 自动备份，避免误触把占位客户和真实客户一起清掉前没有退路
@@ -3852,18 +3852,52 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)exportFullBackupPackage {
     [self requirePasswordForAction:@"export" then:^{
-        NSError *err = nil;
-        NSString *path = [[WXPointsStore sharedStore] exportFullBackupPackagePath:&err];
-        if (!path.length) {
-            [self simpleAlert:err.localizedDescription ?: @"打包备份失败，请重试。"];
-            return;
-        }
-        UIActivityViewController *share = [[UIActivityViewController alloc]
-            initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
-        share.popoverPresentationController.sourceView = self.tableView;
-        share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.tableView.bounds), 220, 1, 1);
-        [self presentViewController:share animated:YES completion:nil];
+        [self requestBackupPasswordForExport:YES message:@"密码至少 8 个字符。恢复时需要同一密码，请妥善保管。" action:^(NSString *password) {
+            NSError *err = nil;
+            NSString *path = [[WXPointsStore sharedStore] exportFullBackupPackageWithPassword:password error:&err];
+            if (!path.length) {
+                [self simpleAlert:err.localizedDescription ?: @"打包备份失败，请重试。"];
+                return;
+            }
+            UIActivityViewController *share = [[UIActivityViewController alloc]
+                initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
+            share.popoverPresentationController.sourceView = self.tableView;
+            share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.tableView.bounds), 220, 1, 1);
+            share.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *shareError) {
+                [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+            };
+            [self presentViewController:share animated:YES completion:nil];
+        }];
     }];
+}
+
+- (void)requestBackupPasswordForExport:(BOOL)exporting message:(NSString *)message action:(void (^)(NSString *))action {
+    UIAlertController *prompt = [WXMemberUI alertControllerWithTitle:exporting ? @"设置备份密码" : @"确认导入全量备份"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.secureTextEntry = YES;
+        field.placeholder = @"备份密码";
+    }];
+    if (exporting) {
+        [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) {
+            field.secureTextEntry = YES;
+            field.placeholder = @"再次输入密码";
+        }];
+    }
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakPrompt = prompt;
+    [prompt addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [prompt addAction:[UIAlertAction actionWithTitle:exporting ? @"加密导出" : @"确认导入"
+        style:exporting ? UIAlertActionStyleDefault : UIAlertActionStyleDestructive handler:^(UIAlertAction *selected) {
+        NSArray<UITextField *> *fields = weakPrompt.textFields;
+        NSString *password = fields.firstObject.text ?: @"";
+        BOOL valid = !exporting || (password.length >= 8 && [password isEqualToString:fields.lastObject.text]);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (valid) action(password);
+            else [weakSelf simpleAlert:@"请输入至少 8 个字符的密码，并确保两次输入一致。"];
+        });
+    }]];
+    [self presentViewController:prompt animated:YES completion:nil];
 }
 
 - (void)importFullBackupPackage {
@@ -3884,14 +3918,13 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     NSURL *url = urls.firstObject;
     if (!url) return;
     __weak typeof(self) weakSelf = self;
-    WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"确认导入全量备份"
-        message:[NSString stringWithFormat:@"备份文件：%@\n覆盖范围：主账本、运费补贴、复购记录与全部插件设置\n安全保护：导入前会自动留存一份当前账本备份。", url.lastPathComponent ?: @"backup.wxbackup"]
-        confirmTitle:@"确认导入"
-        cancelTitle:@"取消"
-        destructive:YES
-        onConfirm:^{
+    dispatch_block_t showConfirm = ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s || !s.viewIfLoaded.window) return;
+        NSString *message = [NSString stringWithFormat:@"备份文件：%@\n导入会覆盖本机插件账本、运费、复购与备份内配置。旧版明文包可留空密码，仅允许离线恢复。", url.lastPathComponent ?: @"backup.wxbackup"];
+        [s requestBackupPasswordForExport:NO message:message action:^(NSString *password) {
             NSError *err = nil;
-            BOOL ok = [[WXPointsStore sharedStore] importFullBackupPackageFromURL:url error:&err];
+            BOOL ok = [[WXPointsStore sharedStore] importFullBackupPackageFromURL:url password:password error:&err];
             if (ok) {
                 [WXMemberUI showToast:@"全量备份已导入，全部数据已刷新"];
                 [weakSelf.tableView reloadData];
@@ -3899,10 +3932,6 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                 [weakSelf simpleAlert:err.localizedDescription ?: @"导入失败，请确认文件为有效的 .wxbackup 备份包。"];
             }
         }];
-    dispatch_block_t showConfirm = ^{
-        __strong typeof(weakSelf) s = weakSelf;
-        if (!s || !s.viewIfLoaded.window) return;
-        [s presentViewController:confirm animated:YES completion:nil];
     };
     if (controller.presentingViewController) {
         [controller dismissViewControllerAnimated:YES completion:showConfirm];

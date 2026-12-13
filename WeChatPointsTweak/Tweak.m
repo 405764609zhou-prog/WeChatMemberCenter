@@ -269,9 +269,9 @@ static NSString *WXDetectChatTargetWxid(id wrap);
 static void WXFinishRecordNotice(NSString *wxid, NSString *raw, NSString *draft, NSString *receipt,
                                  NSString *receiptTitle, WXNoticeComposerContext *composer, NSUInteger retries) {
     UIViewController *visible = [WXUIHelper topViewController];
-    NSString *activeCustomer = WXDetectChatTargetWxid(nil);
+    NSString *activeCustomer = [WXContactHelper accountForChatController:visible];
     BOOL confirmed = activeCustomer.length && [activeCustomer isEqualToString:wxid];
-    BOOL canApply = draft && (confirmed || !activeCustomer.length);
+    BOOL canApply = draft.length && confirmed;
     BOOL applied = canApply && [composer replaceWithText:draft inController:visible allowEmpty:draft.length > 0];
     if (!applied && canApply && confirmed) {
         WXNoticeComposerContext *activeComposer = [WXNoticeComposerContext captureInController:visible
@@ -1997,9 +1997,12 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     WXSettings *cfg = [WXSettings shared];
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSError *err = nil;
-    BOOL saved = testMode || [store addDelta:delta meters:meters forWxid:self.resolvedWxid
+    BOOL combined = freightDebitCents > 0 && [kind isEqualToString:WXMemberPurchaseKind];
+    NSDictionary *freightEntry = !testMode && combined ? [store addOrderMeters:meters freightDebitCents:freightDebitCents
+        forWxid:self.resolvedWxid note:note error:&err] : nil;
+    BOOL saved = testMode || (combined ? freightEntry != nil : [store addDelta:delta meters:meters forWxid:self.resolvedWxid
                                         note:note raw:@"quick_drawer" kind:kind
-                               effectiveDate:effectiveDate referralCount:0 referralRate:0 error:&err];
+                               effectiveDate:effectiveDate referralCount:0 referralRate:0 error:&err]);
     if (!saved) {
         self.submitting = NO;
         [self showTip:@"未能保存" msg:(err.localizedDescription ?: @"请检查客户余额或采购记录。")];
@@ -2007,19 +2010,10 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     }
 
     NSString *freightSuffix = nil;
-    if (!testMode && freightDebitCents > 0 && [kind isEqualToString:WXMemberPurchaseKind]) {
-        NSDictionary *fRes = [[WXFreightStore shared] apply:@"debit" cents:freightDebitCents customer:self.resolvedWxid
-                                                  expiresAt:nil source:@"quick_drawer_combo"
-                                                       note:(note.length ? [NSString stringWithFormat:@"下单抵扣(%@)", note] : @"下单顺手抵扣")
-                                                  operation:NSUUID.UUID.UUIDString batch:nil at:NSDate.date];
-        if (!fRes[@"error"] && fRes[@"entry"]) {
-            NSInteger afterCents = [fRes[@"entry"][@"after"] integerValue];
-            freightSuffix = [NSString stringWithFormat:@"\n本次运费抵扣：%@ 元（运费余额：%@ 元）",
-                [WXFreightStore amountFromCents:freightDebitCents],
-                [WXFreightStore amountFromCents:afterCents]];
-        } else if (fRes[@"error"]) {
-            [WXMemberUI showToast:[NSString stringWithFormat:@"下单已入账，运费未扣：%@", fRes[@"error"]]];
-        }
+    if (freightEntry) {
+        NSInteger afterCents = [freightEntry[@"after"] integerValue];
+        freightSuffix = [NSString stringWithFormat:@"\n本次运费抵扣：%@ 元（运费余额：%@ 元）",
+            [WXFreightStore amountFromCents:freightDebitCents], [WXFreightStore amountFromCents:afterCents]];
     }
     self.submitting = NO;
 
@@ -2040,16 +2034,9 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     NSString *receipt = (cfg.showReceipt || !cfg.autoFillNotice)
         ? WXReceiptText(self.resolvedWxid, delta, meters, note, testMode) : nil;
     NSString *receiptTitle = testMode ? @"测试预览（未写入）" : @"已记账";
+    NSString *chatWxid = [self.rawWxid copy];
     [self dismissViewControllerAnimated:NO completion:^{
-        BOOL filled = (draft.length > 0) && [WXInputHelper fillInputWithText:draft];
-        if (filled) {
-            [WXMemberUI showToast:(freightSuffix.length ? @"已记账并抵扣运费，通知已填入输入框" : @"已记账，通知已填入输入框")];
-        } else if (draft.length) {
-            [UIPasteboard generalPasteboard].string = draft;
-            [WXMemberUI showToast:@"已记账，通知已复制到剪贴板"];
-        } else if (receipt.length) {
-            WXShowText(receiptTitle, receipt);
-        }
+        WXFinishRecordNotice(chatWxid, nil, draft, receipt, receiptTitle, nil, 2);
     }];
 }
 
@@ -2080,10 +2067,10 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
         self.submitting = NO;
         if (res[@"error"]) { [self showTip:@"操作未完成" msg:res[@"error"]]; return; }
         NSString *draft = [cfg freightNoticeForEntry:res[@"entry"] customer:self.resolvedWxid];
+        NSString *chatWxid = [self.rawWxid copy];
         [self dismissViewControllerAnimated:NO completion:^{
-            if (cfg.autoFillNotice && draft.length && [WXInputHelper fillInputWithText:draft]) {
-                [WXMemberUI showToast:@"运费已更新，通知已填入输入框"];
-            } else if (draft.length) {
+            if (cfg.autoFillNotice) WXFinishRecordNotice(chatWxid, nil, draft, nil, @"运费已更新", nil, 2);
+            else if (draft.length) {
                 [UIPasteboard generalPasteboard].string = draft;
                 [WXMemberUI showToast:@"运费已更新，通知已复制到剪贴板"];
             }
@@ -2091,14 +2078,9 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
         return;
     }
 
-    if (!valStr.length ||
-        [valStr rangeOfString:@"^[0-9]{1,7}$" options:NSRegularExpressionSearch].location == NSNotFound) {
-        [self showTip:@"数值无效" msg:@"请输入 1 到 9,999,999 之间的整数。"];
-        return;
-    }
-    NSInteger num = [valStr integerValue];
-    if (num <= 0) {
-        [self showTip:@"数值无效" msg:@"请输入大于零的整数。"];
+    NSInteger num = WXMemberParseDrawerAmount(valStr);
+    if (!num) {
+        [self showTip:@"数值无效" msg:@"单笔米数或积分必须在 1 到 100,000 之间。"];
         return;
     }
 
@@ -2226,8 +2208,18 @@ static BOOL WXIsPluginManagedViewController(UIViewController *vc) {
 
 __attribute__((constructor)) static void WXInit(void) {
     NSLog(@"[WeChatPoints] loaded v%@ (runtime swizzling, no substrate)", kWXPluginVersion);
-    (void)[WXSettings shared];           // 预加载配置（含一次性迁移）
-    (void)[WXPointsStore sharedStore];   // 预加载数据
+    (void)[WXPointsStore sharedStore];   // 先恢复未完成的文件提交，再加载配置
+    (void)[WXSettings shared];
+    if (WXMemberRecoveryBlocked()) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            WXShowText(@"账本恢复未完成", @"写入已暂停。请检查设备存储后重启微信，插件会重新尝试恢复。");
+        });
+    }
+    [NSNotificationCenter.defaultCenter addObserverForName:WXSyncLedgerRejectedNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notice) {
+        NSString *message = notice.userInfo[@"message"];
+        if (message.length) WXShowText(@"商城同步未完成", message);
+    }];
     // H-2 收尾：延迟写盘（备注/标签/查询权限）重试一次后仍失败，弹窗提示老板检查存储。
     // 注意：主记账路径是同步写盘、失败直接在 WXCommitRecord 提示，不走这条通知。
     static id wxDelayedSaveFailedObserver = nil;

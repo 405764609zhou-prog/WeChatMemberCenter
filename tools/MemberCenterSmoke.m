@@ -20,6 +20,22 @@
 #import "../Repurchase/WXRepurchaseVC.h"
 #import "../Repurchase/WXRepAI.h"
 
+@interface WXPointsStore (SmokeTransactions)
+- (BOOL)commitFiles_unlocked:(NSArray<NSString *> *)paths preferences:(NSArray<NSString *> *)keys
+                      apply:(BOOL (^)(void))apply error:(NSError **)error;
+@end
+
+@interface SmokeCloudPointsStore : WXPointsStore
+@end
+
+@implementation SmokeCloudPointsStore
+- (NSString *)dataDirectory {
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"smoke-cloud-ledger"];
+    [NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil];
+    return path;
+}
+@end
+
 @interface SmokeMessageWrap : NSObject
 @property (nonatomic, copy) NSString *m_nsContent;
 @property (nonatomic, copy) NSString *m_nsFromUsr;
@@ -250,6 +266,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)exerciseMemberCenter {
+    [self verifyBackupSafety];
     [self verifyBentoMetricLayout];
     [self recordStage:@"Ledger, order notices, freight and data fixtures"];
     [self savePreview:@"14-workbench"];
@@ -399,6 +416,35 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     });
 }
 
+- (void)verifyBackupSafety {
+    [self recordStage:@"Backup isolation and rollback checks"];
+    [self check:WXMemberParseDrawerAmount(@"100000") == 100000 && WXMemberParseDrawerAmount(@"100001") == 0 &&
+        WXMemberParseDrawerAmount(@"0") == 0 && WXMemberParseDrawerAmount(@"9.9") == 0
+        message:@"Drawer accepted a value outside the Worker limit or rejected its boundary"];
+    WXPointsStore *store = WXPointsStore.sharedStore;
+    NSString *fixture = [[store dataDirectory] stringByAppendingPathComponent:@"fixture-unsafe.wxbackup"];
+    NSString *hostKey = @"SmokeUnrelatedHostPreference";
+    NSDictionary *invalid = @{@"schema":@"wxmember.fullbackup.v1", @"ledger":@{}, @"extraPrefs":@{hostKey:@"modified"}};
+    BOOL wrote = [invalid writeToFile:fixture atomically:YES];
+    id originalPreference = [NSUserDefaults.standardUserDefaults objectForKey:hostKey];
+    BOOL imported = wrote && [store importFullBackupPackageFromURL:[NSURL fileURLWithPath:fixture] password:@"" error:nil];
+    id afterPreference = [NSUserDefaults.standardUserDefaults objectForKey:hostKey];
+    [self check:wrote && !imported && (originalPreference == afterPreference || [originalPreference isEqual:afterPreference])
+        message:@"Unsafe backup preference escaped the allowlist"];
+    [NSFileManager.defaultManager removeItemAtPath:fixture error:nil];
+
+    NSString *claims = [[store dataDirectory] stringByAppendingPathComponent:@"wxpoints_pending_claim.plist"];
+    NSData *before = [NSData dataWithContentsOfFile:claims];
+    __block BOOL staged = NO;
+    BOOL committed = [store commitFiles_unlocked:@[claims] preferences:@[] apply:^BOOL{
+        staged = [@[@"fixture-uncommitted"] writeToFile:claims atomically:YES];
+        return NO;
+    } error:nil];
+    NSData *after = [NSData dataWithContentsOfFile:claims];
+    [self check:staged && !committed && (before == after || [before isEqualToData:after]) && !WXMemberRecoveryBlocked()
+        message:@"A staged file was not rolled back after an injected write failure"];
+}
+
 - (void)verifyCustomLevelsSurviveUpgrade:(WXSettings *)settings store:(WXPointsStore *)store {
     NSString *path = [[store dataDirectory] stringByAppendingPathComponent:@"wxsettings.plist"];
     NSDictionary *original = [NSDictionary dictionaryWithContentsOfFile:path];
@@ -528,11 +574,18 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     // R6: 一键全量打包备份 (.wxbackup) 导出与导入还原回归
     NSError *bkErr = nil;
     WXPointsStore *ps = [WXPointsStore sharedStore];
-    NSString *pkgPath = [ps exportFullBackupPackagePath:&bkErr];
+    NSString *password = @"fixture-only-backup-password";
+    NSString *pkgPath = [ps exportFullBackupPackageWithPassword:password error:&bkErr];
     [self check:pkgPath.length > 0 && !bkErr && [pkgPath hasSuffix:@".wxbackup"]
         message:[NSString stringWithFormat:@"Full backup package export failed: %@", bkErr.localizedDescription]];
     if (pkgPath.length) {
-        BOOL imported = [ps importFullBackupPackageFromURL:[NSURL fileURLWithPath:pkgPath] error:&bkErr];
+        NSURL *url = [NSURL fileURLWithPath:pkgPath];
+        NSData *package = [NSData dataWithContentsOfURL:url];
+        id plaintext = package.length ? [NSPropertyListSerialization propertyListWithData:package options:0 format:NULL error:nil] : nil;
+        [self check:package.length > 64 && !plaintext message:@"Full backup was readable as plaintext"];
+        [self check:![ps importFullBackupPackageFromURL:url password:@"incorrect" error:nil]
+            message:@"Imported encrypted backup with the wrong password"];
+        BOOL imported = [ps importFullBackupPackageFromURL:url password:password error:&bkErr];
         [self check:imported && !bkErr
             message:[NSString stringWithFormat:@"Full backup package import failed: %@", bkErr.localizedDescription]];
         [[NSFileManager defaultManager] removeItemAtPath:pkgPath.stringByDeletingLastPathComponent error:NULL];
@@ -845,7 +898,9 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self recordStage:@"Follow-up composer and settings previews"];
     UINavigationController *navigation = (UINavigationController *)self.window.rootViewController;
     UIViewController *page = navigation.topViewController;
-    UIViewController *fakeChat = [UIViewController new];
+    BaseMsgContentViewController *fakeChat = [BaseMsgContentViewController new];
+    fakeChat.contact = [SmokeChatContact new];
+    fakeChat.contact.userName = @"fixture-notice-customer-a";
     self.window.rootViewController = fakeChat;
     [self.window layoutIfNeeded];
     UITextView *input = [[UITextView alloc] initWithFrame:CGRectMake(12, 100, 220, 56)];
@@ -862,6 +917,9 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     input.text = @"";
     [self check:![context replaceWithText:@"通知" inController:page allowEmpty:YES] && !input.text.length
         message:@"Notice was applied outside the captured chat controller"];
+    fakeChat.contact.userName = @"fixture-notice-customer-b";
+    [self check:![context replaceWithText:@"通知" inController:fakeChat allowEmpty:YES] && !input.text.length
+        message:@"Notice was applied after the chat controller switched customers"];
     [input resignFirstResponder];
     self.window.rootViewController = navigation;
 
@@ -2077,10 +2135,58 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 }
 
 - (void)writeReport {
+    [self verifyCloudAndFreightTransactions];
     [self recordStage:@"Write the final functional report"];
     NSString *report = self.failures.count ? [self.failures componentsJoinedByString:@"\n"] : @"PASS";
     NSString *reportPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/member-center-smoke.txt"];
     [report writeToFile:reportPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+- (void)verifyCloudAndFreightTransactions {
+    [self recordStage:@"Cloud idempotency and combined freight transactions"];
+    SmokeCloudPointsStore *cloud = [SmokeCloudPointsStore new];
+    NSString *customer = @"fixture-transaction-customer";
+    NSString *scope = @"fixture-cloud-scope";
+    NSMutableArray *events = [NSMutableArray array];
+    for (NSInteger index = 1; index <= 501; index++) {
+        [events addObject:@{@"record_id":[NSString stringWithFormat:@"fixture-cloud-%ld", (long)index],
+            @"id":@(index), @"wxid":customer, @"delta":@1, @"kind":@"reward", @"created_at":@(1700000000 + index)}];
+    }
+    NSUInteger applied = 0;
+    BOOL saved = [cloud applyCloudPage:events scope:scope fromCursor:0 throughCursor:501 applied:&applied error:nil];
+    [self check:saved && applied == 501 && [cloud pointsForWxid:customer] == 501 &&
+        [cloud.cloudCheckpoints[scope] integerValue] == 501 message:@"Cloud page and cursor did not commit together"];
+    // Simulate the oldest cloud record already living in the archive while its ID remains in the durable dedup set.
+    NSString *ledgerPath = [[cloud dataDirectory] stringByAppendingPathComponent:kWXDataPlistName];
+    NSMutableDictionary *ledger = [[NSDictionary dictionaryWithContentsOfFile:ledgerPath] mutableCopy];
+    NSMutableDictionary *bucket = [ledger[customer] mutableCopy];
+    NSMutableArray *records = [bucket[@"records"] mutableCopy];
+    if (records.count == 501) [records removeLastObject];
+    bucket[@"records"] = records;
+    ledger[customer] = bucket;
+    [self check:records.count == 500 && [ledger writeToFile:ledgerPath atomically:YES]
+        message:@"Could not prepare the archived cloud record fixture"];
+    cloud = [SmokeCloudPointsStore new];
+    NSMutableDictionary *replayed = [events.firstObject mutableCopy];
+    replayed[@"id"] = @502;
+    BOOL replay = [cloud applyCloudPage:@[replayed] scope:scope fromCursor:501 throughCursor:502 applied:&applied error:nil];
+    BOOL badPage = [cloud applyCloudPage:@[@{@"id":@503}] scope:scope fromCursor:502 throughCursor:503 applied:nil error:nil];
+    [self check:replay && !badPage && applied == 0 && [cloud pointsForWxid:customer] == 501 &&
+        [cloud.cloudCheckpoints[scope] integerValue] == 502 message:@"Duplicate or invalid cloud page changed the ledger or cursor"];
+
+    WXPointsStore *store = WXPointsStore.sharedStore;
+    WXFreightStore *freight = WXFreightStore.shared;
+    NSDate *now = NSDate.date;
+    [freight apply:@"grant" cents:1000 customer:customer expiresAt:nil source:@"smoke" note:@""
+        operation:@"fixture-combo-grant" batch:nil at:now];
+    NSDictionary *badOrder = [store addOrderMeters:50 freightDebitCents:1001 forWxid:customer note:@"" error:nil];
+    [self check:!badOrder && [store metersForWxid:customer] == 0 &&
+        [[freight summaryForCustomer:customer at:now][@"balance"] integerValue] == 1000
+        message:@"Failed freight debit left a partial order"];
+    NSDictionary *order = [store addOrderMeters:50 freightDebitCents:400 forWxid:customer note:@"" error:nil];
+    [self check:order && [store metersForWxid:customer] == 50 &&
+        [[freight summaryForCustomer:customer at:now][@"balance"] integerValue] == 600
+        message:@"Combined order and freight debit did not commit together"];
 }
 @end
 

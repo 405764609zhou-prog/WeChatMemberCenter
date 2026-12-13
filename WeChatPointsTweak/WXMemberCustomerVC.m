@@ -1559,7 +1559,9 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
                     if ([store mergeWxid:self.wxid intoWxid:targetWxid]) {
                         self.wxid = targetWxid;
                         [self reloadCustomer];
-                        [WXMemberUI showToast:@"已合并客户并同步运费余额"];
+                        [WXMemberUI showToast:@"本机客户和运费余额已合并，请查看商城同步状态"];
+                    } else {
+                        [WXMemberUI showToast:@"合并未完成，请检查本机账本和存储状态"];
                     }
                 };
                 if ([WXAppLock shared].isPasswordSet) {

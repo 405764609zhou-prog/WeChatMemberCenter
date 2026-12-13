@@ -121,6 +121,12 @@ static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLe
 
 #pragma mark - 读写
 
+- (BOOL)performBackupRestoreWithSettingsLock:(BOOL (^)(void))restore {
+    [self.lock lock];
+    @try { return restore(); }
+    @finally { [self.lock unlock]; }
+}
+
 static BOOL WXBoolValue(id v, BOOL def) {
     if (!v) return def;
     return [v boolValue];
@@ -500,6 +506,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 }
 
 - (BOOL)save {
+    if (WXMemberRecoveryBlocked()) return NO;
     [self.lock lock];
     NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
     NSString *safePrefix = [self.prefix stringByTrimmingCharactersInSet:ws];

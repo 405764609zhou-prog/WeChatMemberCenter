@@ -7,6 +7,8 @@
 
 #import <Foundation/Foundation.h>
 
+FOUNDATION_EXPORT BOOL WXMemberRecoveryBlocked(void);
+
 FOUNDATION_EXPORT NSString * const WXMemberCustomerDidMergeNotification;
 FOUNDATION_EXPORT NSString * const WXPointsDidPullCloudNotification;
 
@@ -142,6 +144,14 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 
 /// 幂等应用从云端拉取到的事件（商城兑换扣分、周榜奖励、荣誉奖励、后台调账），返回本次实际新增入账条数。
 - (NSUInteger)applyCloudEvents:(NSArray<NSDictionary *> *)events;
+- (NSDictionary *)addOrderMeters:(NSInteger)meters freightDebitCents:(NSInteger)cents
+                          forWxid:(NSString *)wxid note:(NSString *)note error:(NSError **)error;
+- (NSDictionary<NSString *, NSNumber *> *)cloudCheckpoints;
+- (NSDictionary<NSString *, NSDictionary *> *)pendingTransactionSyncOperations;
+- (void)acknowledgeTransactionSyncOperation:(NSString *)operationID;
+- (BOOL)applyCloudPage:(NSArray<NSDictionary *> *)events scope:(NSString *)scope
+           fromCursor:(long long)cursor throughCursor:(long long)nextCursor
+              applied:(NSUInteger *)applied error:(NSError **)error;
 - (BOOL)hasSeenCloudRecordID:(NSString *)recordID;
 
 /// 把一个客户的全部数据（积分/米数/流水/备注/标签/权限）合并进另一个客户，删除源客户。
@@ -216,9 +226,9 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 - (BOOL)deleteBackupFile:(NSString *)fileName;
 
 /// 一键全量打包备份（账本 + 合并映射 + 运费补贴 + 复购数据/话术/人设 + 插件配置）为 .wxbackup 单文件
-- (NSString *)exportFullBackupPackagePath:(NSError **)error;
+- (NSString *)exportFullBackupPackageWithPassword:(NSString *)password error:(NSError **)error;
 /// 从 .wxbackup 全量备份包导入还原（先自动留一份当前备份，再原子恢复全部模块并刷新）
-- (BOOL)importFullBackupPackageFromURL:(NSURL *)url error:(NSError **)error;
+- (BOOL)importFullBackupPackageFromURL:(NSURL *)url password:(NSString *)password error:(NSError **)error;
 
 /// 最近操作日志（每条 @{date, action, detail}，最新在前）
 - (NSArray<NSDictionary *> *)operationLogs;

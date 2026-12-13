@@ -20,6 +20,7 @@
 NSString * const WXSyncServiceErrorDomain = @"WXSyncService";
 NSString * const WXSyncKeychainService = @"com.wechat.membercenter.synckey";
 NSString * const WXSyncHTTPStatusUserInfoKey = @"WXSyncHTTPStatus";
+NSString * const WXSyncLedgerRejectedNotification = @"WXSyncLedgerRejectedNotification";
 NSString * const WXSyncOutboxArchivedNotification = @"WXSyncOutboxArchivedNotification";
 NSString * const WXSyncDidCompletePullNotification = @"WXSyncDidCompletePullNotification";
 const NSUInteger WXSyncBatchSize = 100;
@@ -67,7 +68,7 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
 @property (nonatomic, assign) NSTimeInterval lastPullAttemptAt;
 
 - (NSMutableDictionary *)loadOutbox_unlocked;
-- (void)saveOutbox_unlocked:(NSDictionary *)outbox;
+- (BOOL)saveOutbox_unlocked:(NSDictionary *)outbox;
 - (void)enqueueEvents_unlocked:(NSArray<NSDictionary *> *)events;
 - (void)enqueueClaimCode_unlocked:(NSDictionary *)entry;
 - (void)enqueueLink_unlocked:(NSDictionary *)entry;
@@ -441,8 +442,8 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
     return outbox;
 }
 
-- (void)saveOutbox_unlocked:(NSDictionary *)outbox {
-    [outbox writeToFile:[self outboxPath] atomically:YES];
+- (BOOL)saveOutbox_unlocked:(NSDictionary *)outbox {
+    return [outbox writeToFile:[self outboxPath] atomically:YES];
 }
 
 - (void)enqueueEvents_unlocked:(NSArray<NSDictionary *> *)events {
@@ -484,6 +485,22 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
     [self saveOutbox_unlocked:outbox];
 }
 
+- (void)markMergeConflict_unlocked:(NSDictionary *)entry error:(NSError *)error {
+    NSMutableDictionary *outbox = [self loadOutbox_unlocked];
+    NSMutableArray *merges = outbox[@"merges"];
+    for (NSUInteger i = 0; i < merges.count; i++) {
+        NSDictionary *candidate = merges[i];
+        if ([candidate[@"source_wxid"] isEqual:entry[@"source_wxid"]] &&
+            [candidate[@"target_wxid"] isEqual:entry[@"target_wxid"]]) {
+            NSMutableDictionary *blocked = [candidate mutableCopy];
+            blocked[@"conflict"] = error.localizedDescription ?: @"云端客户合并冲突";
+            merges[i] = blocked;
+            [self saveOutbox_unlocked:outbox];
+            break;
+        }
+    }
+}
+
 - (void)enqueueLink_unlocked:(NSDictionary *)entry {
     if (![entry isKindOfClass:[NSDictionary class]]) return;
     NSString *wxid = entry[@"wxid"];
@@ -510,7 +527,7 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
         return [e[@"source_wxid"] isEqualToString:source] && [e[@"target_wxid"] isEqualToString:target];
     }];
     if (idx == NSNotFound) [queued addObject:entry];
-    else queued[idx] = entry;
+    else if (![queued[idx][@"conflict"] length]) queued[idx] = entry;
     [self saveOutbox_unlocked:outbox];
 }
 
@@ -523,6 +540,7 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
         NSString *kind = [event[@"kind"] isKindOfClass:[NSString class]] ? event[@"kind"] : @"";
         if (![recordID isKindOfClass:[NSString class]] || recordID.length == 0) continue;
         if ([failedTuples containsObject:WXEventTupleKey(recordID, kind)]) continue;
+        if (![kind isEqualToString:@"reverse"]) [WXPointsStore.sharedStore acknowledgeTransactionSyncOperation:recordID];
         NSUInteger idx = [queued indexOfObjectPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
             NSString *existingKind = [e[@"kind"] isKindOfClass:[NSString class]] ? e[@"kind"] : @"";
             return [e[@"record_id"] isEqualToString:recordID] && [existingKind isEqualToString:kind];
@@ -550,9 +568,15 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
         if (idx != NSNotFound) [gone addIndex:idx];
     }
     if (gone.count == 0) return 0;
+    NSString *path = [[self syncDirectory] stringByAppendingPathComponent:@"sync_rejected_events.plist"];
+    NSMutableDictionary *rejected = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy] ?: [NSMutableDictionary dictionary];
+    for (NSDictionary *event in [queued objectsAtIndexes:gone]) {
+        NSString *key = WXEventTupleKey(event[@"record_id"], event[@"kind"]);
+        rejected[key] = @{@"event":event, @"reason":@"over_limit", @"rejectedAt":NSDate.date};
+    }
+    if (![rejected writeToFile:path atomically:YES]) return 0;
     [queued removeObjectsAtIndexes:gone];
-    [self saveOutbox_unlocked:outbox];
-    return gone.count;
+    return [self saveOutbox_unlocked:outbox] ? gone.count : 0;
 }
 
 - (void)removeClaimCodesForWxids_unlocked:(NSSet<NSString *> *)wxids {
@@ -1120,6 +1144,9 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
                 if (retryableFailed > 0 && !firstError) {
                     firstError = [strongSelf errorWithCode:8 message:@"部分事件未被后端接受，已留在 outbox 下次重试"];
                 }
+                if (permanentTuples.count > 0 && !firstError) {
+                    firstError = [strongSelf errorWithCode:8 message:@"商城拒收超限流水，本机账本已保留，请检查同步状态。"];
+                }
             } else {
                 NSInteger httpStatus = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
                 if (!firstError) firstError = error;
@@ -1170,11 +1197,25 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
     }
     dispatch_async(self.queue, ^{
         [self enqueueEvents_unlocked:clean];
+        if (WXMemberRecoveryBlocked() || [WXPointsStore.sharedStore cloudCheckpoints][@"unverifiedRestore"]) {
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{
+                completion(nil, [self errorWithCode:9 message:@"本机备份的同步进度待核对，流水已保留在本机。"]);
+            });
+            return;
+        }
         NSString *repID = [self repID_unlocked];
         NSArray *batches = [self batchesOfEvents:clean];
         [self sendEventBatches:batches repID:repID removeAcceptedFromOutbox:YES
             completion:^(NSUInteger accepted, NSUInteger failed, NSUInteger overLimitDropped, NSError *firstError) {
-            [self markSyncedNowIfEventsClear];
+            if (!firstError) [self markSyncedNowIfEventsClear];
+            NSInteger status = [firstError.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
+            if (overLimitDropped || failed || (status >= 400 && status < 500)) {
+                NSString *message = firstError.localizedDescription ?: @"部分流水尚未同步，请检查同步状态。";
+                if ((status >= 400 && status < 500) || overLimitDropped || firstError.code == 8) {
+                    [NSNotificationCenter.defaultCenter postNotificationName:WXSyncLedgerRejectedNotification object:nil
+                        userInfo:@{@"message":message}];
+                }
+            }
             if (completion) {
                 completion(@{ @"accepted": @(accepted), @"failed": @(failed), @"overLimitDropped": @(overLimitDropped) }, firstError);
             }
@@ -1339,17 +1380,30 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
     NSDictionary *entry = @{ @"source_wxid": sourceWxid, @"target_wxid": targetWxid };
     dispatch_async(self.queue, ^{
         [self enqueueMerge_unlocked:entry];
+        if (WXMemberRecoveryBlocked() || [WXPointsStore.sharedStore cloudCheckpoints][@"unverifiedRestore"]) {
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{
+                completion(nil, [self errorWithCode:9 message:@"本机备份的同步进度待核对，合并操作已保留。"]);
+            });
+            return;
+        }
         NSString *repID = [self repID_unlocked];
         NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
         [body addEntriesFromDictionary:entry];
         [self postToPath:@"/sync/merge" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
             if (!error) {
-                dispatch_async(self.queue, ^{ [self removeMerges_unlocked:@[entry]]; });
+                dispatch_async(self.queue, ^{
+                    [self removeMerges_unlocked:@[entry]];
+                    [WXPointsStore.sharedStore acknowledgeTransactionSyncOperation:[@"merge:" stringByAppendingString:sourceWxid]];
+                });
                 [self markSyncedNowIfEventsClear];
             } else {
                 NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
                 if (status == 409) {
-                    dispatch_async(self.queue, ^{ [self removeMerges_unlocked:@[entry]]; });
+                    dispatch_async(self.queue, ^{ [self markMergeConflict_unlocked:entry error:error]; });
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [NSNotificationCenter.defaultCenter postNotificationName:WXSyncLedgerRejectedNotification object:nil
+                            userInfo:@{@"message":@"本机已合并，商城合并遇到冲突。操作已保留，请核对商城客户后重新同步。"}];
+                    });
                 }
                 NSLog(@"[WeChatPoints] merge sync failed (%@)", error.localizedDescription);
             }
@@ -1385,6 +1439,19 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
         if (self.syncInFlight) return;
         self.syncInFlight = YES;
 
+        if (WXMemberRecoveryBlocked() || [WXPointsStore.sharedStore cloudCheckpoints][@"unverifiedRestore"]) {
+            notifyWaiters(nil, [self errorWithCode:9 message:@"本机备份的同步进度待核对，已暂停同步。"]);
+            return;
+        }
+        NSDictionary *pendingTransactions = [WXPointsStore.sharedStore pendingTransactionSyncOperations];
+        if (!pendingTransactions) {
+            notifyWaiters(nil, [self errorWithCode:9 message:@"无法读取本机待同步事务，已暂停本次推送。"]);
+            return;
+        }
+        for (NSDictionary *entry in pendingTransactions.allValues) {
+            if (entry[@"record_id"]) [self enqueueEvents_unlocked:@[entry]];
+            else if (entry[@"source_wxid"]) [self enqueueMerge_unlocked:entry];
+        }
         [self pruneOutboxIfNeeded_unlocked];
         NSDictionary *outbox = [self loadOutbox_unlocked];
         NSArray *events = [outbox[@"events"] copy] ?: @[];
@@ -1541,18 +1608,19 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
                     return;
                 }
                 NSDictionary *entry = merges[mergeIdx++];
-                NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
-                [body addEntriesFromDictionary:entry];
+                NSDictionary *body = @{ @"rep_id":repID ?: @"unknown", @"source_wxid":entry[@"source_wxid"],
+                    @"target_wxid":entry[@"target_wxid"] };
                 [strongSelf postToPath:@"/sync/merge" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
                     if (!error) {
                         dispatch_async(strongSelf.queue, ^{
                             [strongSelf removeMerges_unlocked:@[entry]];
+                            [WXPointsStore.sharedStore acknowledgeTransactionSyncOperation:[@"merge:" stringByAppendingString:entry[@"source_wxid"]]];
                         });
                     } else {
                         NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
                         if (status == 409) {
                             dispatch_async(strongSelf.queue, ^{
-                                [strongSelf removeMerges_unlocked:@[entry]];
+                                [strongSelf markMergeConflict_unlocked:entry error:error];
                             });
                         }
                         mergesOK = NO;
@@ -1605,10 +1673,17 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
             notifyWaiters(@{ @"applied": @0, @"fetched": @0 }, [self errorWithCode:1 message:@"未配置同步密钥"]);
             return;
         }
-        NSString *scopeKey = [self pullCursorScopeKeyWithRepKey:repKey];
+        NSString *scopeKey = [self pullCursorScopeKeyWithRepKey:@"cloud"];
+        NSString *legacyKey = [self pullCursorScopeKeyWithRepKey:repKey];
         NSDictionary *state = [self loadState_unlocked];
         NSDictionary *cursors = [state[@"pullCursors"] isKindOfClass:[NSDictionary class]] ? state[@"pullCursors"] : @{};
-        __block long long cursor = [cursors[scopeKey] longLongValue];
+        NSDictionary *checkpoints = [WXPointsStore.sharedStore cloudCheckpoints];
+        if ((checkpoints.count && !checkpoints[scopeKey]) ||
+            (!checkpoints.count && (cursors.count || [state[@"lastPullAt"] doubleValue] > 0) && !cursors[legacyKey])) {
+            notifyWaiters(nil, [self errorWithCode:9 message:@"此账本的同步来源已变化，请核对原同步配置。"]);
+            return;
+        }
+        __block long long cursor = [(checkpoints[scopeKey] ?: cursors[legacyKey]) longLongValue];
         __block NSUInteger pages = 0;
         __block NSUInteger totalFetched = 0;
         __block NSUInteger totalApplied = 0;
@@ -1636,27 +1711,28 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
                     notifyWaiters(@{ @"applied": @(totalApplied), @"fetched": @(totalFetched), @"since_id": @(cursor) }, error);
                     return;
                 }
-                NSArray *events = [result[@"events"] isKindOfClass:[NSArray class]] ? result[@"events"] : @[];
-                totalFetched += events.count;
-                NSUInteger applied = 0;
-                if (events.count > 0) {
-                    applied = [[WXPointsStore sharedStore] applyCloudEvents:events];
-                    totalApplied += applied;
-                }
-                long long nextCursor = [result[@"next_since_id"] longLongValue];
-                BOOL hasMore = [result[@"has_more"] boolValue];
-
                 dispatch_async(strongSelf.queue, ^{
                     strongSelf.lastPullAttemptAt = [[NSDate date] timeIntervalSince1970];
-                    if (nextCursor > cursor) {
-                        cursor = nextCursor;
-                        NSMutableDictionary *st = [strongSelf loadState_unlocked];
-                        NSMutableDictionary *cMap = [st[@"pullCursors"] isKindOfClass:[NSDictionary class]]
-                            ? [st[@"pullCursors"] mutableCopy] : [NSMutableDictionary dictionary];
-                        cMap[scopeKey] = @(cursor);
-                        st[@"pullCursors"] = cMap;
-                        [strongSelf saveState_unlocked:st];
+                    NSArray *events = result[@"events"];
+                    NSNumber *next = result[@"next_since_id"];
+                    NSUInteger applied = 0;
+                    NSError *applyError = nil;
+                    if (![[strongSelf repKey] isEqualToString:repKey] ||
+                        ![[strongSelf pullCursorScopeKeyWithRepKey:@"cloud"] isEqualToString:scopeKey] ||
+                        ![next isKindOfClass:NSNumber.class] ||
+                        ![WXPointsStore.sharedStore applyCloudPage:events scope:scopeKey fromCursor:cursor
+                            throughCursor:next.longLongValue applied:&applied error:&applyError]) {
+                        pullPage = nil;
+                        notifyWaiters(@{ @"applied": @(totalApplied), @"fetched": @(totalFetched), @"since_id": @(cursor) },
+                            applyError ?: [strongSelf errorWithCode:9 message:@"同步来源或云端响应无效，已保留原进度。"]);
+                        return;
                     }
+                    totalFetched += events.count;
+                    totalApplied += applied;
+                    long long nextCursor = next.longLongValue;
+                    BOOL hasMore = [result[@"has_more"] isKindOfClass:NSNumber.class] &&
+                        [result[@"has_more"] boolValue] && nextCursor > cursor;
+                    cursor = nextCursor;
                     [strongSelf markPulledNow_unlocked];
                     if (hasMore && nextCursor > 0 && pages < 20) {
                         pullPage();

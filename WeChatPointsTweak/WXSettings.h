@@ -153,5 +153,6 @@
 - (NSString *)previewNoticeText;
 
 - (NSString *)settingsPath;
+- (BOOL)performBackupRestoreWithSettingsLock:(BOOL (^)(void))restore;
 
 @end

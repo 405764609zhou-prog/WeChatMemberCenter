@@ -280,8 +280,11 @@ static NSString * const kWXRepDateLock = @"WXRepDateLock";
     }
 }
 
+extern BOOL WXMemberRecoveryBlocked(void) __attribute__((weak_import));
+
 + (BOOL)writeOwnStore:(NSDictionary *)d {
     @synchronized ([WXRepCommon class]) {
+        if (WXMemberRecoveryBlocked && WXMemberRecoveryBlocked()) return NO;
         @try {
             if (![d writeToFile:[self followupPath] atomically:YES]) return NO;
             sOwnStore = [d mutableCopy];

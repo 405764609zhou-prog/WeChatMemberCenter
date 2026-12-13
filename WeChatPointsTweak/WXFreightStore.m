@@ -1,5 +1,6 @@
 #import "WXFreightStore.h"
 #import "WXConfig.h"
+#import "WXPointsStore.h"
 
 NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotification";
 
@@ -111,6 +112,7 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
 }
 
 - (BOOL)saveState:(NSDictionary *)state {
+    if (WXMemberRecoveryBlocked()) return NO;
     if (![NSFileManager.defaultManager createDirectoryAtPath:self.path.stringByDeletingLastPathComponent
         withIntermediateDirectories:YES attributes:nil error:NULL]) return NO;
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:state format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
@@ -424,6 +426,10 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
 }
 
 - (BOOL)mergeCustomer:(NSString *)sourceWxid intoCustomer:(NSString *)targetWxid {
+    return [self mergeCustomer:sourceWxid intoCustomer:targetWxid notify:YES];
+}
+
+- (BOOL)mergeCustomer:(NSString *)sourceWxid intoCustomer:(NSString *)targetWxid notify:(BOOL)notify {
     if (!sourceWxid.length || !targetWxid.length || [sourceWxid isEqualToString:targetWxid]) return NO;
     BOOL changed = NO;
     @synchronized (self) {
@@ -445,7 +451,7 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
         [accounts removeObjectForKey:sourceWxid];
         changed = [self saveState:state];
     }
-    if (changed) {
+    if (changed && notify) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:targetWxid];
         });
@@ -539,6 +545,19 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
 - (NSDictionary *)apply:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer
                expiresAt:(NSDate *)expiresAt source:(NSString *)source note:(NSString *)note
                operation:(NSString *)operation batch:(NSString *)batch at:(NSDate *)date {
+    return [self apply:kind cents:cents customer:customer expiresAt:expiresAt source:source note:note
+              operation:operation batch:batch at:date notify:YES];
+}
+
+- (NSDictionary *)applyOrderDebitCents:(NSInteger)cents customer:(NSString *)customer
+                                  note:(NSString *)note operation:(NSString *)operation at:(NSDate *)date {
+    return [self apply:@"debit" cents:cents customer:customer expiresAt:nil source:@"quick_drawer_combo" note:note
+              operation:operation batch:nil at:date notify:NO];
+}
+
+- (NSDictionary *)apply:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer
+               expiresAt:(NSDate *)expiresAt source:(NSString *)source note:(NSString *)note
+               operation:(NSString *)operation batch:(NSString *)batch at:(NSDate *)date notify:(BOOL)notify {
     BOOL adds = [kind isEqualToString:@"grant"] || [kind isEqualToString:@"restore"];
     if ((!adds && ![kind isEqualToString:@"debit"]) || cents <= 0 || !customer.length || !operation.length ||
         !source.length || (adds && expiresAt && [expiresAt compare:date] != NSOrderedDescending)) {
@@ -574,9 +593,11 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
         if (![self saveState:state]) return @{@"error":@"保存失败，操作未入账。"};
         result = @{@"entry":entry, @"duplicate":@NO};
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:customer];
-    });
+    if (notify) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:WXFreightDidChangeNotification object:customer];
+        });
+    }
     return result;
 }
 

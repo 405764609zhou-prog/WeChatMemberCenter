@@ -97,9 +97,14 @@ trap collect_failure EXIT
 stage "Find iPhone simulator (runner architecture: $(uname -m))"
 simctl_start=$SECONDS
 if ! run_bounded 90 xcrun simctl list devices available -j > "$work/simctl-devices.json" 2> "$work/simctl-devices.stderr.log"; then
-    stage "simctl device enumeration failed after $((SECONDS - simctl_start))s"
-    cat "$work/simctl-devices.stderr.log" >&2 || true
-    exit 1
+    stage "First simctl list timed out or failed after $((SECONDS - simctl_start))s; restarting CoreSimulatorService and retrying once"
+    killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+    sleep 2
+    if ! run_bounded 90 xcrun simctl list devices available -j > "$work/simctl-devices.json" 2>> "$work/simctl-devices.stderr.log"; then
+        stage "simctl device enumeration failed after $((SECONDS - simctl_start))s"
+        cat "$work/simctl-devices.stderr.log" >&2 || true
+        exit 1
+    fi
 fi
 stage "simctl device enumeration completed in $((SECONDS - simctl_start))s"
 device="$(python3 -c '
@@ -125,19 +130,33 @@ run_bounded 180 xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log
 boot_pid=$!
 
 cd "$repo_root/WeChatPointsTweak"
+mkdir -p "$work/objs"
 sed -E '/^[[:space:]]*include[[:space:]]+/d' Makefile > "$work/smoke.mk"
 cat >> "$work/smoke.mk" <<'MAKEFILE'
 
-.PHONY: smoke-app
-smoke-app:
+SMOKE_SRCS := $(WeChatMemberCenter_FILES) ../tools/MemberCenterSmoke.m
+SMOKE_OBJS := $(patsubst %,$(OBJ_DIR)/%.o,$(subst /,__,$(subst ..,UP,$(SMOKE_SRCS))))
+
+define SMOKE_COMPILE_RULE
+$(OBJ_DIR)/$(subst /,__,$(subst ..,UP,$(1))).o: $(1)
 	xcrun --sdk iphonesimulator clang -target "$(shell uname -m)-apple-ios14.0-simulator" \
 		-isysroot "$(SIMULATOR_SDK)" $(WeChatMemberCenter_CFLAGS) -O0 \
-		$(WeChatMemberCenter_FILES) ../tools/MemberCenterSmoke.m \
+		-c $$< -o $$@
+endef
+$(foreach src,$(SMOKE_SRCS),$(eval $(call SMOKE_COMPILE_RULE,$(src))))
+
+.PHONY: smoke-app
+smoke-app: $(SMOKE_OBJS)
+	xcrun --sdk iphonesimulator clang -target "$(shell uname -m)-apple-ios14.0-simulator" \
+		-isysroot "$(SIMULATOR_SDK)" \
+		$(SMOKE_OBJS) \
 		$(foreach framework,$(WeChatMemberCenter_FRAMEWORKS),-framework $(framework)) \
 		-o "$(SIMULATOR_EXE)"
 MAKEFILE
 stage "Compile the simulator test app"
-run_bounded 330 make --no-print-directory -f "$work/smoke.mk" smoke-app \
+jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+run_bounded 330 make -j"$jobs" --no-print-directory -f "$work/smoke.mk" smoke-app \
+    "OBJ_DIR=$work/objs" \
     "SIMULATOR_SDK=$simulator_sdk" \
     "SIMULATOR_EXE=$bundle/MemberCenterSmoke"
 

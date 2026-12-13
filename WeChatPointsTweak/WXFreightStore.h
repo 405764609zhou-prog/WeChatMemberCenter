@@ -29,6 +29,9 @@ FOUNDATION_EXPORT NSString * const WXFreightDidChangeNotification;
                                         cents:(NSInteger)cents
                                            at:(NSDate *)date;
 - (BOOL)mergeCustomer:(NSString *)sourceWxid intoCustomer:(NSString *)targetWxid;
+- (BOOL)mergeCustomer:(NSString *)sourceWxid intoCustomer:(NSString *)targetWxid notify:(BOOL)notify;
+- (NSDictionary *)applyOrderDebitCents:(NSInteger)cents customer:(NSString *)customer
+                                  note:(NSString *)note operation:(NSString *)operation at:(NSDate *)date;
 - (NSArray<NSDictionary *> *)recentBatches;
 - (NSString *)storeFilePath;
 - (void)notifyDidChange;

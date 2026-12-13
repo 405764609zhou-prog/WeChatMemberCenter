@@ -7,6 +7,13 @@ NSString * const WXMemberReferralKind = @"referral";
 NSString * const WXMemberDebitKind = @"debit";
 NSString * const WXMemberReturnKind = @"return";
 NSString * const WXMemberRedemptionKind = @"redemption";
+const NSInteger WXMemberSyncAmountLimit = 100000;
+
+NSInteger WXMemberParseDrawerAmount(NSString *text) {
+    if (!text.length || [text rangeOfString:@"^[0-9]{1,6}$" options:NSRegularExpressionSearch].location == NSNotFound) return 0;
+    NSInteger amount = text.integerValue;
+    return amount > 0 && amount <= WXMemberSyncAmountLimit ? amount : 0;
+}
 
 static NSString *WXCommandBody(NSString *command, WXSettings *settings) {
     NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
@@ -102,7 +109,7 @@ NSDictionary *WXParseAccountingCommand(NSString *command, WXSettings *settings, 
     NSInteger meters = [kind isEqualToString:WXMemberPurchaseKind] ? amount : (actualReturn ? -amount : 0);
     NSInteger rate = referral ? settings.referralPointsPerPerson : 0;
     NSInteger delta = referral ? amount * rate : ((actualReturn || redeem || debit) ? -amount : amount);
-    if (labs(delta) > 100000 || labs(meters) > 100000) {
+    if (labs(delta) > WXMemberSyncAmountLimit || labs(meters) > WXMemberSyncAmountLimit) {
         if (problem) *problem = @"单笔积分或米数上限为 100000（防云端同步超限），大额订单请分多笔登记。";
         return nil;
     }

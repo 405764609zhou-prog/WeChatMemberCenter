@@ -24,6 +24,8 @@
 
 #import <Foundation/Foundation.h>
 
+FOUNDATION_EXPORT NSString * const WXSyncLedgerRejectedNotification;
+
 @class UIViewController;
 
 FOUNDATION_EXPORT NSString * const WXSyncServiceErrorDomain;
