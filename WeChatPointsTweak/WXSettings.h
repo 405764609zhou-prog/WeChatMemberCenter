@@ -152,6 +152,7 @@
 /// 管理面板里的模板预览（固定示例数据，不依赖当前客户）
 - (NSString *)previewNoticeText;
 
++ (NSString *)defaultSettingsPath;
 - (NSString *)settingsPath;
 - (BOOL)performBackupRestoreWithSettingsLock:(BOOL (^)(void))restore;
 

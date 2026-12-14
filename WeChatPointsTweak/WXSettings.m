@@ -104,7 +104,7 @@ static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLe
 
 #pragma mark - 路径
 
-- (NSString *)settingsPath {
++ (NSString *)defaultSettingsPath {
     NSString *base = NSHomeDirectory();
     if (kWXAppGroupID.length > 0) {
         NSURL *u = [[NSFileManager defaultManager]
@@ -117,6 +117,10 @@ static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLe
                                                attributes:nil
                                                     error:nil];
     return [dir stringByAppendingPathComponent:kWXSettingsPlistName];
+}
+
+- (NSString *)settingsPath {
+    return [[self class] defaultSettingsPath];
 }
 
 #pragma mark - 读写

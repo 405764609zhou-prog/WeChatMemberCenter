@@ -61,8 +61,14 @@ BOOL WXMemberRecoveryBlocked(void) {
 - (NSString *)pendingClaimPath;
 - (NSString *)cloudSeenPath;
 - (NSString *)cloudCheckpointPath;
+- (NSMutableOrderedSet<NSString *> *)readCloudSeenIDs_unlocked;
+- (NSDictionary<NSString *, NSNumber *> *)readCloudCheckpoints_unlockedValid:(BOOL *)valid;
 - (NSString *)transactionSyncPath;
+- (NSString *)clearBackupMarkerPath;
 - (NSString *)restoreStagingPath;
+- (NSString *)backupWithFileName_unlocked;
+- (BOOL)backup_unlocked;
+- (NSString *)saveBackup_unlocked:(NSData *)data;
 - (BOOL)recoverFileTransaction_unlocked;
 - (BOOL)commitFiles_unlocked:(NSArray<NSString *> *)paths preferences:(NSArray<NSString *> *)keys
                       apply:(BOOL (^)(void))apply error:(NSError **)error;
@@ -178,6 +184,155 @@ static BOOL WXCloudInteger(id value) {
     if (!WXBackupMatches(value, NSNumber.class, 0)) return NO;
     double number = [value doubleValue];
     return number == trunc(number);
+}
+
+static BOOL WXIsValidCloudCheckpoints(NSDictionary *checkpoints, BOOL *outFenced) {
+    if (!WXBackupMatches(checkpoints, @{@"*":NSNumber.class}, 0)) return NO;
+    BOOL fenced = (checkpoints.count == 1 && [checkpoints[@"unverifiedRestore"] isEqual:@0]);
+    if (outFenced) *outFenced = fenced;
+    if (fenced) return YES;
+    if (checkpoints.count > 1) return NO;
+    for (NSString *key in checkpoints) {
+        if ([key rangeOfString:@"^[0-9a-f]{64}$" options:NSRegularExpressionSearch].location == NSNotFound ||
+            !WXCloudInteger(checkpoints[key]) || [checkpoints[key] longLongValue] < 0) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+static NSString *WXConfiguredPullScopeKey(WXSyncService *sync) {
+    NSString *raw = [NSString stringWithFormat:@"%@|cloud", sync.baseURL ?: @""];
+    return [WXSyncService sha256HexString:raw];
+}
+
+static BOOL WXRecordAccountingEquivalent(NSDictionary *a, NSDictionary *b) {
+    NSString *kindA = [a[@"kind"] isKindOfClass:NSString.class] ? a[@"kind"] : @"";
+    NSString *kindB = [b[@"kind"] isKindOfClass:NSString.class] ? b[@"kind"] : @"";
+    NSString *dateA = [a[@"date"] isKindOfClass:NSString.class] ? a[@"date"] : @"";
+    NSString *dateB = [b[@"date"] isKindOfClass:NSString.class] ? b[@"date"] : @"";
+    NSString *repA = [a[@"cloudRep"] isKindOfClass:NSString.class] ? a[@"cloudRep"] : @"";
+    NSString *repB = [b[@"cloudRep"] isKindOfClass:NSString.class] ? b[@"cloudRep"] : @"";
+    return [a[@"delta"] integerValue] == [b[@"delta"] integerValue] &&
+        [a[@"meters"] integerValue] == [b[@"meters"] integerValue] &&
+        [kindA isEqualToString:kindB] &&
+        [dateA isEqualToString:dateB] &&
+        [a[@"stamp"] doubleValue] == [b[@"stamp"] doubleValue] &&
+        [a[@"reversed"] boolValue] == [b[@"reversed"] boolValue] &&
+        [a[@"reversedAt"] doubleValue] == [b[@"reversedAt"] doubleValue] &&
+        [a[@"fromCloud"] boolValue] == [b[@"fromCloud"] boolValue] &&
+        [repA isEqualToString:repB] &&
+        [a[@"referralCount"] unsignedIntegerValue] == [b[@"referralCount"] unsignedIntegerValue] &&
+        [a[@"referralRate"] unsignedIntegerValue] == [b[@"referralRate"] unsignedIntegerValue];
+}
+
+static BOOL WXLedgerHasPostBackupMutations(NSDictionary *currentLedger,
+                                           NSDictionary *currentAliases,
+                                           NSDictionary *backupLedger,
+                                           NSDictionary *backupAliases) {
+    for (NSString *source in currentAliases) {
+        id target = currentAliases[source];
+        if (![backupAliases[source] isEqual:target]) return YES;
+    }
+    for (NSString *wxid in currentLedger) {
+        NSDictionary *curBucket = currentLedger[wxid];
+        if (![curBucket isKindOfClass:NSDictionary.class]) return YES;
+        NSArray *curRecs = curBucket[@"records"];
+        if (![curRecs isKindOfClass:NSArray.class]) return YES;
+        NSDictionary *bakBucket = backupLedger[wxid];
+        if (![bakBucket isKindOfClass:NSDictionary.class]) {
+            if (curRecs.count > 0 ||
+                [curBucket[@"points"] integerValue] != 0 ||
+                [curBucket[@"meters"] integerValue] != 0 ||
+                [curBucket[@"redemptionCount"] unsignedIntegerValue] != 0 ||
+                [curBucket[@"referralCount"] unsignedIntegerValue] != 0) {
+                return YES;
+            }
+            continue;
+        }
+        if ([curBucket[@"points"] integerValue] != [bakBucket[@"points"] integerValue] ||
+            [curBucket[@"meters"] integerValue] != [bakBucket[@"meters"] integerValue] ||
+            [curBucket[@"redemptionCount"] unsignedIntegerValue] != [bakBucket[@"redemptionCount"] unsignedIntegerValue] ||
+            [curBucket[@"referralCount"] unsignedIntegerValue] != [bakBucket[@"referralCount"] unsignedIntegerValue]) {
+            return YES;
+        }
+        NSArray *bakRecs = bakBucket[@"records"];
+        if (![bakRecs isKindOfClass:NSArray.class] || curRecs.count != bakRecs.count) return YES;
+        if (!curRecs.count) continue;
+        NSMutableDictionary<NSString *, NSDictionary *> *bakByID = [NSMutableDictionary dictionaryWithCapacity:bakRecs.count];
+        NSMutableArray<NSDictionary *> *bakIdless = [NSMutableArray array];
+        for (NSDictionary *r in bakRecs) {
+            if (![r isKindOfClass:NSDictionary.class]) return YES;
+            NSString *rid = [r[@"id"] isKindOfClass:NSString.class] ? r[@"id"] : nil;
+            if (rid.length) {
+                if (bakByID[rid]) return YES;
+                bakByID[rid] = r;
+            } else {
+                [bakIdless addObject:r];
+            }
+        }
+        for (NSDictionary *r in curRecs) {
+            if (![r isKindOfClass:NSDictionary.class]) return YES;
+            NSString *rid = [r[@"id"] isKindOfClass:NSString.class] ? r[@"id"] : nil;
+            if (rid.length) {
+                NSDictionary *bakRec = bakByID[rid];
+                if (!bakRec || !WXRecordAccountingEquivalent(r, bakRec)) return YES;
+                [bakByID removeObjectForKey:rid];
+            } else {
+                NSUInteger found = NSNotFound;
+                for (NSUInteger idx = 0; idx < bakIdless.count; idx++) {
+                    if (WXRecordAccountingEquivalent(r, bakIdless[idx])) { found = idx; break; }
+                }
+                if (found == NSNotFound) return YES;
+                [bakIdless removeObjectAtIndex:found];
+            }
+        }
+        if (bakByID.count || bakIdless.count) return YES;
+    }
+    return NO;
+}
+
+static BOOL WXFreightIsEmpty(NSDictionary *freight) {
+    if (![freight isKindOfClass:NSDictionary.class]) return YES;
+    if ([freight[@"operations"] count] > 0 || [freight[@"batches"] count] > 0) return NO;
+    NSDictionary *accounts = [freight[@"accounts"] isKindOfClass:NSDictionary.class] ? freight[@"accounts"] : @{};
+    for (NSString *cust in accounts) {
+        NSDictionary *acct = accounts[cust];
+        if ([acct[@"lots"] count] > 0 || [acct[@"ledger"] count] > 0) return NO;
+    }
+    return YES;
+}
+
+static NSArray<NSDictionary *> *WXNonExpireFreightEntries(NSArray *entries) {
+    if (![entries isKindOfClass:NSArray.class]) return @[];
+    NSMutableArray<NSDictionary *> *filtered = [NSMutableArray arrayWithCapacity:entries.count];
+    for (NSDictionary *entry in entries) {
+        if ([entry isKindOfClass:NSDictionary.class] && ![entry[@"kind"] isEqual:@"expire"]) {
+            [filtered addObject:entry];
+        }
+    }
+    return filtered;
+}
+
+static BOOL WXFreightHasPostBackupMutations(NSDictionary *currentFreight, NSDictionary *packageFreight) {
+    NSDictionary *cur = currentFreight ?: @{@"accounts":@{}, @"operations":@{}};
+    NSDictionary *pkg = packageFreight ?: @{@"accounts":@{}, @"operations":@{}};
+    NSDictionary *curOps = [cur[@"operations"] isKindOfClass:NSDictionary.class] ? cur[@"operations"] : @{};
+    NSDictionary *pkgOps = [pkg[@"operations"] isKindOfClass:NSDictionary.class] ? pkg[@"operations"] : @{};
+    if (![curOps isEqual:pkgOps]) return YES;
+    NSDictionary *curBatches = [cur[@"batches"] isKindOfClass:NSDictionary.class] ? cur[@"batches"] : @{};
+    NSDictionary *pkgBatches = [pkg[@"batches"] isKindOfClass:NSDictionary.class] ? pkg[@"batches"] : @{};
+    if (![curBatches isEqual:pkgBatches]) return YES;
+    NSDictionary *curAccounts = [cur[@"accounts"] isKindOfClass:NSDictionary.class] ? cur[@"accounts"] : @{};
+    NSDictionary *pkgAccounts = [pkg[@"accounts"] isKindOfClass:NSDictionary.class] ? pkg[@"accounts"] : @{};
+    NSMutableSet<NSString *> *allCustomers = [NSMutableSet setWithArray:curAccounts.allKeys];
+    [allCustomers addObjectsFromArray:pkgAccounts.allKeys];
+    for (NSString *cust in allCustomers) {
+        NSArray *curEntries = WXNonExpireFreightEntries(curAccounts[cust][@"ledger"]);
+        NSArray *pkgEntries = WXNonExpireFreightEntries(pkgAccounts[cust][@"ledger"]);
+        if (![curEntries isEqualToArray:pkgEntries]) return YES;
+    }
+    return NO;
 }
 
 static NSDictionary *WXBackupFields(NSString *strings, NSString *numbers, NSString *dates) {
@@ -314,7 +469,7 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
         NSData *original = [NSData dataWithContentsOfFile:src];
         id parsed = original.length ? [NSPropertyListSerialization propertyListWithData:original
             options:NSPropertyListImmutable format:NULL error:NULL] : nil;
-        if ([parsed isKindOfClass:[NSDictionary class]] && [self saveBackup_unlocked:original]) {
+        if ([parsed isKindOfClass:[NSDictionary class]] && [self saveBackup_unlocked:original].length > 0) {
             [self writeBootstrapVersion];
         }
     }
@@ -368,6 +523,10 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     return [[self dataDirectory] stringByAppendingPathComponent:@"wxpoints_transaction_sync.plist"];
 }
 
+- (NSString *)clearBackupMarkerPath {
+    return [[self dataDirectory] stringByAppendingPathComponent:@"wxpoints_clear_backup.plist"];
+}
+
 - (NSDictionary<NSString *, NSDictionary *> *)pendingTransactionSyncOperations {
     [_lock lock];
     NSString *path = [self transactionSyncPath];
@@ -401,16 +560,26 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     [_lock unlock];
 }
 
+- (NSMutableOrderedSet<NSString *> *)readCloudSeenIDs_unlocked {
+    NSError *error = nil;
+    NSData *data = [NSData dataWithContentsOfFile:[self cloudSeenPath] options:0 error:&error];
+    BOOL missing = !data && [error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError;
+    if (missing) {
+        if (!_cloudSeenIDs) _cloudSeenIDs = [NSMutableOrderedSet orderedSet];
+        return [_cloudSeenIDs mutableCopy];
+    }
+    if (!data) return nil;
+    id saved = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil];
+    if (!WXBackupMatches(saved, @[NSString.class], 0)) return nil;
+    NSMutableOrderedSet<NSString *> *diskSeen = [NSMutableOrderedSet orderedSetWithArray:saved];
+    if (_cloudSeenIDs) [diskSeen unionOrderedSet:_cloudSeenIDs];
+    _cloudSeenIDs = diskSeen;
+    return [diskSeen mutableCopy];
+}
+
 - (NSMutableOrderedSet<NSString *> *)cloudSeenIDs_unlocked {
     if (!_cloudSeenIDs) {
-        NSError *error = nil;
-        NSData *data = [NSData dataWithContentsOfFile:[self cloudSeenPath] options:0 error:&error];
-        BOOL missing = !data && [error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError;
-        if (missing) _cloudSeenIDs = [NSMutableOrderedSet orderedSet];
-        else if (data) {
-            id saved = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil];
-            if (WXBackupMatches(saved, @[NSString.class], 0)) _cloudSeenIDs = [NSMutableOrderedSet orderedSetWithArray:saved];
-        }
+        return [self readCloudSeenIDs_unlocked];
     }
     return _cloudSeenIDs;
 }
@@ -1482,14 +1651,23 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     return applied;
 }
 
-- (NSDictionary<NSString *, NSNumber *> *)cloudCheckpoints {
-    [_lock lock];
+- (NSDictionary<NSString *, NSNumber *> *)readCloudCheckpoints_unlockedValid:(BOOL *)valid {
     NSError *error = nil;
     NSData *data = [NSData dataWithContentsOfFile:[self cloudCheckpointPath] options:0 error:&error];
     BOOL missing = !data && [error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError;
+    if (missing) {
+        if (valid) *valid = YES;
+        return @{};
+    }
     id stored = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil] : nil;
-    NSDictionary *checkpoints = missing ? @{} : (WXBackupMatches(stored, @{@"*":NSNumber.class}, 0)
-        ? stored : @{@"unverifiedRestore":@0});
+    BOOL ok = WXIsValidCloudCheckpoints(stored, NULL);
+    if (valid) *valid = ok;
+    return ok ? stored : @{@"unverifiedRestore":@0};
+}
+
+- (NSDictionary<NSString *, NSNumber *> *)cloudCheckpoints {
+    [_lock lock];
+    NSDictionary *checkpoints = [self readCloudCheckpoints_unlockedValid:NULL];
     [_lock unlock];
     return checkpoints;
 }
@@ -2045,7 +2223,7 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSDictionary *files = snapshot[@"files"];
     NSSet *allowed = [NSSet setWithArray:@[[self plistPath], [self mergedMapPath], [self pendingClaimPath],
-        [self cloudSeenPath], [self cloudCheckpointPath], [self transactionSyncPath], [[self dataDirectory] stringByAppendingPathComponent:kWXSettingsPlistName],
+        [self cloudSeenPath], [self cloudCheckpointPath], [self transactionSyncPath], [WXSettings defaultSettingsPath],
         [WXFreightStore.shared storeFilePath], [WXRepCommon followupPath]]];
     NSDictionary *prefs = snapshot[@"prefs"];
     if (![files isKindOfClass:NSDictionary.class] || (prefs && ![prefs isKindOfClass:NSDictionary.class])) return NO;
@@ -2720,32 +2898,40 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     return dir;
 }
 
-- (BOOL)backup_unlocked {
-    NSArray *seen = [self cloudSeenIDs_unlocked].array;
-    if (!seen) return NO;
+- (NSString *)backupWithFileName_unlocked {
+    NSArray *seen = [self readCloudSeenIDs_unlocked].array;
+    if (!seen) return nil;
+    BOOL checkpointsValid = NO;
+    NSDictionary *checkpoints = [self readCloudCheckpoints_unlockedValid:&checkpointsValid];
+    if (!checkpointsValid) return nil;
     NSDictionary *snapshot = @{@"schema":@"wxpoints.backup.v2", @"ledger":_db, @"aliases":[self mergedMap_unlocked],
-        @"cloudCheckpoints":[self cloudCheckpoints], @"cloudSeen":seen};
+        @"cloudCheckpoints":checkpoints, @"cloudSeen":seen};
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:snapshot
         format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     return [self saveBackup_unlocked:data];
 }
 
-- (BOOL)saveBackup_unlocked:(NSData *)data {
-    if (!data.length) return NO;
+- (BOOL)backup_unlocked {
+    return [self backupWithFileName_unlocked].length > 0;
+}
+
+- (NSString *)saveBackup_unlocked:(NSData *)data {
+    if (!data.length) return nil;
     NSDateFormatter *f = WXStoreDateFormatter(@"yyyyMMdd_HHmmss_SSS");
     NSString *name = [NSString stringWithFormat:@"backup_%@_%@.plist", [f stringFromDate:[NSDate date]], [NSUUID UUID].UUIDString];
     NSString *dst = [[self backupDirectory] stringByAppendingPathComponent:name];
-    if (![data writeToFile:dst atomically:YES]) return NO;
+    if (![data writeToFile:dst atomically:YES]) return nil;
 
     // 只留最近 10 份（每日+升级备份，多留几份更安全）
     NSArray *files = [self backupFiles];
     if (files.count > 10) {
         for (NSUInteger i = 10; i < files.count; i++) {
+            if ([files[i] isEqualToString:name]) continue;
             [[NSFileManager defaultManager] removeItemAtPath:
              [[self backupDirectory] stringByAppendingPathComponent:files[i]] error:nil];
         }
     }
-    return YES;
+    return name;
 }
 
 - (NSArray<NSString *> *)backupFiles {
@@ -2768,40 +2954,112 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     if (![d isKindOfClass:[NSDictionary class]]) return NO;
     BOOL versioned = [d[@"schema"] isEqual:@"wxpoints.backup.v2"];
     NSDictionary *ledger = versioned ? d[@"ledger"] : d;
-    if (!WXValidateBackupModule(@"ledger", ledger) ||
-        (versioned && ![d[@"aliases"] isKindOfClass:[NSDictionary class]])) return NO;
+    NSDictionary *rawAliases = versioned ? d[@"aliases"] : nil;
+    NSDictionary *backupCheckpoints = versioned ? d[@"cloudCheckpoints"] : nil;
+    NSArray *backupSeen = versioned ? d[@"cloudSeen"] : nil;
+    BOOL backupFenced = NO;
+    if (!WXValidateBackupModule(@"ledger", ledger)) return NO;
+    if (versioned && (!WXBackupMatches(rawAliases, @{@"*":NSString.class}, 0) ||
+                      !WXIsValidCloudCheckpoints(backupCheckpoints, &backupFenced) ||
+                      !WXBackupMatches(backupSeen, @[NSString.class], 0))) {
+        return NO;
+    }
     WXSyncService *sync = WXSyncService.sharedService;
     BOOL configured = [sync hasRepKey];
-    if (configured && ([sync pendingCount] || [self pendingTransactionSyncOperations].count)) return NO;
+    if (!versioned && configured) return NO;
+    NSUInteger syncPending = 0;
+    BOOL outboxValid = [sync getPendingCount:&syncPending];
+    NSString *configuredScope = configured ? WXConfiguredPullScopeKey(sync) : nil;
+
     [_lock lock];
-    NSDictionary *checkpoints = [self cloudCheckpoints];
-    NSArray *seen = [self cloudSeenIDs_unlocked].array;
-    BOOL hasCheckpoint = versioned && [d[@"cloudCheckpoints"] isEqual:checkpoints] && [d[@"cloudSeen"] isEqual:seen] &&
-        (!configured || (checkpoints.count && !checkpoints[@"unverifiedRestore"]));
-    BOOL needsCheckpoint = configured || seen.count || (checkpoints.count && !checkpoints[@"unverifiedRestore"]);
-    if (needsCheckpoint && (!hasCheckpoint || ![_db isEqual:ledger])) {
+    if (WXMemberRecoveryBlocked() || [NSFileManager.defaultManager fileExistsAtPath:[self fileTransactionPath]]) {
         [_lock unlock];
         return NO;
     }
-    NSDictionary *previousAliases = versioned ? d[@"aliases"] : [self mergedMap_unlocked];
+    BOOL checkpointsValid = NO;
+    NSDictionary *checkpoints = [self readCloudCheckpoints_unlockedValid:&checkpointsValid];
+    NSMutableOrderedSet<NSString *> *currentSeenOrdered = [self readCloudSeenIDs_unlocked];
+    NSDictionary *queued = [self pendingTransactionSyncOperations];
+    if (!checkpointsValid || !currentSeenOrdered || !queued) {
+        [_lock unlock];
+        return NO;
+    }
+    BOOL currentFenced = NO;
+    WXIsValidCloudCheckpoints(checkpoints, &currentFenced);
+    BOOL currentHasCloudCursor = checkpoints.count > 0 && !currentFenced;
+
+    NSMutableOrderedSet<NSString *> *mergedSeen = nil;
+    NSDictionary<NSString *, NSNumber *> *restoredCheckpoints = nil;
+    if (versioned) {
+        BOOL backupHasCloudCursor = backupCheckpoints.count > 0 && !backupFenced;
+        BOOL linked = configured || currentHasCloudCursor || backupHasCloudCursor ||
+            currentSeenOrdered.count > 0 || backupSeen.count > 0;
+        BOOL hasPendingQueue = linked && (!outboxValid || syncPending > 0 || queued.count > 0);
+        BOOL validConfiguredSource = !configured ||
+            (!backupFenced && backupCheckpoints.count == 1 && configuredScope.length > 0 && backupCheckpoints[configuredScope] != nil);
+        NSSet *currentSeenSet = currentSeenOrdered.set;
+        NSSet *backupSeenSet = [NSSet setWithArray:backupSeen];
+        BOOL emptyDevice = !_db.count && !checkpoints.count && !currentSeenOrdered.count;
+        BOOL markerExists = [NSFileManager.defaultManager fileExistsAtPath:[self clearBackupMarkerPath]];
+        NSDictionary *clearMarker = markerExists ? [NSDictionary dictionaryWithContentsOfFile:[self clearBackupMarkerPath]] : nil;
+        NSString *markedClearFile = [clearMarker isKindOfClass:NSDictionary.class] && [clearMarker[@"file"] isKindOfClass:NSString.class]
+            ? clearMarker[@"file"] : nil;
+        if (markerExists && !markedClearFile.length) {
+            [_lock unlock];
+            return NO;
+        }
+        BOOL emptyClearedRestore = emptyDevice && markedClearFile.length > 0 && [fileName isEqualToString:markedClearFile];
+        BOOL sameSourceAndWatermark = (emptyDevice && (linked || markerExists))
+            ? emptyClearedRestore
+            : ([checkpoints isEqual:backupCheckpoints] && [currentSeenSet isSubsetOfSet:backupSeenSet]);
+        BOOL hasPostBackupMutations = linked && !emptyClearedRestore &&
+            WXLedgerHasPostBackupMutations(_db, [self mergedMap_unlocked], ledger, rawAliases);
+        if (hasPendingQueue || !validConfiguredSource || !sameSourceAndWatermark || hasPostBackupMutations) {
+            [_lock unlock];
+            return NO;
+        }
+        mergedSeen = [NSMutableOrderedSet orderedSetWithArray:backupSeen];
+        [mergedSeen unionOrderedSet:currentSeenOrdered];
+        NSMutableDictionary<NSString *, NSNumber *> *mergedCursors = [backupCheckpoints mutableCopy];
+        for (NSString *scopeKey in checkpoints) {
+            if (!mergedCursors[scopeKey] || [checkpoints[scopeKey] longLongValue] > [mergedCursors[scopeKey] longLongValue]) {
+                mergedCursors[scopeKey] = checkpoints[scopeKey];
+            }
+        }
+        restoredCheckpoints = [mergedCursors copy];
+    } else {
+        // Legacy snapshots lack cloud proof; allow offline restore only when Rep-Key is not configured, fencing future sync until reconciled.
+        mergedSeen = [currentSeenOrdered mutableCopy];
+        restoredCheckpoints = @{@"unverifiedRestore":@0};
+    }
+
+    NSDictionary *previousAliases = versioned ? rawAliases : [self mergedMap_unlocked];
     NSMutableDictionary *aliases = [NSMutableDictionary dictionary];
     for (NSString *source in previousAliases) {
         id target = previousAliases[source];
-        if (!ledger[source] && [target isKindOfClass:[NSString class]] && ledger[target]) aliases[source] = target;
+        if (!ledger[source] && [target isKindOfClass:[NSString class]] && ledger[target] && ![source isEqualToString:target]) {
+            aliases[source] = target;
+        }
     }
-    NSString *dbPath = [self plistPath], *mapPath = [self mergedMapPath], *cursorPath = [self cloudCheckpointPath];
+    NSString *dbPath = [self plistPath], *mapPath = [self mergedMapPath];
+    NSString *seenPath = [self cloudSeenPath], *cursorPath = [self cloudCheckpointPath];
     NSData *db = WXStorePlist(ledger), *map = WXStorePlist(aliases);
-    // Legacy snapshots lack cloud proof; allow offline restore without enabling historical replay.
-    NSData *fence = hasCheckpoint ? nil : WXStorePlist(@{@"unverifiedRestore":@0});
-    NSArray *paths = fence ? @[dbPath, mapPath, cursorPath] : @[dbPath, mapPath];
-    BOOL saved = db && map && [self backup_unlocked] && [self commitFiles_unlocked:paths preferences:@[] apply:^BOOL{
-        return [db writeToFile:dbPath options:NSDataWritingAtomic error:nil] &&
-            [map writeToFile:mapPath options:NSDataWritingAtomic error:nil] &&
-            (!fence || [fence writeToFile:cursorPath options:NSDataWritingAtomic error:nil]);
-    } error:nil];
+    NSData *seenData = WXStorePlist(mergedSeen.array ?: @[]);
+    BOOL writeCursor = !versioned || restoredCheckpoints.count > 0 || [NSFileManager.defaultManager fileExistsAtPath:cursorPath];
+    NSData *cursorData = writeCursor ? WXStorePlist(restoredCheckpoints) : nil;
+    NSArray *paths = writeCursor ? @[dbPath, mapPath, seenPath, cursorPath] : @[dbPath, mapPath, seenPath];
+    BOOL saved = db && map && seenData && (!writeCursor || cursorData) && [self backup_unlocked] &&
+        [self commitFiles_unlocked:paths preferences:@[] apply:^BOOL{
+            return [db writeToFile:dbPath options:NSDataWritingAtomic error:nil] &&
+                [map writeToFile:mapPath options:NSDataWritingAtomic error:nil] &&
+                [seenData writeToFile:seenPath options:NSDataWritingAtomic error:nil] &&
+                (!writeCursor || [cursorData writeToFile:cursorPath options:NSDataWritingAtomic error:nil]);
+        } error:nil];
     if (!saved) { [_lock unlock]; return NO; }
+    [[NSFileManager defaultManager] removeItemAtPath:[self clearBackupMarkerPath] error:nil];
     [_db setDictionary:ledger];
     self.mergedMap = aliases;
+    self.cloudSeenIDs = mergedSeen;
     self.dirty = NO;
     [self ledgerChanged_unlocked];
     [self publishLedgerChange_unlocked];
@@ -2819,9 +3077,10 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
         if (error) *error = WXStoreError(@"有未完成的恢复，暂不能导出。");
         return nil;
     }
-    NSDictionary *checkpoints = [self cloudCheckpoints];
-    NSArray *seen = [self cloudSeenIDs_unlocked].array;
-    if (!seen || (configured && (!checkpoints.count || checkpoints[@"unverifiedRestore"]))) {
+    BOOL checkpointsValid = NO;
+    NSDictionary *checkpoints = [self readCloudCheckpoints_unlockedValid:&checkpointsValid];
+    NSArray *seen = [self readCloudSeenIDs_unlocked].array;
+    if (!checkpointsValid || !seen || (configured && (!checkpoints.count || checkpoints[@"unverifiedRestore"]))) {
         [_lock unlock];
         if (error) *error = WXStoreError(@"请先核对云端账本并完成一次同步，再导出备份。");
         return nil;
@@ -2933,14 +3192,12 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
             return NO;
         }
     }
-    BOOL backupFenced = checkpoints.count == 1 && [checkpoints[@"unverifiedRestore"] isEqual:@0];
-    for (NSString *key in checkpoints) {
-        if ((!backupFenced && [key rangeOfString:@"^[0-9a-f]{64}$" options:NSRegularExpressionSearch].location == NSNotFound) ||
-            [checkpoints[key] longLongValue] < 0) {
-            if (error) *error = WXStoreError(@"备份的同步来源或进度无效。");
-            return NO;
-        }
+    BOOL backupFenced = NO;
+    if (!WXIsValidCloudCheckpoints(checkpoints, &backupFenced)) {
+        if (error) *error = WXStoreError(@"备份的同步来源或进度无效。");
+        return NO;
     }
+    NSDictionary *packageFreight = nil;
     for (NSString *key in @[@"freightData", @"settingsData"]) {
         NSData *data = parsed[key];
         if (!data) continue;
@@ -2950,6 +3207,7 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
             if (error) *error = WXStoreError(@"备份中的运费账户或插件配置格式无效。");
             return NO;
         }
+        if ([key isEqual:@"freightData"]) packageFreight = module;
     }
     id repurchaseObject = parsed[@"repurchase"];
     NSDictionary *repurchase = [repurchaseObject isKindOfClass:NSDictionary.class] ? WXPortableRepurchaseData(repurchaseObject) : nil;
@@ -2958,40 +3216,50 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
         return NO;
     }
     WXSyncService *sync = WXSyncService.sharedService;
+    BOOL configured = [sync hasRepKey];
+    NSUInteger syncPending = 0;
+    BOOL outboxValid = [sync getPendingCount:&syncPending];
+    NSString *configuredScope = configured ? WXConfiguredPullScopeKey(sync) : nil;
+    [_lock lock];
+    if (WXMemberRecoveryBlocked() || [NSFileManager.defaultManager fileExistsAtPath:[self fileTransactionPath]]) {
+        [_lock unlock];
+        if (error) *error = WXStoreError(@"本机还有未完成的恢复，暂不能导入全量备份。");
+        return NO;
+    }
+    BOOL checkpointsValid = NO;
+    NSDictionary *currentCheckpoints = [self readCloudCheckpoints_unlockedValid:&checkpointsValid];
+    NSMutableOrderedSet<NSString *> *currentSeenOrdered = [self readCloudSeenIDs_unlocked];
     NSDictionary *queued = [self pendingTransactionSyncOperations];
-    if (!queued || [sync pendingCount] || queued.count) {
+    if (!checkpointsValid || !currentSeenOrdered || !queued || !outboxValid) {
+        [_lock unlock];
+        if (error) *error = WXStoreError(@"本机同步或待处理队列文件异常，请先核对账本。");
+        return NO;
+    }
+    if (syncPending > 0 || queued.count > 0) {
+        [_lock unlock];
         if (error) *error = WXStoreError(@"本机还有待同步操作，处理完后才能恢复全量备份。");
         return NO;
     }
-    BOOL configured = [sync hasRepKey];
-    [_lock lock];
-    NSDictionary *currentCheckpoints = [self cloudCheckpoints];
-    NSSet *currentSeen = [self cloudSeenIDs_unlocked].set;
+    BOOL currentFenced = NO;
+    WXIsValidCloudCheckpoints(currentCheckpoints, &currentFenced);
+    BOOL currentHasCloudCursor = currentCheckpoints.count > 0 && !currentFenced;
+    BOOL backupHasCloudCursor = checkpoints.count > 0 && !backupFenced;
+    NSSet *currentSeen = currentSeenOrdered.set;
     NSSet *packageSeen = [NSSet setWithArray:seen];
-    BOOL sameCheckpoint = [currentCheckpoints isEqual:checkpoints] && [currentSeen isEqualToSet:packageSeen];
-    BOOL emptyDevice = !_db.count && !currentCheckpoints.count && !currentSeen.count;
-    BOOL legacyFenced = currentCheckpoints.count == 1 && currentCheckpoints[@"unverifiedRestore"] != nil;
-    BOOL linkedLedger = configured || currentSeen.count || (currentCheckpoints.count && !legacyFenced);
-    if (!currentSeen || (!encrypted && (configured || (currentCheckpoints.count && !legacyFenced) || currentSeen.count)) ||
-        (encrypted && !emptyDevice && !sameCheckpoint && (configured || currentCheckpoints.count || currentSeen.count || checkpoints.count || seen.count)) ||
-        (linkedLedger && !emptyDevice && ![_db isEqual:ledger]) ||
-        (configured && (!checkpoints.count || backupFenced))) {
-        [_lock unlock];
-        if (error) *error = WXStoreError(@"备份与本机账本或同步进度不一致，已拒绝覆盖。请先核对数据。");
-        return NO;
-    }
+    WXFreightStore *freight = WXFreightStore.shared;
+    NSMutableOrderedSet<NSString *> *mergedSeen = [NSMutableOrderedSet orderedSetWithArray:seen];
+    [mergedSeen unionOrderedSet:currentSeenOrdered];
     // Old packages cannot prove where the cloud ledger starts. Offline restore is allowed, but never automatically pulls history.
     NSDictionary *restoredCheckpoints = encrypted ? checkpoints : @{@"unverifiedRestore":@0};
     NSMutableDictionary *writes = [@{
         [self plistPath]:WXStorePlist(ledger) ?: NSNull.null,
         [self mergedMapPath]:WXStorePlist(aliases) ?: NSNull.null,
         [self pendingClaimPath]:WXStorePlist(pending) ?: NSNull.null,
-        [self cloudSeenPath]:WXStorePlist(seen) ?: NSNull.null,
+        [self cloudSeenPath]:WXStorePlist(mergedSeen.array ?: @[]) ?: NSNull.null,
         [self cloudCheckpointPath]:WXStorePlist(restoredCheckpoints) ?: NSNull.null
     } mutableCopy];
-    WXFreightStore *freight = WXFreightStore.shared;
     if (parsed[@"freightData"]) writes[[freight storeFilePath]] = parsed[@"freightData"];
-    if (parsed[@"settingsData"]) writes[[WXSettings.shared settingsPath]] = parsed[@"settingsData"];
+    if (parsed[@"settingsData"]) writes[[WXSettings defaultSettingsPath]] = parsed[@"settingsData"];
     NSString *repurchasePath = repurchase ? [WXRepCommon followupPath] : nil;
     NSMutableDictionary *files = [NSMutableDictionary dictionary];
     for (NSString *path in writes) {
@@ -3004,8 +3272,43 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     }
     NSMutableDictionary *prefValues = [NSMutableDictionary dictionary];
     for (NSString *key in prefs) prefValues[key] = @{@"value":prefs[key]};
-    BOOL committed;
+    BOOL committed = NO;
     @synchronized (freight) {
+        NSString *freightPath = [freight storeFilePath];
+        NSError *freightReadErr = nil;
+        NSData *curFreightData = [NSData dataWithContentsOfFile:freightPath options:0 error:&freightReadErr];
+        BOOL freightMissing = !curFreightData && [freightReadErr.domain isEqualToString:NSCocoaErrorDomain] &&
+            freightReadErr.code == NSFileReadNoSuchFileError;
+        NSDictionary *currentFreight = freightMissing ? @{@"accounts":@{}, @"operations":@{}}
+            : (curFreightData ? [NSPropertyListSerialization propertyListWithData:curFreightData options:0 format:NULL error:nil] : nil);
+        if (!freightMissing && !WXValidateBackupModule(@"freight", currentFreight)) {
+            [_lock unlock];
+            if (error) *error = WXStoreError(@"本机运费账户文件异常，请先核对账本。");
+            return NO;
+        }
+        BOOL curFreightEmpty = WXFreightIsEmpty(currentFreight);
+        BOOL emptyDevice = !_db.count && !currentCheckpoints.count && !currentSeen.count && curFreightEmpty;
+        BOOL linkedLedger = configured || currentSeen.count > 0 || currentHasCloudCursor ||
+            seen.count > 0 || backupHasCloudCursor;
+        BOOL validConfiguredSource = !configured ||
+            (!backupFenced && checkpoints.count == 1 && configuredScope.length > 0 && checkpoints[configuredScope] != nil);
+        BOOL sameWatermark = [currentCheckpoints isEqual:checkpoints] && [currentSeen isSubsetOfSet:packageSeen];
+        BOOL hasNewerLocalState = !emptyDevice &&
+            (WXLedgerHasPostBackupMutations(_db, [self mergedMap_unlocked], ledger, aliases) ||
+             WXFreightHasPostBackupMutations(currentFreight, packageFreight));
+        if (!validConfiguredSource ||
+            (!encrypted && linkedLedger) ||
+            (encrypted && !emptyDevice && !sameWatermark) ||
+            hasNewerLocalState) {
+            [_lock unlock];
+            if (error) *error = WXStoreError(@"备份与本机账本或同步进度不一致（如目标机游标领先或存在较新未对账流水），已拒绝覆盖。请先对账后再试。");
+            return NO;
+        }
+        if (!emptyDevice && ![self backup_unlocked]) {
+            [_lock unlock];
+            if (error) *error = WXStoreError(@"恢复前自动备份失败，未执行覆盖。");
+            return NO;
+        }
         @synchronized ([WXRepCommon class]) {
             if (repurchase) {
                 NSMutableDictionary *restored = [repurchase mutableCopy];
@@ -3032,7 +3335,7 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
                         NSDictionary *onDisk = [NSDictionary dictionaryWithContentsOfFile:stagingPath];
                         return [onDisk isEqual:@{@"files":files, @"prefs":prefValues}] && [self applyFileSnapshot:onDisk];
                     } error:&failure];
-                if (saved && parsed[@"settingsData"]) [settings load];
+                if (parsed[@"settingsData"]) [settings load];
                 transactionError = failure;
                 return saved;
             }];
@@ -3042,9 +3345,10 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
         }
     }
     if (committed) {
+        [[NSFileManager defaultManager] removeItemAtPath:[self clearBackupMarkerPath] error:nil];
         [_db setDictionary:ledger];
         self.mergedMap = [aliases mutableCopy];
-        self.cloudSeenIDs = [NSMutableOrderedSet orderedSetWithArray:seen];
+        self.cloudSeenIDs = mergedSeen;
         self.dirty = NO;
         [self ledgerChanged_unlocked];
         [self appendOpLog_unlocked:@"导入全量备份" detail:url.lastPathComponent ?: @"backup.wxbackup"];
@@ -3067,13 +3371,29 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     NSString *path = [[self backupDirectory] stringByAppendingPathComponent:fileName];
     if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return NO;
     BOOL ok = [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-    if (ok) [self appendOpLog:@"删除备份" detail:fileName];
+    if (ok) {
+        NSDictionary *marker = [NSDictionary dictionaryWithContentsOfFile:[self clearBackupMarkerPath]];
+        if ([marker isKindOfClass:NSDictionary.class] && [marker[@"file"] isEqual:fileName]) {
+            [[NSFileManager defaultManager] removeItemAtPath:[self clearBackupMarkerPath] error:nil];
+        }
+        [self appendOpLog:@"删除备份" detail:fileName];
+    }
     return ok;
 }
 
 - (BOOL)clearAllData {
     [_lock lock];
-    if (![self backup_unlocked] || ![self replaceDatabase_unlocked:@{} aliases:@{}]) { [_lock unlock]; return NO; }
+    NSString *preClearBackup = [self backupWithFileName_unlocked];
+    NSData *markerData = preClearBackup.length ? WXStorePlist(@{@"file":preClearBackup}) : nil;
+    if (!markerData || ![markerData writeToFile:[self clearBackupMarkerPath] options:NSDataWritingAtomic error:nil]) {
+        [_lock unlock];
+        return NO;
+    }
+    if (![self replaceDatabase_unlocked:@{} aliases:@{}]) {
+        [[NSFileManager defaultManager] removeItemAtPath:[self clearBackupMarkerPath] error:nil];
+        [_lock unlock];
+        return NO;
+    }
     [[NSFileManager defaultManager] removeItemAtPath:[self csvPath] error:nil];
     [[NSFileManager defaultManager] removeItemAtPath:[self cloudSeenPath] error:nil];
     [[NSFileManager defaultManager] removeItemAtPath:[self cloudCheckpointPath] error:nil];

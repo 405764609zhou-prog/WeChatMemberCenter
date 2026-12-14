@@ -895,13 +895,55 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
 #pragma mark - 状态
 
 - (NSUInteger)pendingCount {
-    __block NSUInteger count = 0;
-    dispatch_sync(self.queue, ^{
-        NSDictionary *outbox = [self loadOutbox_unlocked];
-        count = [outbox[@"events"] count] + [outbox[@"claimCodes"] count] +
-            [outbox[@"links"] count] + [outbox[@"merges"] count];
-    });
+    NSUInteger count = 0;
+    [self getPendingCount:&count];
     return count;
+}
+
+- (BOOL)getPendingCount:(NSUInteger *)outCount {
+    __block NSUInteger count = 0;
+    __block BOOL valid = YES;
+    dispatch_sync(self.queue, ^{
+        NSError *readError = nil;
+        NSData *data = [NSData dataWithContentsOfFile:[self outboxPath] options:0 error:&readError];
+        BOOL missing = !data && [readError.domain isEqualToString:NSCocoaErrorDomain] && readError.code == NSFileReadNoSuchFileError;
+        if (missing) {
+            count = 0;
+            valid = YES;
+            return;
+        }
+        id parsed = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil] : nil;
+        if (![parsed isKindOfClass:[NSDictionary class]]) {
+            valid = NO;
+            return;
+        }
+        NSDictionary *outbox = (NSDictionary *)parsed;
+        NSSet<NSString *> *allowedKeys = [NSSet setWithArray:@[@"events", @"claimCodes", @"links", @"merges"]];
+        if (outbox.count == 0) {
+            valid = NO;
+            return;
+        }
+        for (id key in outbox) {
+            if (![key isKindOfClass:[NSString class]] || ![allowedKeys containsObject:key]) {
+                valid = NO;
+                return;
+            }
+            id items = outbox[key];
+            if (![items isKindOfClass:[NSArray class]]) {
+                valid = NO;
+                return;
+            }
+            for (id entry in (NSArray *)items) {
+                if (![entry isKindOfClass:[NSDictionary class]]) {
+                    valid = NO;
+                    return;
+                }
+            }
+            count += [(NSArray *)items count];
+        }
+    });
+    if (outCount) *outCount = valid ? count : 0;
+    return valid;
 }
 
 - (NSDate *)lastSyncAt {

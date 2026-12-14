@@ -23,6 +23,13 @@
 @interface WXPointsStore (SmokeTransactions)
 - (BOOL)commitFiles_unlocked:(NSArray<NSString *> *)paths preferences:(NSArray<NSString *> *)keys
                       apply:(BOOL (^)(void))apply error:(NSError **)error;
+- (NSDictionary *)syncEventDictionaryWithRecordID:(NSString *)recordID wxid:(NSString *)wxid
+    delta:(NSInteger)delta meters:(NSInteger)meters kind:(NSString *)kind
+    note:(NSString *)note stamp:(NSTimeInterval)stamp;
+- (NSString *)fileTransactionPath;
+- (NSString *)cloudSeenPath;
+- (NSString *)cloudCheckpointPath;
+- (NSString *)transactionSyncPath;
 @end
 
 @interface SmokeCloudPointsStore : WXPointsStore
@@ -33,6 +40,11 @@
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"smoke-cloud-ledger"];
     [NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil];
     return path;
+}
+- (NSDictionary *)syncEventDictionaryWithRecordID:(NSString *)recordID wxid:(NSString *)wxid
+    delta:(NSInteger)delta meters:(NSInteger)meters kind:(NSString *)kind
+    note:(NSString *)note stamp:(NSTimeInterval)stamp {
+    return @{};
 }
 @end
 
@@ -2144,9 +2156,11 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
 
 - (void)verifyCloudAndFreightTransactions {
     [self recordStage:@"Cloud idempotency and combined freight transactions"];
+    NSString *smokeCloudDir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"smoke-cloud-ledger"];
+    [NSFileManager.defaultManager removeItemAtPath:smokeCloudDir error:nil];
     SmokeCloudPointsStore *cloud = [SmokeCloudPointsStore new];
     NSString *customer = @"fixture-transaction-customer";
-    NSString *scope = @"fixture-cloud-scope";
+    NSString *scope = [WXSyncService sha256HexString:@"fixture-cloud-scope"];
     NSMutableArray *events = [NSMutableArray array];
     for (NSInteger index = 1; index <= 501; index++) {
         [events addObject:@{@"record_id":[NSString stringWithFormat:@"fixture-cloud-%ld", (long)index],
@@ -2173,6 +2187,211 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     BOOL badPage = [cloud applyCloudPage:@[@{@"id":@503}] scope:scope fromCursor:502 throughCursor:503 applied:nil error:nil];
     [self check:replay && !badPage && applied == 0 && [cloud pointsForWxid:customer] == 501 &&
         [cloud.cloudCheckpoints[scope] integerValue] == 502 message:@"Duplicate or invalid cloud page changed the ledger or cursor"];
+
+    // Isolate shared sync outbox while exercising SmokeCloudPointsStore backup/restore safeguards, then restore it afterward.
+    NSString *outboxPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/WeChatPoints/sync_outbox.plist"];
+    (void)[WXSyncService.sharedService pendingCount];
+    NSData *savedOutboxData = [NSData dataWithContentsOfFile:outboxPath];
+    [WXSyncService.sharedService clearOutbox];
+    (void)[WXSyncService.sharedService pendingCount];
+
+    // 成对断言 1：已同步同水位下删改后成功恢复备份（本地 v2 备份与 .wxbackup 全量包均允许恢复并并集保留去重集合与水位）
+    NSString *editableCustomer = @"fixture-synced-restore-customer";
+    NSUInteger prepApplied = 0;
+    BOOL prep503 = [cloud applyCloudPage:@[@{@"record_id":@"fixture-cloud-503", @"id":@503, @"wxid":editableCustomer,
+        @"delta":@80, @"kind":@"reward", @"created_at":@1700000550}] scope:scope fromCursor:502 throughCursor:503
+        applied:&prepApplied error:nil];
+    [cloud setAlias:@"原主客户备注" forWxid:customer];
+    [cloud setAlias:@"同水位待恢复客户" forWxid:editableCustomer];
+    [cloud flush];
+    NSError *syncExportErr = nil;
+    NSString *syncPassword = @"fixture-sync-pass-123";
+    NSString *syncPkgPath = [cloud exportFullBackupPackageWithPassword:syncPassword error:&syncExportErr];
+    [self check:prep503 && prepApplied == 1 && syncPkgPath.length > 0 && !syncExportErr
+        message:[NSString stringWithFormat:@"Could not export synced watermark snapshot: %@", syncExportErr.localizedDescription]];
+
+    BOOL deletedAt503 = [cloud deleteWxid:editableCustomer];
+    NSString *sameWatermarkBackup = [cloud backupFiles].firstObject;
+    [cloud setAlias:@"误改备注" forWxid:customer];
+    [cloud flush];
+
+    // 离线待同步队列（普通 outbox / 组合事务队列）与损坏元数据文件均须拦截恢复
+    NSDictionary *pendingOutbox = @{@"events":@[@{@"record_id":@"fixture-outbox-1", @"wxid":customer, @"delta":@10}],
+        @"claimCodes":@[], @"links":@[], @"merges":@[]};
+    [pendingOutbox writeToFile:outboxPath atomically:YES];
+    BOOL blockedByOutboxV2 = ![cloud restoreFromBackup:sameWatermarkBackup];
+    BOOL blockedByOutboxPkg = syncPkgPath.length &&
+        ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:syncPkgPath] password:syncPassword error:nil];
+    [@"corrupt-outbox" writeToFile:outboxPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    BOOL blockedByCorruptOutbox = ![cloud restoreFromBackup:sameWatermarkBackup] &&
+        (!syncPkgPath.length || ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:syncPkgPath] password:syncPassword error:nil]);
+    [@{@"unexpectedKey":@[]} writeToFile:outboxPath atomically:YES];
+    BOOL blockedByUnknownOutboxDict = ![cloud restoreFromBackup:sameWatermarkBackup] &&
+        (!syncPkgPath.length || ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:syncPkgPath] password:syncPassword error:nil]);
+    [WXSyncService.sharedService clearOutbox];
+    (void)[WXSyncService.sharedService pendingCount];
+
+    NSDictionary *pendingTxn = @{@"fixture-txn-1":@{@"record_id":@"fixture-txn-1", @"wxid":customer, @"delta":@10}};
+    [pendingTxn writeToFile:[cloud transactionSyncPath] atomically:YES];
+    BOOL blockedByTxn = ![cloud restoreFromBackup:sameWatermarkBackup] &&
+        (!syncPkgPath.length || ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:syncPkgPath] password:syncPassword error:nil]);
+    [@"corrupt-txn" writeToFile:[cloud transactionSyncPath] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    BOOL blockedByCorruptTxn = ![cloud restoreFromBackup:sameWatermarkBackup] &&
+        (!syncPkgPath.length || ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:syncPkgPath] password:syncPassword error:nil]);
+    [NSFileManager.defaultManager removeItemAtPath:[cloud transactionSyncPath] error:nil];
+
+    for (NSString *metaPath in @[[cloud cloudSeenPath], [cloud cloudCheckpointPath]]) {
+        NSData *origMeta = [NSData dataWithContentsOfFile:metaPath];
+        [@"corrupt-meta" writeToFile:metaPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        BOOL blockedCorruptMeta = ![cloud restoreFromBackup:sameWatermarkBackup] &&
+            (!syncPkgPath.length || ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:syncPkgPath] password:syncPassword error:nil]);
+        if (origMeta) [origMeta writeToFile:metaPath atomically:YES];
+        else [NSFileManager.defaultManager removeItemAtPath:metaPath error:nil];
+        [self check:blockedCorruptMeta message:@"Corrupted seen or checkpoint plist did not block backup restore"];
+    }
+    [self check:blockedByOutboxV2 && blockedByOutboxPkg && blockedByCorruptOutbox &&
+        blockedByUnknownOutboxDict && blockedByTxn && blockedByCorruptTxn
+        message:@"Offline pending outbox/transaction queue or corrupted queue file did not block restore"];
+
+    BOOL restoredLocalSame = deletedAt503 && sameWatermarkBackup.length && [cloud restoreFromBackup:sameWatermarkBackup];
+    [self check:restoredLocalSame && [cloud pointsForWxid:editableCustomer] == 80 &&
+        [cloud pointsForWxid:customer] == 501 && [[cloud aliasForWxid:customer] isEqualToString:@"原主客户备注"] &&
+        [cloud.cloudCheckpoints[scope] integerValue] == 503 &&
+        [cloud hasSeenCloudRecordID:@"fixture-cloud-1"] && [cloud hasSeenCloudRecordID:@"fixture-cloud-503"]
+        message:@"已同步同水位下删改后本地 v2 备份恢复失败或丢失云端水位/去重记录"];
+
+    [cloud deleteWxid:editableCustomer];
+    [cloud setAlias:@"二次误改备注" forWxid:customer];
+    [cloud flush];
+    NSError *sameImportErr = nil;
+    BOOL restoredPkgSame = syncPkgPath.length &&
+        [cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:syncPkgPath] password:syncPassword error:&sameImportErr];
+    [self check:restoredPkgSame && !sameImportErr && [cloud pointsForWxid:editableCustomer] == 80 &&
+        [cloud pointsForWxid:customer] == 501 && [[cloud aliasForWxid:customer] isEqualToString:@"原主客户备注"] &&
+        [cloud.cloudCheckpoints[scope] integerValue] == 503 &&
+        [cloud hasSeenCloudRecordID:@"fixture-cloud-1"] && [cloud hasSeenCloudRecordID:@"fixture-cloud-503"]
+        message:[NSString stringWithFormat:@"已同步同水位下删改后全量包恢复失败: %@", sameImportErr.localizedDescription]];
+
+    // 全量包恢复不得覆盖导出后单独发生的运费补贴流水（即使积分账本与云端游标/去重集合均未变）
+    NSString *freightOnlyCustomer = @"fixture-standalone-freight-after-export";
+    NSDate *freightTestAt = NSDate.date;
+    [WXFreightStore.shared apply:@"grant" cents:600 customer:freightOnlyCustomer expiresAt:nil source:@"smoke"
+        note:@"前置补贴" operation:@"fixture-freight-grant-before" batch:nil at:freightTestAt];
+    NSString *beforeDebitPkg = [cloud exportFullBackupPackageWithPassword:syncPassword error:nil];
+    [WXFreightStore.shared apply:@"debit" cents:250 customer:freightOnlyCustomer expiresAt:nil source:@"smoke"
+        note:@"导出后独立扣减" operation:@"fixture-freight-debit-after" batch:nil at:freightTestAt];
+    NSError *freightNewerErr = nil;
+    BOOL blockedNewerFreightPkg = beforeDebitPkg.length &&
+        ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:beforeDebitPkg] password:syncPassword error:&freightNewerErr];
+    [self check:blockedNewerFreightPkg && freightNewerErr != nil &&
+        [[WXFreightStore.shared summaryForCustomer:freightOnlyCustomer at:freightTestAt][@"balance"] integerValue] == 350
+        message:@"Full backup restore erased a newer standalone freight debit"];
+    if (beforeDebitPkg.length) [NSFileManager.defaultManager removeItemAtPath:beforeDebitPkg.stringByDeletingLastPathComponent error:nil];
+
+    // 成对断言 2a：仅游标推进（重复云端事件使账本与 seen 集合均不变，仅游标 503 -> 504）也必须独立拦截旧快照
+    NSUInteger cursorOnlyApplied = 0;
+    BOOL advancedCursorOnly = [cloud applyCloudPage:@[@{@"record_id":@"fixture-cloud-503", @"id":@504, @"wxid":editableCustomer,
+        @"delta":@80, @"kind":@"reward", @"created_at":@1700000550}] scope:scope fromCursor:503 throughCursor:504
+        applied:&cursorOnlyApplied error:nil];
+    NSError *cursorOnlyImportErr = nil;
+    BOOL blockedCursorOnlyLocal = ![cloud restoreFromBackup:sameWatermarkBackup];
+    BOOL blockedCursorOnlyPkg = syncPkgPath.length &&
+        ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:syncPkgPath] password:syncPassword error:&cursorOnlyImportErr];
+    [self check:advancedCursorOnly && cursorOnlyApplied == 0 && blockedCursorOnlyLocal && blockedCursorOnlyPkg &&
+        cursorOnlyImportErr != nil && [cloud.cloudCheckpoints[scope] integerValue] == 504
+        message:@"游标单独领先（账本与去重集合未变）时未独立拦截旧快照"];
+
+    // 成对断言 2b：同游标（504 == 504）下多出新的已见云端 ID（账本与游标未变）也必须独立拦截旧快照
+    NSString *pkg504Path = [cloud exportFullBackupPackageWithPassword:syncPassword error:nil];
+    [cloud setAlias:@"临时占位" forWxid:@"fixture-temp-504"];
+    [cloud flush];
+    [cloud deleteWxid:@"fixture-temp-504"];
+    NSString *backup504 = [cloud backupFiles].firstObject;
+    [cloud applyCloudEvents:@[@{@"record_id":@"fixture-unscoped-seen-extra", @"wxid":@"fixture-nonexistent-orphan",
+        @"delta":@(-5), @"kind":@"redeem", @"created_at":@1700000601}]];
+    NSError *extraSeenErr = nil;
+    BOOL blockedExtraSeenLocal = backup504.length && ![cloud restoreFromBackup:backup504];
+    BOOL blockedExtraSeenPkg = pkg504Path.length &&
+        ![cloud importFullBackupPackageFromURL:[NSURL fileURLWithPath:pkg504Path] password:syncPassword error:&extraSeenErr];
+    [self check:[cloud hasSeenCloudRecordID:@"fixture-unscoped-seen-extra"] &&
+        [cloud.cloudCheckpoints[scope] integerValue] == 504 && blockedExtraSeenLocal && blockedExtraSeenPkg && extraSeenErr != nil
+        message:@"同游标但当前去重集合包含新云端记录时未拦截旧快照"];
+
+    // 清空数据后仅允许恢复清空前自动生成的最新快照（旧快照仍被拦截）
+    BOOL clearedCloud = [cloud clearAllData];
+    [WXSyncService.sharedService clearOutbox];
+    (void)[WXSyncService.sharedService pendingCount];
+    NSString *preClearBackup = [cloud backupFiles].firstObject;
+    BOOL blockedOlderAfterClear = ![cloud restoreFromBackup:sameWatermarkBackup];
+    BOOL restoredPreClear = clearedCloud && preClearBackup.length && [cloud restoreFromBackup:preClearBackup];
+    [self check:clearedCloud && blockedOlderAfterClear && restoredPreClear &&
+        [cloud pointsForWxid:customer] == 501 && [cloud pointsForWxid:editableCustomer] == 80 &&
+        [cloud.cloudCheckpoints[scope] integerValue] == 504
+        message:@"clearAllData pre-clear v2 backup recovery failed or allowed stale pre-clear snapshot"];
+
+    // 成对断言 2c：仅含无游标云端历史（seen-only，cloudCheckpoints 为空）的账本在新增本地订单后同样拦截旧快照覆盖
+    NSString *seenOnlyDir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"smoke-cloud-ledger"];
+    [NSFileManager.defaultManager removeItemAtPath:seenOnlyDir error:nil];
+    SmokeCloudPointsStore *seenOnlyStore = [SmokeCloudPointsStore new];
+    [seenOnlyStore addDelta:50 meters:50 forWxid:editableCustomer note:@"基础单" raw:@"#下单50米" kind:WXMemberPurchaseKind error:nil];
+    [seenOnlyStore applyCloudEvents:@[@{@"record_id":@"fixture-seen-only-1", @"wxid":editableCustomer,
+        @"delta":@(-10), @"kind":@"redeem", @"created_at":@1700000700}]];
+    [WXSyncService.sharedService clearOutbox];
+    (void)[WXSyncService.sharedService pendingCount];
+    NSString *seenOnlyPkg = [seenOnlyStore exportFullBackupPackageWithPassword:syncPassword error:nil];
+    [seenOnlyStore setAlias:@"占位" forWxid:@"fixture-seen-temp"];
+    [seenOnlyStore flush];
+    [seenOnlyStore deleteWxid:@"fixture-seen-temp"];
+    NSString *seenOnlyV2 = [seenOnlyStore backupFiles].firstObject;
+    [seenOnlyStore addDelta:25 meters:25 forWxid:editableCustomer note:@"备份后新单" raw:@"#下单25米" kind:WXMemberPurchaseKind error:nil];
+    [WXSyncService.sharedService clearOutbox];
+    (void)[WXSyncService.sharedService pendingCount];
+    NSError *seenOnlyImportErr = nil;
+    BOOL blockedSeenOnlyV2 = seenOnlyV2.length && ![seenOnlyStore restoreFromBackup:seenOnlyV2];
+    BOOL blockedSeenOnlyPkg = seenOnlyPkg.length &&
+        ![seenOnlyStore importFullBackupPackageFromURL:[NSURL fileURLWithPath:seenOnlyPkg] password:syncPassword error:&seenOnlyImportErr];
+    [self check:!seenOnlyStore.cloudCheckpoints.count && [seenOnlyStore pointsForWxid:editableCustomer] == 65 &&
+        blockedSeenOnlyV2 && blockedSeenOnlyPkg && seenOnlyImportErr != nil
+        message:@"Seen-only ledger with post-backup local order did not block older snapshot restore"];
+
+    // Seen-only 账本执行 clearAllData 后，同样必须拒绝更早的 seenOnlyV2 旧快照，仅允许恢复清空前精确快照
+    BOOL clearedSeenOnly = [seenOnlyStore clearAllData];
+    [WXSyncService.sharedService clearOutbox];
+    (void)[WXSyncService.sharedService pendingCount];
+    NSString *seenOnlyPreClear = [seenOnlyStore backupFiles].firstObject;
+    BOOL blockedStaleSeenOnlyAfterClear = ![seenOnlyStore restoreFromBackup:seenOnlyV2];
+    BOOL restoredExactSeenOnlyPreClear = clearedSeenOnly && seenOnlyPreClear.length &&
+        [seenOnlyStore restoreFromBackup:seenOnlyPreClear];
+    [self check:clearedSeenOnly && blockedStaleSeenOnlyAfterClear && restoredExactSeenOnlyPreClear &&
+        [seenOnlyStore pointsForWxid:editableCustomer] == 65 &&
+        [seenOnlyStore hasSeenCloudRecordID:@"fixture-seen-only-1"]
+        message:@"Seen-only clearAllData accepted an older snapshot or failed exact pre-clear recovery"];
+
+    // 断言 2d：中断的设置导入在启动恢复事务日志时回滚 wxsettings.plist 且不破坏设置一致性
+    NSString *settingsPath = [WXSettings defaultSettingsPath];
+    NSData *originalSettingsData = [NSData dataWithContentsOfFile:settingsPath];
+    if (originalSettingsData.length) {
+        NSMutableDictionary *mutatedSettings = [[NSPropertyListSerialization propertyListWithData:originalSettingsData
+            options:NSPropertyListMutableContainers format:NULL error:nil] mutableCopy];
+        mutatedSettings[@"prefix"] = @"!";
+        NSDictionary *undoSnapshot = @{@"files":@{settingsPath:@{@"data":originalSettingsData}}, @"prefs":@{}};
+        BOOL wroteJournal = [undoSnapshot writeToFile:[seenOnlyStore fileTransactionPath] atomically:YES] &&
+            [mutatedSettings writeToFile:settingsPath atomically:YES];
+        SmokeCloudPointsStore *recoveredStore = [SmokeCloudPointsStore new];
+        NSData *recoveredSettingsData = [NSData dataWithContentsOfFile:settingsPath];
+        WXSettings *reloadedSettings = [WXSettings new];
+        [self check:wroteJournal && recoveredStore != nil &&
+            ![NSFileManager.defaultManager fileExistsAtPath:[recoveredStore fileTransactionPath]] &&
+            [recoveredSettingsData isEqualToData:originalSettingsData] &&
+            [reloadedSettings.prefix isEqualToString:WXSettings.shared.prefix]
+            message:@"Interrupted settings import did not cleanly roll back during startup journal recovery"];
+    }
+
+    if (syncPkgPath.length) [NSFileManager.defaultManager removeItemAtPath:syncPkgPath.stringByDeletingLastPathComponent error:nil];
+    if (pkg504Path.length) [NSFileManager.defaultManager removeItemAtPath:pkg504Path.stringByDeletingLastPathComponent error:nil];
+    if (seenOnlyPkg.length) [NSFileManager.defaultManager removeItemAtPath:seenOnlyPkg.stringByDeletingLastPathComponent error:nil];
+    if (savedOutboxData) [savedOutboxData writeToFile:outboxPath atomically:YES];
+    else [NSFileManager.defaultManager removeItemAtPath:outboxPath error:nil];
 
     WXPointsStore *store = WXPointsStore.sharedStore;
     WXFreightStore *freight = WXFreightStore.shared;

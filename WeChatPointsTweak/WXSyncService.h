@@ -205,6 +205,8 @@ FOUNDATION_EXPORT const NSTimeInterval WXSyncOutboxMaxAgeSeconds;
 
 /// outbox 积压条数（事件 + 待推认领码 + 待推专链 + 待推合并）。
 - (NSUInteger)pendingCount;
+/// 读取 outbox 积压条数并校验 outbox 文件完整性；文件不存在视为空且返回 YES，文件损坏/不可读返回 NO。
+- (BOOL)getPendingCount:(NSUInteger *)outCount;
 /// 上次成功推送同步时间，未成功过返回 nil。
 - (NSDate *)lastSyncAt;
 /// 上次成功从云端拉取的时间，未成功拉取过返回 nil。
