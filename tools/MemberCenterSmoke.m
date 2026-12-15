@@ -2535,23 +2535,27 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     NSDictionary *recentGrantWarn = [WXSalesOrderDraft freightWarningForBalance:1234 lastPurchase:older lastGrant:recent now:now];
     [self check:!recentPurchaseWarn && !recentGrantWarn message:@"Stage A freight warning did not take MAX(lastPurchase, lastGrant)"];
 
-    // Verify P1-08 distinct 45-group long order auto-paginates safely within <= 7500px per page
+    // Verify P1-08 max-size valid 20-group long order auto-paginates safely within <= 7500px per page
     NSMutableArray *manyDistinct = [NSMutableArray array];
-    for (NSUInteger idx = 1; idx <= 45; idx++) {
-        NSString *pName = [NSString stringWithFormat:@"超长多款测试精梳提花窗帘布料编号%02lu", (unsigned long)idx];
-        NSDictionary *item = [WXOrderEngine buildFabricNamed:pName height:@"2.8" color:@"01#米白"
-            lengths:@"38+42.5+25+19.5+31.2+28.8+40+35.5" price:@"28.50" error:nil];
+    NSString *longSegs = @"38.5+42.5+25.5+19.5+31.2+28.8+40+35.5+38.5+42.5+25.5+19.5+31.2+28.8+40+35.5+"
+                         @"38.5+42.5+25.5+19.5+31.2+28.8+40+35.5+38.5+42.5+25.5+19.5+31.2+28.8+40+35.5";
+    for (NSUInteger idx = 1; idx <= 20; idx++) {
+        NSString *pName = [NSString stringWithFormat:@"超长多款分页测试高精密雪尼尔提花加厚遮光窗帘主布环保高温定型专供面料样本展示专款极长品名检验编号%02lu", (unsigned long)idx];
+        NSString *pColor = [NSString stringWithFormat:@"%02lu#极地暖米白高克重加厚遮光定制专色批次甲级质检认证核对说明标注字段校验附加备注扩展超长展示色号%02lu", (unsigned long)idx, (unsigned long)idx];
+        NSDictionary *item = [WXOrderEngine buildFabricNamed:pName height:@"2.8" color:pColor
+            lengths:longSegs price:@"28.50" error:nil];
         if (item) [manyDistinct addObject:item];
     }
     NSDictionary *hugeOrder = [WXOrderCoordinator createOrderForCustomer:customer name:@"超长分页测试" items:manyDistinct
-        freight:@"" points:nil remark:@"" previewOnly:YES error:nil];
-    WXSalesSlipRenderResult *pagedRes = [WXSalesSlipRenderer renderSyncForOrder:hugeOrder customerName:@"超长分页测试"
-        customerLevel:nil params:[WXSalesSlipTemplates renderParameters:base template:[WXSalesSlipTemplates builtIns][1] hidePrices:NO]];
-    BOOL pagesValid = pagedRes.image && pagedRes.pages.count >= 2 && !pagedRes.clipOverflowCount;
+        freight:@"" points:nil remark:@"超长分页压测备注：本单包含二十款独立品名与三十二匹细码用于验证超长销货单自动安全分页机制，确认每页高度均严格控制在七千五百像素以内且无任何裁剪溢出或信息丢失，方便客户与仓库逐页核对签收无误后安排发货。"
+        previewOnly:YES error:nil];
+    WXSalesSlipRenderResult *pagedRes = hugeOrder ? [WXSalesSlipRenderer renderSyncForOrder:hugeOrder customerName:@"超长分页测试"
+        customerLevel:nil params:[WXSalesSlipTemplates renderParameters:base template:[WXSalesSlipTemplates builtIns][2] hidePrices:NO]] : nil;
+    BOOL pagesValid = hugeOrder && pagedRes.image && pagedRes.pages.count >= 2 && !pagedRes.clipOverflowCount;
     for (UIImage *pg in pagedRes.pages ?: @[]) {
         pagesValid &= CGImageGetHeight(pg.CGImage) <= 7500;
     }
-    [self check:pagesValid message:@"Stage A 45-group super-long order failed safe pagination"];
+    [self check:pagesValid message:@"Stage A 20-group super-long order failed safe pagination"];
 
     // Verify P1-09 product import preview stats (added/existing/conflict/overflow) and 40-height guard
     NSMutableArray *over40 = [NSMutableArray array];

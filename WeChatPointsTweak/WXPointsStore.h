@@ -78,7 +78,7 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 - (NSArray<WXPointsRecord *> *)recordsForWxid:(NSString *)wxid limit:(NSUInteger)limit;
 
 /// 客户全部有效采购记录的最新时间（覆盖全部内存流水及已归档历史流水，不受 500 条截取限制）
-- (nullable NSDate *)latestEffectivePurchaseDateForWxid:(NSString *)wxid;
+- (NSDate *)latestEffectivePurchaseDateForWxid:(NSString *)wxid;
 
 /// 给客户设置备注名
 - (void)setAlias:(NSString *)alias forWxid:(NSString *)wxid;
