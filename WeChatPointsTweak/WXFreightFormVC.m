@@ -78,6 +78,7 @@
     self.amount.keyboardType = UIKeyboardTypeDecimalPad;
     self.amount.font = WXUIMonospacedFont(24.0, UIFontWeightBold);
     self.amount.placeholder = @"0.00";
+    self.amount.text = self.initialAmount;
     self.amount.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
     [self.amount addTarget:self action:@selector(updatePreview) forControlEvents:UIControlEventEditingChanged];
 
@@ -93,6 +94,7 @@
 
     self.note = [self fieldWithLabel:@"操作备注"];
     self.note.placeholder = @"选填";
+    self.note.text = self.initialNote;
     NSMutableArray *fieldItems = [NSMutableArray arrayWithObjects:
         [WXMemberUI formInputFieldContainerWithTitle:(self.batchCount ? @"每位客户金额（元）" : @"操作金额（元）")
                                             required:YES field:self.amount],

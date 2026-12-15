@@ -2,6 +2,7 @@
 #import "WXOrderEngine.h"
 #import "WXPointsStore.h"
 #import "WXAppLock.h"
+#import "WXSalesSlipTemplates.h"
 
 NSString * const WXOrderParamsPreference = @"WXP_OrderParamsV1";
 
@@ -89,7 +90,12 @@ static BOOL WXOrderAmount(id value) {
         if (![items isKindOfClass:NSArray.class] || items.count < 1 || items.count > 20) return NO;
         for (NSDictionary *item in items) {
             if (!WXOrderKeys(item, @[@"item_id",@"product_id",@"product_name",@"spec",@"lengths",@"piece_count",
-                @"quantity",@"unit",@"unit_price",@"subtotal",@"source"]) ||
+                @"quantity",@"unit",@"unit_price",@"subtotal",@"source",@"height",@"color",@"raw_segments"]) ||
+                (item[@"height"] && (!WXOrderText(item[@"height"],8) ||
+                    ![[WXOrderEngine normalizedHeight:item[@"height"]] isEqual:item[@"height"]])) ||
+                (item[@"color"] && !WXOrderText(item[@"color"],64)) ||
+                (item[@"raw_segments"] && (!WXOrderText(item[@"raw_segments"],320) ||
+                    ![[WXOrderEngine parseYardageInput:item[@"raw_segments"]].segments isEqual:item[@"lengths"]])) ||
                 !WXOrderText(item[@"item_id"], 80) || !WXOrderText(item[@"product_id"], 80) ||
                 !WXOrderText(item[@"product_name"], 64) || !WXOrderText(item[@"spec"], 64) ||
                 !WXOrderAmount(item[@"unit_price"]) || ![item[@"unit"] isEqual:@"米"] ||
@@ -117,9 +123,25 @@ static BOOL WXOrderAmount(id value) {
     }
     for (NSString *name in catalog) {
         NSDictionary *product = catalog[name];
-        if (!WXOrderText(name,64) || !WXOrderKeys(product,@[@"name",@"price",@"disabled"]) ||
+        if (!WXOrderText(name,64) || !WXOrderKeys(product,@[@"name",@"price",@"disabled",@"brandName",@"category",
+            @"versionFee",@"heightPrices",@"params",@"sellingPoints",@"suppliers"]) ||
             ![product[@"name"] isEqual:name] || !WXOrderAmount(product[@"price"]) ||
             !WXOrderNumber(product[@"disabled"],0,1)) return NO;
+        for (NSString *field in @[@"brandName",@"category",@"sellingPoints"])
+            if (product[field] && !WXOrderText(product[field],256)) return NO;
+        if (product[@"category"] && ![@[@"正品布",@"正品纱"] containsObject:product[@"category"]]) return NO;
+        if (product[@"versionFee"] && !WXOrderAmount(product[@"versionFee"])) return NO;
+        NSDictionary *prices = product[@"heightPrices"], *params = product[@"params"];
+        NSArray *suppliers = product[@"suppliers"];
+        if ((prices && ![prices isKindOfClass:NSDictionary.class]) ||
+            (params && ![params isKindOfClass:NSDictionary.class]) ||
+            (suppliers && ![suppliers isKindOfClass:NSArray.class]) ||
+            prices.count > 40 || params.count > 40 || suppliers.count > 40) return NO;
+        for (NSString *height in prices)
+            if (!WXOrderText(height,8) || !height.length || ![[WXOrderEngine normalizedHeight:height] isEqual:height] ||
+                !WXOrderAmount(prices[height])) return NO;
+        for (NSString *key in params) if (!WXOrderText(key,64) || !WXOrderText(params[key],256)) return NO;
+        for (id supplier in suppliers) if (!WXOrderText(supplier,128)) return NO;
     }
     return YES;
 }
@@ -157,19 +179,23 @@ static BOOL WXOrderAmount(id value) {
 + (NSDictionary *)defaultParameters {
     return @{@"company_name":@"", @"stamp_text":@"业务专用章", @"stamp_color":@"red",
         @"footer_notice":@"本单仅作销货明细核对，实际长度以裁剪码单为准；回复确认后即安排发货并计入会员积分。",
-        @"show_unit_price":@YES, @"show_shipping_subsidy":@YES, @"show_points":@YES, @"show_rmb_uppercase":@YES};
+        @"show_unit_price":@YES, @"show_shipping_subsidy":@YES, @"show_points":@YES, @"show_rmb_uppercase":@YES,
+        @"custom_templates":@[], @"default_template":@"erp"};
 }
 
 + (NSDictionary *)parameterSchema {
     return @{@"company_name":NSString.class, @"stamp_text":NSString.class, @"stamp_color":NSString.class,
         @"footer_notice":NSString.class, @"show_unit_price":NSNumber.class,
-        @"show_shipping_subsidy":NSNumber.class, @"show_points":NSNumber.class, @"show_rmb_uppercase":NSNumber.class};
+        @"show_shipping_subsidy":NSNumber.class, @"show_points":NSNumber.class, @"show_rmb_uppercase":NSNumber.class,
+        @"custom_templates":@[NSString.class], @"default_template":NSString.class};
 }
 
 + (BOOL)validParameters:(id)value {
     if (!WXOrderKeys(value, [self parameterSchema].allKeys)) return NO;
     NSDictionary *params = value;
+    if (![WXSalesSlipTemplates validLibrary:params[@"custom_templates"] defaultID:params[@"default_template"]]) return NO;
     for (NSString *key in params) {
+        if ([key isEqual:@"custom_templates"] || [key isEqual:@"default_template"]) continue;
         if ([key hasPrefix:@"show_"]) {
             if (!WXOrderNumber(params[key],0,1)) return NO;
         } else if (!WXOrderText(params[key], [key isEqual:@"footer_notice"] ? 84 : 32)) return NO;
@@ -213,8 +239,70 @@ static BOOL WXOrderAmount(id value) {
     NSMutableDictionary *catalog = state[@"catalog"];
     for (NSDictionary *item in items) {
         NSString *name = item[@"product_name"];
-        if (!catalog[name]) catalog[name] = @{@"name":name,@"price":item[@"unit_price"],@"disabled":@NO};
+        NSMutableDictionary *product = [catalog[name] mutableCopy] ?:
+            [@{@"name":name,@"price":item[@"unit_price"],@"disabled":@NO} mutableCopy];
+        NSString *height = item[@"height"];
+        if (height.length) {
+            NSMutableDictionary *prices = [product[@"heightPrices"] mutableCopy] ?: [NSMutableDictionary dictionary];
+            if (!prices[height] && prices.count < 40) prices[height] = item[@"unit_price"];
+            product[@"heightPrices"] = prices;
+        }
+        catalog[name] = product;
     }
+}
+
++ (NSArray<NSDictionary *> *)variantsMatching:(NSString *)query {
+    NSMutableArray *variants = [NSMutableArray array];
+    for (NSDictionary *product in [self productsIncludingDisabled:NO]) {
+        NSString *name = product[@"name"];
+        if (query.length && [name rangeOfString:query options:NSCaseInsensitiveSearch|NSWidthInsensitiveSearch].location == NSNotFound) continue;
+        NSDictionary *prices = product[@"heightPrices"];
+        if (!prices.count) [variants addObject:@{@"name":name, @"height":@"", @"price":product[@"price"]}];
+        else for (NSString *height in [prices.allKeys sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
+            [variants addObject:@{@"name":name, @"height":height, @"price":prices[height]}];
+        }
+    }
+    return variants;
+}
+
++ (NSArray<NSDictionary *> *)parseProductImport:(NSString *)text error:(NSError **)error {
+    NSMutableArray *products = [NSMutableArray array];
+    NSUInteger lineNumber = 0;
+    for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        lineNumber++;
+        NSArray *tokens = [[line componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
+            filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+        if (!tokens.count) continue;
+        if (tokens.count >= 3 && products.count < 200) {
+            NSUInteger end = tokens.count;
+            NSString *name = [[tokens subarrayWithRange:NSMakeRange(0,end - 2)] componentsJoinedByString:@" "];
+            NSString *height = [WXOrderEngine normalizedHeight:tokens[end - 2]];
+            NSString *price = tokens[end - 1];
+            if (name.length <= 64 && height.length && WXOrderAmount(price) &&
+                [[WXOrderEngine decimalFromString:price] compare:[WXOrderEngine decimalFromString:@"999999.99"]] != NSOrderedDescending) {
+                [products addObject:@{@"product_name":name, @"height":height,
+                    @"unit_price":[WXOrderEngine format2DP:[WXOrderEngine decimalFromString:price]]}];
+                continue;
+            }
+        }
+        if (error) *error = WXOrderFailure([NSString stringWithFormat:@"第 %lu 行无效。请输入品名、门幅、单价，每次最多 200 行。",(unsigned long)lineNumber]);
+        return nil;
+    }
+    if (products.count) return products;
+    if (error) *error = WXOrderFailure(@"请粘贴至少一行商品。");
+    return nil;
+}
+
++ (BOOL)importProducts:(NSArray<NSDictionary *> *)products error:(NSError **)error {
+    if (!WXAppLock.shared.orderActionAuthorized) {
+        if (error) *error = WXOrderFailure(@"请先验证管理密码。");
+        return NO;
+    }
+    return [WXPointsStore.sharedStore commitOrderForCustomer:nil mutation:^NSDictionary *(NSMutableDictionary *state,
+        NSString *customer, NSInteger balance, NSError **failure) {
+        [self rememberProducts:products inState:state];
+        return @{};
+    } error:error];
 }
 
 + (BOOL)updateProduct:(NSString *)name price:(NSString *)price disabled:(BOOL)disabled error:(NSError **)error {
@@ -232,8 +320,10 @@ static BOOL WXOrderAmount(id value) {
             *failure = WXOrderFailure(@"产品已变更，请刷新常用库。");
             return nil;
         }
-        state[@"catalog"][name] = @{@"name":name,@"price":[WXOrderEngine format2DP:[WXOrderEngine decimalFromString:price]],
-            @"disabled":@(disabled)};
+        NSMutableDictionary *product = [state[@"catalog"][name] mutableCopy];
+        product[@"price"] = [WXOrderEngine format2DP:[WXOrderEngine decimalFromString:price]];
+        product[@"disabled"] = @(disabled);
+        state[@"catalog"][name] = product;
         return @{};
     } error:error];
 }

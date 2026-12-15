@@ -4,6 +4,7 @@
 #import "WXOrderEngine.h"
 #import "WXOrderStore.h"
 #import "WXSalesSlipRenderer.h"
+#import "WXSalesSlipTemplates.h"
 #import "WXPointsStore.h"
 #import "WXMemberUI.h"
 #import "WXAppLock.h"
@@ -83,9 +84,31 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 @property (nonatomic, copy) NSArray<NSDictionary *> *entries;
 @property (nonatomic) BOOL catalogMode;
 @property (nonatomic, copy) void (^selectProduct)(NSDictionary *);
-@property (nonatomic, copy) NSString *(^activeChat)(void);
+@property (nonatomic, copy) NSString *lockedChat;
+@property (nonatomic, copy) void (^revise)(NSDictionary *);
+- (void)showPendingActions:(NSDictionary *)order;
+- (void)showImportProducts;
 @property (nonatomic, copy) void (^notice)(NSString *);
 @property (nonatomic, copy) void (^changed)(void);
+@end
+
+@interface WXOrderTemplateLibraryVC : UITableViewController
+@end
+
+@interface WXOrderPreviewVC : WXOrderFormVC
+@property (nonatomic, copy) NSDictionary *order;
+@property (nonatomic, copy) NSDictionary *replacing;
+@property (nonatomic, copy) void (^saved)(void);
+@property (nonatomic) BOOL allowsSave;
+@property (nonatomic, copy) NSDictionary *base;
+@property (nonatomic, copy) NSDictionary *design;
+@property (nonatomic, strong) UISwitch *hidePrices;
+@property (nonatomic, strong) UIImageView *slip;
+@property (nonatomic, strong) UILabel *renderStatus;
+@property (nonatomic, strong) UIButton *primary;
+@property (nonatomic, strong) NSLayoutConstraint *aspect;
+@property (nonatomic, strong) NSData *png;
+@property (nonatomic) NSUInteger renderGeneration;
 @end
 
 @interface WXOrderParamsVC : WXOrderFormVC
@@ -161,6 +184,9 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     }
     self.switches = switches;
     __weak typeof(self) weakSelf = self;
+    [self.stack addArrangedSubview:WXOrderAction(@"订单模板库", NO, ^{
+        [weakSelf.navigationController pushViewController:[[WXOrderTemplateLibraryVC alloc] initWithStyle:UITableViewStyleInsetGrouped] animated:YES];
+    })];
     [self.stack addArrangedSubview:WXOrderAction(@"保存参数", YES, ^{ [weakSelf save]; })];
 }
 
@@ -169,7 +195,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     if (WXSettings.shared.testMode) { [WXOrderSheetVCs showError:@"测试模式不会写入订单参数。" from:self]; return; }
     [WXAppLock.shared verifyOrderAction:^(BOOL authorized) {
         if (!authorized) return;
-        NSMutableDictionary *params = [NSMutableDictionary dictionary];
+        NSMutableDictionary *params = [[WXOrderStore parameters] mutableCopy];
         for (NSString *key in self.fields) params[key] = self.fields[key].text ?: @"";
         for (NSString *key in self.switches) params[key] = [key isEqual:@"stamp_color"] ?
             (self.switches[key].on ? @"wechat_green" : @"red") : @(self.switches[key].on);
@@ -187,6 +213,10 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     [super viewDidLoad];
     self.tableView.accessibilityIdentifier = @"sales-order-list";
     self.tableView.rowHeight = UITableViewAutomaticDimension;
+    if (self.catalogMode && !self.selectProduct) {
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"批量导入"
+            style:UIBarButtonItemStylePlain target:self action:@selector(showImportProducts)];
+    }
     if (self.navigationController.viewControllers.firstObject == self && self.navigationController.presentingViewController) {
         self.navigationItem.rightBarButtonItem = WXOrderCloseItem(self,@selector(close));
     }
@@ -199,8 +229,8 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 }
 
 - (void)reload {
-    self.entries = self.catalogMode ? [WXOrderStore productsIncludingDisabled:self.selectProduct == nil] :
-        [WXOrderStore ordersForCustomer:self.customer status:self.status];
+    self.entries = self.catalogMode ? (self.selectProduct ? [WXOrderStore variantsMatching:@""] :
+        [WXOrderStore productsIncludingDisabled:YES]) : [WXOrderStore ordersForCustomer:self.customer status:self.status];
     [self.tableView reloadData];
 }
 
@@ -222,13 +252,15 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     NSDictionary *entry = self.entries[path.row];
     if (self.catalogMode) {
         cell.textLabel.text = entry[@"name"];
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"¥%@/米%@", entry[@"price"], [entry[@"disabled"] boolValue] ? @" · 已停用" : @""];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@%@/米%@",[entry[@"height"] length] ?
+            [NSString stringWithFormat:@"%@米 · ",entry[@"height"]] : @"",
+            [WXOrderEngine yuan:entry[@"price"]], [entry[@"disabled"] boolValue] ? @" · 已停用" : @""];
     } else {
         NSDictionary *status = @{@"pending":@"待确认",@"confirmed":@"已成单",@"returned":@"已退货"};
         NSDictionary *first = [entry[@"items_json"] firstObject];
         cell.textLabel.text = first[@"product_name"];
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@米 · ¥%@\n%@",
-            status[entry[@"status"]], entry[@"total_meterage"], entry[@"payable_amount"], entry[@"order_id"]];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@米 · %@\n%@",
+            status[entry[@"status"]], entry[@"total_meterage"], [WXOrderEngine yuan:entry[@"payable_amount"]], entry[@"order_id"]];
     }
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
@@ -243,12 +275,63 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     } else if (self.catalogMode) {
         [self editProduct:entry];
     } else if ([self.status isEqual:@"pending"]) {
-        [self confirm:entry];
+        [self showPendingActions:entry];
     } else if ([self.status isEqual:@"confirmed"]) {
         [self beginReturn:entry];
     } else {
         [self showActions:entry];
     }
+}
+
+- (void)showPendingActions:(NSDictionary *)order {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"待确认订单" message:order[@"order_id"]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"确认成单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [alert dismissViewControllerAnimated:YES completion:^{ [self confirm:order]; }];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"修改重出" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self dismissViewControllerAnimated:YES completion:^{ if (self.revise) self.revise(order); }];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)showImportProducts {
+    WXOrderFormVC *form = [WXOrderFormVC new];
+    form.title = @"批量导入常用产品";
+    [form loadViewIfNeeded];
+    UITextView *input = [UITextView new];
+    input.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    input.textColor = UIColor.labelColor;
+    input.backgroundColor = WXUISecondarySurface();
+    [input.heightAnchor constraintGreaterThanOrEqualToConstant:135].active = YES;
+    [form.stack addArrangedSubview:WXOrderParagraph(@"每行输入 品名 高度 单价。已有门幅价格保留。")];
+    [form.stack addArrangedSubview:input];
+    __weak WXOrderFormVC *page = form;
+    __weak typeof(self) weakSelf = self;
+    [form.stack addArrangedSubview:WXOrderAction(@"核对导入预览",YES,^{
+        [input resignFirstResponder];
+        NSError *error = nil;
+        NSArray *items = [WXOrderStore parseProductImport:input.text error:&error];
+        if (!items) { [WXOrderSheetVCs showError:error.localizedDescription from:page]; return; }
+        WXOrderFormVC *preview = [WXOrderFormVC new];
+        preview.title = @"核对产品导入";
+        [preview loadViewIfNeeded];
+        for (NSDictionary *item in items) [preview.stack addArrangedSubview:WXOrderParagraph([NSString stringWithFormat:@"%@ · %@米 · %@/米",
+            item[@"product_name"],item[@"height"],[WXOrderEngine yuan:item[@"unit_price"]]])];
+        __weak WXOrderFormVC *weakPreview = preview;
+        [preview.stack addArrangedSubview:WXOrderAction(@"确认入库",YES,^{
+            [WXAppLock.shared verifyOrderAction:^(BOOL allowed) {
+                if (!allowed || WXSettings.shared.testMode) return;
+                NSError *failure = nil;
+                if ([WXOrderStore importProducts:items error:&failure]) {
+                    [weakSelf.navigationController popToViewController:weakSelf animated:YES];
+                    [weakSelf reload];
+                } else [WXOrderSheetVCs showError:failure.localizedDescription from:weakPreview];
+            }];
+        })];
+        [page.navigationController pushViewController:preview animated:YES];
+    })];
+    [self.navigationController pushViewController:form animated:YES];
 }
 
 - (void)editProduct:(NSDictionary *)product {
@@ -289,7 +372,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 }
 
 - (void)confirm:(NSDictionary *)order {
-    if (!self.activeChat || !self.activeChat().length) {
+    if (![WXOrderCoordinator customer:order[@"wxid"] matchesLockedChat:self.lockedChat]) {
         [WXOrderSheetVCs showError:@"当前聊天与订单客户不匹配。" from:self];
         return;
     }
@@ -299,6 +382,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     [form.stack addArrangedSubview:WXOrderParagraph([WXOrderEngine confirmationTextForOrder:order
         customerName:order[@"customer_name"] params:[WXOrderStore parameters]])];
     UISwitch *acknowledge = [UISwitch new], *notify = [UISwitch new];
+    notify.on = WXSettings.shared.autoFillNotice;
     [form.stack addArrangedSubview:WXOrderToggle(@"已看到客户回复确认", acknowledge)];
     UITextField *reply = [WXMemberUI styledTextFieldWithPlaceholder:@"客户回复原话摘要（必填）"];
     [reply.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
@@ -310,7 +394,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     [form.stack addArrangedSubview:WXOrderAction(@"确认成单", YES, ^{
         if (committed) return;
         WXOrderListVC *list = weakSelf;
-        NSString *active = list.activeChat ? list.activeChat() : nil;
+        NSString *active = list.lockedChat;
         NSError *error = nil;
         NSDictionary *result = [WXOrderCoordinator confirmOrder:order currentChat:active ?: @"" acknowledged:acknowledge.on
             reply:reply.text error:&error];
@@ -318,7 +402,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
         committed = YES;
         [list dismissViewControllerAnimated:YES completion:^{
             if (list.changed) list.changed();
-            if (notify.on && list.notice && list.activeChat && list.activeChat().length) {
+            if (notify.on && list.notice && list.lockedChat.length) {
                 NSString *notice = [NSString stringWithFormat:@"订单已确认，采购 %@ 米，本单计入 %@ 分。",
                     result[@"total_meterage"], result[@"points_awarded"]];
                 list.notice(notice);
@@ -362,6 +446,14 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     [alert addAction:[UIAlertAction actionWithTitle:@"查看或补发确认单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         dispatch_async(dispatch_get_main_queue(), ^{ [WXOrderSheetVCs presentSlip:order from:self]; });
     }]];
+    if ([order[@"status"] isEqual:@"pending"]) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"修改重出" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [alert dismissViewControllerAnimated:YES completion:^{
+                [NSNotificationCenter.defaultCenter postNotificationName:@"WXOpenQuickDrawerForWxidNotification" object:self
+                    userInfo:@{@"wxid":order[@"wxid"],@"pendingOrder":order}];
+            }];
+        }]];
+    }
     if ([order[@"status"] isEqual:@"confirmed"]) {
         [alert addAction:[UIAlertAction actionWithTitle:@"已成单改单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             dispatch_async(dispatch_get_main_queue(), ^{ [self startEdit:order]; });
@@ -382,6 +474,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
         WXOrderTabView *editor = [[WXOrderTabView alloc] initWithHost:form customer:order[@"wxid"] name:order[@"customer_name"]];
         [editor editExistingOrder:order];
         [form.stack addArrangedSubview:editor];
+        [form.stack addArrangedSubview:editor.footerView];
         [self.navigationController pushViewController:form animated:YES];
     }];
 }
@@ -398,48 +491,15 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 }
 
 + (void)presentSlip:(NSDictionary *)order from:(UIViewController *)host {
-    WXOrderFormVC *form = [WXOrderFormVC new];
-    form.title = @"销货确认单";
-    form.navigationItem.rightBarButtonItem = WXOrderCloseItem(form,@selector(close));
-    [form loadViewIfNeeded];
-    NSDictionary *params = [WXOrderStore parameters];
-    NSString *customer = order[@"customer_name"] ?: @"";
-    NSString *plain = [WXOrderEngine confirmationTextForOrder:order customerName:customer params:params];
-    [form.stack addArrangedSubview:WXOrderAction(@"复制客户核对文字", NO, ^{ UIPasteboard.generalPasteboard.string = plain; })];
-    [form.stack addArrangedSubview:WXOrderAction(@"复制仓库细码清单", NO, ^{
-        NSString *text = [WXOrderEngine warehouseChecklistForOrders:@[order] dayText:@"" shippedCount:0
-            customerNameMap:@{order[@"wxid"]:customer} params:params copiedAt:NSDate.date];
-        UIPasteboard.generalPasteboard.string = text;
-    })];
-    UILabel *status = WXOrderParagraph(@"正在生成高清确认单…");
-    [form.stack addArrangedSubview:status];
-    WXOrderPresent(host, form);
-    __weak WXOrderFormVC *weakForm = form;
-    [WXSalesSlipRenderer renderAsyncForOrder:order customerName:customer customerLevel:@"" params:params
-        completion:^(WXSalesSlipRenderResult *result) {
-        WXOrderFormVC *page = weakForm;
-        if (!page.view.window) return;
-        if (!result.image || result.clipOverflowCount) {
-            status.text = @"当前单据无法完整生成图片，可复制上方核对文字。";
-            [page.stack addArrangedSubview:WXOrderParagraph(plain)];
-            return;
-        }
-        [status removeFromSuperview];
-        UIImageView *image = [[UIImageView alloc] initWithImage:result.image];
-        image.contentMode = UIViewContentModeScaleAspectFit;
-        image.isAccessibilityElement = YES;
-        image.accessibilityLabel = @"销货确认单图片";
-        [image.heightAnchor constraintEqualToAnchor:image.widthAnchor multiplier:(CGFloat)result.pixelHeight / result.pixelWidth].active = YES;
-        NSData *png = result.pngData;
-        if (png) [page.stack addArrangedSubview:WXOrderAction(@"复制高清 PNG", YES, ^{
-            [UIPasteboard.generalPasteboard setData:png forPasteboardType:@"public.png"];
-        })];
-        [page.stack addArrangedSubview:image];
-        UILabel *text = WXOrderParagraph(plain);
-        text.hidden = YES;
-        [page.stack addArrangedSubview:WXOrderAction(@"切换图片 / 文字",NO, ^{ image.hidden = !image.hidden; text.hidden = !image.hidden; })];
-        [page.stack addArrangedSubview:text];
-    }];
+    WXOrderPreviewVC *preview = [WXOrderPreviewVC new];
+    preview.order = order;
+    WXOrderPresent(host,preview);
+}
+
++ (void)presentDraftPreview:(NSDictionary *)draft from:(UIViewController *)host replacing:(NSDictionary *)pending saved:(void (^)(void))saved {
+    WXOrderPreviewVC *preview = [WXOrderPreviewVC new];
+    preview.order = draft; preview.replacing = pending; preview.saved = saved; preview.allowsSave = YES;
+    WXOrderPresent(host,preview);
 }
 
 + (WXOrderListVC *)list:(NSString *)title customer:(NSString *)customer status:(NSString *)status {
@@ -449,10 +509,10 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     list.status = status;
     return list;
 }
-+ (void)presentPendingForCustomer:(NSString *)customer from:(UIViewController *)host activeChat:(NSString *(^)(void))activeChat
-    notice:(void (^)(NSString *))notice changed:(void (^)(void))changed {
++ (void)presentPendingForCustomer:(NSString *)customer from:(UIViewController *)host lockedChat:(NSString *)chat
+    notice:(void (^)(NSString *))notice changed:(void (^)(void))changed revise:(void (^)(NSDictionary *))revise {
     WXOrderListVC *list = [self list:@"待确认订单" customer:customer status:@"pending"];
-    list.activeChat = activeChat; list.notice = notice; list.changed = changed;
+    list.lockedChat = chat; list.notice = notice; list.changed = changed; list.revise = revise;
     list.navigationItem.rightBarButtonItem = WXOrderCloseItem(list,@selector(close));
     WXOrderPresent(host,list);
 }
@@ -477,4 +537,217 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     WXOrderPresent(host,list);
 }
 + (UIViewController *)parameters { return [WXOrderParamsVC new]; }
+@end
+
+@implementation WXOrderPreviewVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"销货确认单";
+    self.navigationItem.rightBarButtonItem = WXOrderCloseItem(self,@selector(close));
+    self.base = [WXOrderStore parameters];
+    self.design = [WXSalesSlipTemplates activeWithParameters:self.base];
+    UIScrollView *selector = [UIScrollView new];
+    selector.showsHorizontalScrollIndicator = NO;
+    UIStackView *templates = WXUIStack(@[], UILayoutConstraintAxisHorizontal, 8);
+    templates.translatesAutoresizingMaskIntoConstraints = NO;
+    [selector addSubview:templates];
+    [NSLayoutConstraint activateConstraints:@[
+        [selector.heightAnchor constraintEqualToConstant:48],
+        [templates.leadingAnchor constraintEqualToAnchor:selector.contentLayoutGuide.leadingAnchor],
+        [templates.trailingAnchor constraintEqualToAnchor:selector.contentLayoutGuide.trailingAnchor],
+        [templates.topAnchor constraintEqualToAnchor:selector.contentLayoutGuide.topAnchor],
+        [templates.bottomAnchor constraintEqualToAnchor:selector.contentLayoutGuide.bottomAnchor],
+        [templates.heightAnchor constraintEqualToAnchor:selector.frameLayoutGuide.heightAnchor]]];
+    __weak typeof(self) weakSelf = self;
+    for (NSDictionary *design in [WXSalesSlipTemplates allWithParameters:self.base]) {
+        UIButton *select = WXOrderAction(design[@"name"],NO,^{ weakSelf.design = design; [weakSelf render]; });
+        [templates addArrangedSubview:select];
+    }
+    [self.stack addArrangedSubview:selector];
+    self.hidePrices = [UISwitch new];
+    self.hidePrices.on = ![self.base[@"show_unit_price"] boolValue];
+    [self.hidePrices addTarget:self action:@selector(render) forControlEvents:UIControlEventValueChanged];
+    [self.stack addArrangedSubview:WXOrderToggle(@"隐藏价格",self.hidePrices)];
+    self.renderStatus = WXOrderParagraph(@"");
+    [self.stack addArrangedSubview:self.renderStatus];
+    self.slip = [UIImageView new];
+    self.slip.contentMode = UIViewContentModeScaleAspectFit;
+    self.slip.isAccessibilityElement = YES;
+    self.slip.accessibilityLabel = @"销货确认单图片";
+    [self.stack addArrangedSubview:self.slip];
+    self.primary = WXOrderAction(self.allowsSave ? @"确定生成（待确认）" : @"复制确认单图片",YES,^{ [weakSelf finish]; });
+    [self.stack addArrangedSubview:self.primary];
+    [self.stack addArrangedSubview:WXOrderAction(@"复制核对文字",NO,^{
+        WXOrderPreviewVC *page = weakSelf;
+        NSDictionary *params = [page selectedParameters];
+        UIPasteboard.generalPasteboard.string = [WXOrderEngine confirmationTextForOrder:page.order
+            customerName:page.order[@"customer_name"] ?: @"" params:params];
+    })];
+    [self.stack addArrangedSubview:WXOrderAction(@"复制仓库细码清单",NO,^{
+        WXOrderPreviewVC *page = weakSelf;
+        NSString *customer = page.order[@"customer_name"] ?: @"";
+        UIPasteboard.generalPasteboard.string = [WXOrderEngine warehouseChecklistForOrders:@[page.order]
+            dayText:@"" shippedCount:0 customerNameMap:@{page.order[@"wxid"]:customer}
+            params:[page selectedParameters] copiedAt:NSDate.date];
+    })];
+    [self render];
+}
+- (NSDictionary *)selectedParameters {
+    NSMutableDictionary *params = [self.base mutableCopy];
+    params[@"show_unit_price"] = @YES;
+    return [WXSalesSlipTemplates renderParameters:params template:self.design hidePrices:self.hidePrices.on];
+}
+- (void)render {
+    NSUInteger generation = ++self.renderGeneration;
+    self.primary.enabled = NO;
+    self.png = nil;
+    self.slip.hidden = YES;
+    self.aspect.active = NO;
+    self.renderStatus.text = [NSString stringWithFormat:@"%@ · 正在生成确认单…",self.design[@"name"]];
+    __weak typeof(self) weakSelf = self;
+    [WXSalesSlipRenderer renderAsyncForOrder:self.order customerName:self.order[@"customer_name"] ?: @""
+        customerLevel:nil params:[self selectedParameters] completion:^(WXSalesSlipRenderResult *result) {
+        WXOrderPreviewVC *page = weakSelf;
+        if (!page || generation != page.renderGeneration) return;
+        if (!result.image || !result.pngData) {
+            page.renderStatus.text = @"当前单据过长或无法完整生成；可复制核对文字。";
+            return;
+        }
+        page.renderStatus.text = page.design[@"name"];
+        page.slip.image = result.image;
+        page.slip.hidden = NO;
+        page.aspect = [page.slip.heightAnchor constraintEqualToAnchor:page.slip.widthAnchor
+            multiplier:(CGFloat)result.pixelHeight/result.pixelWidth];
+        page.aspect.active = YES;
+        page.png = result.pngData;
+        page.primary.enabled = YES;
+    }];
+}
+- (void)finish {
+    if (!self.png || !self.primary.enabled) return;
+    if (self.allowsSave) {
+        NSError *error = nil;
+        if (![WXOrderCoordinator savePendingPreview:self.order replacing:self.replacing error:&error]) {
+            [WXOrderSheetVCs showError:error.localizedDescription from:self]; return;
+        }
+        self.primary.enabled = NO;
+    }
+    [UIPasteboard.generalPasteboard setData:self.png forPasteboardType:@"public.png"];
+    if (self.allowsSave) {
+        if (self.saved) self.saved();
+        [self dismissViewControllerAnimated:YES completion:nil];
+    }
+    [WXMemberUI showToast:self.allowsSave && !WXSettings.shared.testMode ? @"已生成待确认单并复制图片" : @"已复制确认单图片"];
+}
+@end
+
+@implementation WXOrderTemplateLibraryVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"订单模板库";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"导入 JSON"
+        style:UIBarButtonItemStylePlain target:self action:@selector(importJSON)];
+}
+- (NSArray *)designs { return [WXSalesSlipTemplates allWithParameters:[WXOrderStore parameters]]; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return self.designs.count; }
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    NSDictionary *design = self.designs[path.row];
+    cell.textLabel.text = design[@"name"];
+    cell.detailTextLabel.text = path.row < 3 ? @"内置模板" : @"自定义模板";
+    cell.accessoryType = [design[@"id"] isEqual:[WXOrderStore parameters][@"default_template"]] ?
+        UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    NSDictionary *design = self.designs[path.row];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:design[@"name"] message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"复制模板 JSON" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        UIPasteboard.generalPasteboard.string = [WXSalesSlipTemplates JSONForTemplate:design];
+        [WXMemberUI showToast:@"模板 JSON 已复制"];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"设为默认" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [alert dismissViewControllerAnimated:YES completion:^{
+            [self change:^(NSMutableDictionary *parameters) { parameters[@"default_template"] = design[@"id"]; } done:nil];
+        }];
+    }]];
+    if (path.row >= 3) [alert addAction:[UIAlertAction actionWithTitle:@"删除自定义模板" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [alert dismissViewControllerAnimated:YES completion:^{
+            [self change:^(NSMutableDictionary *parameters) {
+                [parameters addEntriesFromDictionary:[WXSalesSlipTemplates parametersByDeletingTemplateID:design[@"id"] from:parameters]];
+            } done:nil];
+        }];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)change:(void (^)(NSMutableDictionary *parameters))change done:(void (^)(void))done {
+    [WXAppLock.shared verifyOrderAction:^(BOOL allowed) {
+        if (!allowed || WXSettings.shared.testMode) return;
+        NSMutableDictionary *params = [[WXOrderStore parameters] mutableCopy];
+        change(params);
+        NSError *error = nil;
+        if ([WXOrderStore saveParameters:params error:&error]) {
+            [self.tableView reloadData];
+            if (done) done();
+        } else [WXOrderSheetVCs showError:error.localizedDescription from:self.navigationController.topViewController];
+    }];
+}
+- (void)importJSON {
+    WXOrderFormVC *form = [WXOrderFormVC new];
+    form.title = @"导入订单模板";
+    [form loadViewIfNeeded];
+    UITextView *input = [UITextView new];
+    input.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
+    input.backgroundColor = WXUISecondarySurface();
+    [input.heightAnchor constraintGreaterThanOrEqualToConstant:180].active = YES;
+    [form.stack addArrangedSubview:WXOrderParagraph(@"粘贴订单模板 JSON。可先从内置模板复制范本。")];
+    [form.stack addArrangedSubview:input];
+    __weak typeof(self) weakSelf = self;
+    __weak WXOrderFormVC *weakForm = form;
+    [form.stack addArrangedSubview:WXOrderAction(@"校验并预览",YES,^{
+        [input resignFirstResponder];
+        NSError *error = nil;
+        NSDictionary *design = [WXSalesSlipTemplates parseJSON:input.text error:&error];
+        if (!design) { [WXOrderSheetVCs showError:error.localizedDescription from:weakForm]; return; }
+        for (NSDictionary *old in weakSelf.designs) {
+            if ([old[@"id"] isEqual:design[@"id"]]) {
+                [WXOrderSheetVCs showError:@"此模板 ID 已存在，请修改后导入。" from:weakForm]; return;
+            }
+        }
+        [weakSelf showTemplatePreview:design];
+    })];
+    [self.navigationController pushViewController:form animated:YES];
+}
+- (void)showTemplatePreview:(NSDictionary *)design {
+    WXOrderFormVC *preview = [WXOrderFormVC new];
+    preview.title = design[@"name"];
+    [preview loadViewIfNeeded];
+    NSDictionary *item = [WXOrderEngine buildFabricNamed:@"示例面料" height:@"2.8" color:@"01#" lengths:@"38+42.5+25" price:@"28" error:nil];
+    NSDictionary *demo = [WXOrderCoordinator createOrderForCustomer:@"template-demo" name:@"示例客户" items:@[item]
+        freight:@"20" points:nil remark:@"" previewOnly:YES error:nil];
+    UILabel *status = WXOrderParagraph(@"正在生成示例单据…");
+    [preview.stack addArrangedSubview:status];
+    [self.navigationController pushViewController:preview animated:YES];
+    __weak typeof(self) weakSelf = self;
+    __weak WXOrderFormVC *weakPreview = preview;
+    NSDictionary *params = [WXSalesSlipTemplates renderParameters:[WXOrderStore parameters] template:design hidePrices:NO];
+    [WXSalesSlipRenderer renderAsyncForOrder:demo customerName:@"示例客户" customerLevel:nil params:params
+        completion:^(WXSalesSlipRenderResult *result) {
+        WXOrderFormVC *page = weakPreview;
+        if (!page) return;
+        if (!result.image) { status.text = @"模板无法生成示例图。"; return; }
+        status.text = @"示例单据";
+        UIImageView *image = [[UIImageView alloc] initWithImage:result.image];
+        [image.heightAnchor constraintEqualToAnchor:image.widthAnchor multiplier:(CGFloat)result.pixelHeight/result.pixelWidth].active = YES;
+        [page.stack addArrangedSubview:image];
+        [page.stack addArrangedSubview:WXOrderAction(@"确认入库",YES,^{
+            [weakSelf change:^(NSMutableDictionary *parameters) {
+                NSArray *raw = parameters[@"custom_templates"] ?: @[];
+                parameters[@"custom_templates"] = [raw arrayByAddingObject:[WXSalesSlipTemplates JSONForTemplate:design]];
+            } done:^{ [weakSelf.navigationController popToViewController:weakSelf animated:YES]; }];
+        })];
+    }];
+}
 @end

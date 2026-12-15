@@ -31,6 +31,7 @@
 #import "WXContactHelper.h"
 #import "WXMemberCustomerVC.h"
 #import "WXOrderTabView.h"
+#import "WXOrderCoordinator.h"
 #import "WXOrderSheetVCs.h"
 #import "../Repurchase/WXRepurchaseModule.h"
 #import "../Repurchase/WXRepurchaseVC.h"
@@ -1486,8 +1487,10 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     return [fields copy];
 }
 
-@interface WXChatQuickDrawerVC : UIViewController
+@interface WXChatQuickDrawerVC : UIViewController <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *rawWxid;
+@property (nonatomic, copy) NSString *lockedChatWxid;
+@property (nonatomic, copy) NSDictionary *pendingRevision;
 @property (nonatomic, copy) NSString *resolvedWxid;
 @property (nonatomic, copy) NSString *customerName;
 @property (nonatomic, weak) UIViewController *chatPresenter;
@@ -1502,7 +1505,9 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 @property (nonatomic, strong) WXUILiquidGlassView *glassSheet;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) NSLayoutConstraint *sheetBottomConstraint;
+@property (nonatomic, strong) UIStackView *quickFooter;
 @property (nonatomic, strong) id keyboardObserver;
+@property (nonatomic, strong) id keyboardHideObserver;
 @property (nonatomic, strong) UISegmentedControl *actionSegment;   // 0 下单, 1 退货, 2 运费, 3 调积分
 @property (nonatomic, strong) UISegmentedControl *subModeSegment;  // 运费: 增加/扣除; 积分: 增加/扣除/兑换
 @property (nonatomic, strong) UILabel *inputCaptionLabel;
@@ -1524,6 +1529,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 
 - (void)dealloc {
     if (_keyboardObserver) [NSNotificationCenter.defaultCenter removeObserver:_keyboardObserver];
+    if (_keyboardHideObserver) [NSNotificationCenter.defaultCenter removeObserver:_keyboardHideObserver];
 }
 
 - (void)viewDidLoad {
@@ -1752,6 +1758,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     UIButton *btnFollow  = makeGlassPillBtn(@"跟进", @"calendar.badge.clock", @selector(openFollowUp));
     UIStackView *footerBtns = WXUIStack(@[btnProfile, btnAddr, btnLink, btnFollow], UILayoutConstraintAxisHorizontal, 7.0);
     footerBtns.distribution = UIStackViewDistributionFillEqually;
+    self.quickFooter = footerBtns;
 
     self.scrollView = [UIScrollView new];
     self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1760,13 +1767,11 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     self.scrollView.showsVerticalScrollIndicator = NO;
     self.orderTab = [[WXOrderTabView alloc] initWithHost:self customer:self.resolvedWxid name:self.customerName];
     __weak typeof(self) drawer = self;
-    self.orderTab.activeChat = ^NSString *{ return [drawer currentOrderChat]; };
-    self.orderTab.canCreate = ^BOOL{
-        return [drawer.chatPresenter isKindOfClass:WXMemberCustomerVC.class] || [drawer currentOrderChat].length > 0;
-    };
+    self.orderTab.lockedChatWxid = self.lockedChatWxid;
+    if (self.pendingRevision) [self.orderTab resumePendingOrder:self.pendingRevision];
     self.orderTab.ordersChanged = ^{ [drawer refreshOrderMetrics]; };
     self.orderTab.notice = ^(NSString *text) {
-        NSString *wxid = [drawer currentOrderChat];
+        NSString *wxid = drawer.lockedChatWxid;
         if (!wxid.length) return;
         [drawer dismissViewControllerAnimated:NO completion:^{
             WXFinishRecordNotice(wxid, nil, text, nil, @"订单到账通知", nil, 2);
@@ -1774,32 +1779,31 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     };
     self.recentReturns = WXUIAction(@"选择近期订单退货（推荐）", @"arrow.uturn.backward", NO);
     [self.recentReturns addTarget:self action:@selector(showRecentOrderReturns) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *body = WXUIStack(@[assetCard, self.orderDebtLabel, self.actionSegment, self.orderTab,
-        self.recentReturns, self.legacyForm, self.submitBtn, footerBtns],
-                                  UILayoutConstraintAxisVertical, 10.0);
+    UIStackView *fixedHeader = WXUIStack(@[assetCard,self.orderDebtLabel,self.actionSegment], UILayoutConstraintAxisVertical, 4);
+    fixedHeader.accessibilityIdentifier = @"sales-drawer-fixed-header";
+    fixedHeader.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *fixedFooter = WXUIStack(@[self.orderTab.footerView,self.submitBtn,footerBtns], UILayoutConstraintAxisVertical, 5);
+    fixedFooter.accessibilityIdentifier = @"sales-drawer-fixed-footer";
+    fixedFooter.translatesAutoresizingMaskIntoConstraints = NO;
+    self.scrollView.accessibilityIdentifier = @"sales-drawer-form-scroll";
+    [sheetContent addSubview:fixedHeader];
+    [sheetContent addSubview:fixedFooter];
+    UIStackView *body = WXUIStack(@[self.orderTab,self.recentReturns,self.legacyForm], UILayoutConstraintAxisVertical, 8);
     body.translatesAutoresizingMaskIntoConstraints = NO;
     [self.scrollView addSubview:body];
     [sheetContent addSubview:self.scrollView];
 
-    NSLayoutConstraint *sheetHeight = [self.glassSheet.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.68];
+    NSLayoutConstraint *sheetHeight = [self.glassSheet.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.82];
     sheetHeight.priority = UILayoutPriorityDefaultHigh;
-
-    if (@available(iOS 15.0, *)) {
-        self.sheetBottomConstraint = [self.glassSheet.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8.0];
-    } else {
-        self.sheetBottomConstraint = [self.glassSheet.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-8.0];
-        __weak typeof(self) weakSelf = self;
-        self.keyboardObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillChangeFrameNotification
-            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                __strong typeof(weakSelf) s = weakSelf;
-                if (!s || !s.view.window) return;
-                CGRect kb = [s.view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue]
-                    fromCoordinateSpace:s.view.window.screen.coordinateSpace];
-                CGFloat overlap = MAX(0.0, CGRectGetMaxY(s.view.bounds) - CGRectGetMinY(kb) - s.view.safeAreaInsets.bottom);
-                s.sheetBottomConstraint.constant = -(8.0 + overlap);
-                [UIView animateWithDuration:0.25 animations:^{ [s.view layoutIfNeeded]; }];
-            }];
-    }
+    self.sheetBottomConstraint = [self.glassSheet.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-4];
+    self.keyboardObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillChangeFrameNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { [drawer adjustOrderKeyboard:note]; }];
+    self.keyboardHideObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillHideNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { [drawer adjustOrderKeyboard:note]; }];
+    UITapGestureRecognizer *endTyping = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(endOrderTyping)];
+    endTyping.cancelsTouchesInView = NO;
+    endTyping.delegate = self;
+    [sheetContent addGestureRecognizer:endTyping];
 
     [NSLayoutConstraint activateConstraints:@[
         [backdrop.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
@@ -1810,7 +1814,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
         [self.glassSheet.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:10.0],
         [self.glassSheet.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-10.0],
         self.sheetBottomConstraint,
-        [self.glassSheet.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:64.0],
+        [self.glassSheet.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:4],
         sheetHeight,
 
         [dragHeaderZone.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor],
@@ -1829,8 +1833,15 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 
         [self.scrollView.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor],
         [self.scrollView.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor],
-        [self.scrollView.topAnchor constraintEqualToAnchor:dragHeaderZone.bottomAnchor],
-        [self.scrollView.bottomAnchor constraintEqualToAnchor:sheetContent.bottomAnchor],
+        [fixedHeader.topAnchor constraintEqualToAnchor:dragHeaderZone.bottomAnchor constant:4],
+        [fixedHeader.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor constant:14],
+        [fixedHeader.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor constant:-14],
+        [fixedFooter.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor constant:14],
+        [fixedFooter.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor constant:-14],
+        [fixedFooter.bottomAnchor constraintEqualToAnchor:sheetContent.bottomAnchor constant:-7],
+        [self.scrollView.topAnchor constraintEqualToAnchor:fixedHeader.bottomAnchor constant:4],
+        [self.scrollView.bottomAnchor constraintEqualToAnchor:fixedFooter.topAnchor constant:-4],
+        [self.scrollView.heightAnchor constraintGreaterThanOrEqualToConstant:0],
 
         [body.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor constant:14.0],
         [body.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor constant:-14.0],
@@ -1962,14 +1973,36 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     }
 }
 
-- (NSString *)currentOrderChat {
-    UIViewController *chat = self.chatPresenter;
-    UIViewController *presenter = self.presentingViewController;
-    if (!self.viewIfLoaded.window || !presenter || (presenter != chat && presenter != chat.navigationController) ||
-        !chat.viewIfLoaded.window ||
-        (chat.navigationController && chat.navigationController.topViewController != chat) ||
-        ![WXContactHelper isChatForWxid:self.rawWxid controller:chat]) return nil;
-    return self.rawWxid;
+- (void)endOrderTyping { [self.view endEditing:YES]; }
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    for (UIView *view = touch.view; view; view = view.superview)
+        if ([view isKindOfClass:UIControl.class] || [view isKindOfClass:UITextView.class]) return NO;
+    return YES;
+}
+
+- (void)adjustOrderKeyboard:(NSNotification *)note {
+    UIWindow *window = self.viewIfLoaded.window;
+    if (!window || self.presentedViewController) return;
+    BOOL hiding = [note.name isEqual:UIKeyboardWillHideNotification];
+    CGRect frame = [self.view convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue]
+        fromCoordinateSpace:window.screen.coordinateSpace];
+    CGFloat available = CGRectGetMaxY(self.view.bounds) - self.view.safeAreaInsets.bottom;
+    CGFloat overlap = hiding ? 0 : MAX(0,available - CGRectGetMinY(frame));
+    CGFloat maxLift = MAX(0,available - self.view.safeAreaInsets.top - 290);
+    self.quickFooter.hidden = !hiding && overlap > 0;
+    self.sheetBottomConstraint.constant = -4 - MIN(overlap,maxLift);
+    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    UIViewAnimationOptions options = ([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16) |
+        UIViewAnimationOptionBeginFromCurrentState;
+    [UIView animateWithDuration:duration delay:0 options:options animations:^{
+        [self.view layoutIfNeeded];
+        CGRect viewport = [self.scrollView convertRect:self.scrollView.bounds toView:self.view];
+        CGFloat inset = hiding ? 0 : MAX(0, CGRectGetMaxY(viewport) - CGRectGetMinY(frame) + 16);
+        self.scrollView.contentInset = UIEdgeInsetsMake(0,0,inset,0);
+        self.scrollView.scrollIndicatorInsets = self.scrollView.contentInset;
+        [self.orderTab revealFocusedField];
+    } completion:nil];
 }
 
 - (void)updateOrderDebt:(NSInteger)points {
@@ -2000,10 +2033,11 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 - (void)actionSegmentChanged {
     NSInteger idx = self.actionSegment.selectedSegmentIndex;
     self.orderTab.hidden = idx != 0;
+    self.orderTab.footerView.hidden = idx != 0;
     self.legacyForm.hidden = idx == 0;
     self.submitBtn.hidden = idx == 0;
     self.recentReturns.hidden = idx != 1;
-    if (idx == 0) [self.orderTab reloadPending];
+    if (idx == 0) { [self.orderTab reloadPending]; [self.orderTab refreshFreight]; }
     self.valueField.text = @"";
     self.dateRow.hidden = (idx != 1);
     self.deductFreightBox.hidden = !(idx == 0 && self.availableFreightCents > 0);
@@ -2332,6 +2366,7 @@ __attribute__((constructor)) static void WXInit(void) {
 
         WXChatQuickDrawerVC *drawer = [WXChatQuickDrawerVC new];
         drawer.rawWxid = wxid;
+        drawer.lockedChatWxid = wxid;
         drawer.resolvedWxid = resolved;
         drawer.customerName = name ?: @"客户";
         drawer.chatPresenter = top;
@@ -2356,6 +2391,9 @@ __attribute__((constructor)) static void WXInit(void) {
             if (!name.length) name = [WXContactHelper displayNameForWxid:resolved] ?: resolved;
             WXChatQuickDrawerVC *drawer = [WXChatQuickDrawerVC new];
             drawer.rawWxid = wxid;
+            NSString *visibleChat = [WXContactHelper accountForChatController:top];
+            if ([WXOrderCoordinator customer:resolved matchesLockedChat:visibleChat]) drawer.lockedChatWxid = visibleChat;
+            drawer.pendingRevision = [note.userInfo[@"pendingOrder"] isKindOfClass:NSDictionary.class] ? note.userInfo[@"pendingOrder"] : nil;
             drawer.resolvedWxid = resolved;
             drawer.customerName = name ?: @"客户";
             drawer.chatPresenter = top;

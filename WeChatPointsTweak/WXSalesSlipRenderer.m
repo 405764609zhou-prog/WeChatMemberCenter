@@ -1,5 +1,7 @@
 #import "WXSalesSlipRenderer.h"
 #import "WXOrderEngine.h"
+#import "WXSalesOrderDraft.h"
+#import "WXSalesSlipTemplates.h"
 #import <math.h>
 
 @implementation WXSalesSlipRenderResult
@@ -86,283 +88,259 @@
     CGContextRestoreGState(ctx);
 }
 
-+ (WXSalesSlipRenderResult *)renderSyncForOrder:(NSDictionary *)order
-                                   customerName:(NSString *)customerName
-                                  customerLevel:(NSString *)levelName
-                                         params:(NSDictionary *)params {
-    const CGFloat W = 375.0; // 逻辑宽度固定 375pt，@3x 输出 1125px
-    const CGFloat pad = 16.0;
-    const CGFloat innerW = W - pad * 2.0;
 
-    BOOL showPrice   = params[@"show_unit_price"] ? [params[@"show_unit_price"] boolValue] : YES;
-    BOOL showSubsidy = params[@"show_shipping_subsidy"] ? [params[@"show_shipping_subsidy"] boolValue] : YES;
-    BOOL showPoints  = params[@"show_points"] ? [params[@"show_points"] boolValue] : YES;
-    BOOL showUpper   = params[@"show_rmb_uppercase"] ? [params[@"show_rmb_uppercase"] boolValue] : YES;
-
-    BOOL isGreenStamp = [params[@"stamp_color"] isEqualToString:@"wechat_green"];
-    NSString *stampHex = isGreenStamp ? @"#07C160" : @"#C8232C";
-    UIColor *stampColor = isGreenStamp
-        ? [UIColor colorWithRed:7/255.0 green:193/255.0 blue:96/255.0 alpha:1.0]
-        : [UIColor colorWithRed:200/255.0 green:35/255.0 blue:44/255.0 alpha:1.0];
-    UIColor *inkDark  = [UIColor colorWithWhite:0.10 alpha:1.0];
-    UIColor *inkMuted = [UIColor colorWithWhite:0.42 alpha:1.0];
-    UIColor *lineCol  = [UIColor colorWithWhite:0.80 alpha:1.0];
-    UIColor *wxGreen  = [UIColor colorWithRed:7/255.0 green:193/255.0 blue:96/255.0 alpha:1.0];
-
-    NSArray<NSDictionary *> *items = order[@"items_json"] ?: @[];
-    NSArray<NSString *> *drawnColumns = showPrice
-        ? @[@"index", @"product_spec", @"lengths", @"pieces", @"meterage", @"unit_price", @"subtotal"]
-        : @[@"index", @"product_spec", @"lengths", @"pieces", @"meterage"];
-
-    // 预计算每行动态高度（防止长品名或超长多段细码截断）
-    UIFont *cellFont = [UIFont systemFontOfSize:9.5 weight:UIFontWeightRegular];
-    UIFont *monoFont = [UIFont monospacedDigitSystemFontOfSize:9.5 weight:UIFontWeightRegular];
-    UIFont *monoBold = [UIFont monospacedDigitSystemFontOfSize:10.0 weight:UIFontWeightSemibold];
-
-    struct { CGFloat widths[7]; } columns;
-    if (showPrice) {
-        columns.widths[0]=20; columns.widths[1]=78; columns.widths[2]=72; columns.widths[3]=24; columns.widths[4]=44; columns.widths[5]=46; columns.widths[6]=innerW-284;
-    } else {
-        columns.widths[0]=24; columns.widths[1]=118; columns.widths[2]=105; columns.widths[3]=36; columns.widths[4]=innerW-283; columns.widths[5]=0; columns.widths[6]=0;
+static CGFloat WXSlipText(CGContextRef context, NSString *text, CGFloat x, CGFloat y, CGFloat width,
+                         UIFont *font, UIColor *color, NSTextAlignment alignment) {
+    if (!text.length || width <= 0) return 0;
+    NSMutableParagraphStyle *para = [NSMutableParagraphStyle new];
+    para.lineBreakMode = NSLineBreakByCharWrapping;
+    para.alignment = alignment;
+    NSDictionary *attrs = @{NSFontAttributeName:font,NSForegroundColorAttributeName:color,NSParagraphStyleAttributeName:para};
+    NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
+    CGFloat height = ceil([text boundingRectWithSize:CGSizeMake(width,CGFLOAT_MAX) options:options attributes:attrs context:nil].size.height) + 1;
+    if (context) [text drawWithRect:CGRectMake(x,y,width,height) options:options attributes:attrs context:nil];
+    return height;
+}
+static void WXSlipFill(CGContextRef c, CGRect rect, UIColor *color) {
+    if (!c) return;
+    CGContextSetFillColorWithColor(c,color.CGColor);
+    CGContextFillRect(c,rect);
+}
+static void WXSlipBorder(CGContextRef c, CGRect rect, UIColor *color) {
+    if (!c) return;
+    CGContextSetStrokeColorWithColor(c,color.CGColor);
+    CGContextSetLineWidth(c,0.55);
+    CGContextStrokeRect(c,rect);
+}
+static UIColor *WXSlipContrast(UIColor *color) {
+    CGFloat r=0,g=0,b=0,a=0;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    return (r*0.2126 + g*0.7152 + b*0.0722) > 0.60 ? UIColor.blackColor : UIColor.whiteColor;
+}
+static NSString *WXSlipLabel(NSDictionary *group, NSDictionary *visible) {
+    return [visible[@"height"] boolValue] && [group[@"height"] length] ?
+        [NSString stringWithFormat:@"%@ · %@米",group[@"product_name"],group[@"height"]] : group[@"product_name"];
+}
+static NSDictionary *WXSlipColors(NSDictionary *template) {
+    NSMutableDictionary *mapped = [NSMutableDictionary dictionary];
+    for (NSString *key in template[@"colors"]) mapped[key] = [WXSalesSlipTemplates color:template[@"colors"][key]];
+    return mapped;
+}
+static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSArray<NSNumber *> *widths,
+                                  CGFloat y, CGFloat padding, UIFont *font, UIColor *ink, UIColor *fill, UIColor *rule) {
+    CGFloat row = 0;
+    for (NSUInteger i=0;i<values.count;i++) row = MAX(row,WXSlipText(NULL,values[i],0,0,widths[i].doubleValue - 8,font,ink,NSTextAlignmentLeft));
+    row += 2 * padding;
+    CGFloat x = 16;
+    for (NSUInteger i=0;i<values.count;i++) {
+        CGFloat w = widths[i].doubleValue;
+        CGRect cell = CGRectMake(x,y,w,row);
+        WXSlipFill(c,cell,fill);
+        WXSlipBorder(c,cell,rule);
+        WXSlipText(c,values[i],x+4,y+padding,w-8,font,ink,i==0 ? NSTextAlignmentCenter : NSTextAlignmentLeft);
+        x += w;
     }
-
-    NSMutableArray<NSNumber *> *rowHeights = [NSMutableArray arrayWithCapacity:items.count];
-    CGFloat rowsTotalH = 0;
-    for (NSDictionary *it in items) {
-        NSString *pTitle = [it[@"spec"] length]
-            ? [NSString stringWithFormat:@"%@\n%@", it[@"product_name"], it[@"spec"]]
-            : (it[@"product_name"] ?: @"");
-        NSString *segStr = [(it[@"lengths"] ?: @[]) componentsJoinedByString:@" + "];
-        CGRect r1 = [pTitle boundingRectWithSize:CGSizeMake(columns.widths[1] - 6, 400)
-                                         options:NSStringDrawingUsesLineFragmentOrigin
-                                      attributes:@{NSFontAttributeName: cellFont} context:nil];
-        CGRect r2 = [segStr boundingRectWithSize:CGSizeMake(columns.widths[2] - 6, 400)
-                                         options:NSStringDrawingUsesLineFragmentOrigin
-                                      attributes:@{NSFontAttributeName: monoFont} context:nil];
-        CGFloat h = MAX(28.0, MAX(ceil(r1.size.height), ceil(r2.size.height)) + 10.0);
-        [rowHeights addObject:@(h)];
-        rowsTotalH += h;
-    }
-
-    CGFloat headerH  = 78.0;
-    NSString *customerLine = levelName.length ? [NSString stringWithFormat:@"客户：%@（%@）", customerName, levelName]
-        : [NSString stringWithFormat:@"客户：%@", customerName ?: @""];
-    NSString *orderNumberLine = [NSString stringWithFormat:@"NO. %@", order[@"order_id"] ?: @""];
-    NSMutableParagraphStyle *orderNumberStyle = [NSMutableParagraphStyle new];
-    orderNumberStyle.lineBreakMode = NSLineBreakByCharWrapping;
-    NSString *remarkLine = [NSString stringWithFormat:@"备注：%@", [order[@"remark"] length] ? order[@"remark"] : @"无"];
-    NSString *terms = [params[@"footer_notice"] length] ? params[@"footer_notice"]
-        : @"本单仅作销货明细核对，实际长度以裁剪码单为准；回复确认后即安排发货并计入会员积分。";
-    NSDictionary *metaAttrs = @{NSFontAttributeName:[UIFont systemFontOfSize:10], NSForegroundColorAttributeName:inkDark};
-    NSStringDrawingOptions drawing = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
-    NSDictionary *orderNumberAttrs = @{NSFontAttributeName:monoFont, NSForegroundColorAttributeName:inkDark,
-        NSParagraphStyleAttributeName:orderNumberStyle};
-    CGFloat orderNumberHeight = ceil([orderNumberLine boundingRectWithSize:CGSizeMake(innerW, CGFLOAT_MAX)
-        options:drawing attributes:orderNumberAttrs context:nil].size.height) + 4;
-    CGFloat customerH = ceil([customerLine boundingRectWithSize:CGSizeMake(innerW, CGFLOAT_MAX) options:drawing attributes:metaAttrs context:nil].size.height) + 4;
-    CGFloat remarkH = ceil([remarkLine boundingRectWithSize:CGSizeMake(innerW, CGFLOAT_MAX) options:drawing attributes:metaAttrs context:nil].size.height) + 4;
-    NSDictionary *termsAttrs = @{NSFontAttributeName:[UIFont systemFontOfSize:8.5], NSForegroundColorAttributeName:inkMuted};
-    CGFloat termsHeight = ceil([terms boundingRectWithSize:CGSizeMake(innerW - 86, CGFLOAT_MAX) options:drawing attributes:termsAttrs context:nil].size.height) + 4;
-    CGFloat metaH = customerH + orderNumberHeight + remarkH + 25;
-    CGFloat tblHeadH = 24.0;
-    CGFloat sumH     = 26.0 + (showPrice ? 20.0 : 0) + (showUpper && showPrice ? 18.0 : 0)
-                     + (showSubsidy ? 18.0 : 0) + (showPoints ? 18.0 : 0);
-    CGFloat footerH = MAX(96, termsHeight + 48);
-    CGFloat totalH   = pad + headerH + metaH + tblHeadH + rowsTotalH + sumH + footerH + pad;
-
-    if (totalH > 2400) {
-        WXSalesSlipRenderResult *overflow = [WXSalesSlipRenderResult new];
-        overflow.clipOverflowCount = 1;
-        return overflow;
-    }
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-    fmt.scale = 3.0;
-    fmt.opaque = YES;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(W, totalH) format:fmt];
-
-    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *rctx) {
-        CGContextRef ctx = rctx.CGContext;
-        [[UIColor whiteColor] setFill];
-        CGContextFillRect(ctx, CGRectMake(0, 0, W, totalH));
-
-        // 顶部 3pt 微信绿细线点缀
-        [wxGreen setFill];
-        CGContextFillRect(ctx, CGRectMake(0, 0, W, 3.0));
-
-        CGFloat y = pad + 4.0;
-        // 1. 居中公文抬头
-        NSMutableParagraphStyle *centerPS = [NSMutableParagraphStyle new];
-        centerPS.alignment = NSTextAlignmentCenter;
-        NSString *comp = [params[@"company_name"] length] ? params[@"company_name"] : @"销货确认单";
-        UIFont *companyFont = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
-        CGFloat companyWidth = [comp sizeWithAttributes:@{NSFontAttributeName:companyFont}].width;
-        if (companyWidth > innerW) companyFont = [companyFont fontWithSize:companyFont.pointSize * innerW / companyWidth];
-        [comp drawInRect:CGRectMake(pad, y, innerW, 22)
-          withAttributes:@{NSFontAttributeName:companyFont, NSForegroundColorAttributeName:inkDark,
-                           NSParagraphStyleAttributeName:centerPS}];
-        y += 24;
-        NSString *sub = [params[@"company_name"] length] ? @"销 货 确 认 单" : @"";
-        [sub drawInRect:CGRectMake(pad, y, innerW, 18)
-         withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold],
-                          NSForegroundColorAttributeName: inkDark, NSParagraphStyleAttributeName: centerPS}];
-        y += 20;
-
-        // 状态标签（右上角）
-        NSString *statusLabel = [order[@"status"] isEqual:@"pending"] ? @"待客户确认" :
-            ([order[@"status"] isEqual:@"returned"] ? @"已退货" : ([order[@"revision"] integerValue] > 2 ? @"已修订确认" : @"已确认成单"));
-        NSMutableParagraphStyle *rightPS = [NSMutableParagraphStyle new];
-        rightPS.alignment = NSTextAlignmentRight;
-        [statusLabel drawInRect:CGRectMake(W - pad - 80, pad + 6, 80, 14)
-                 withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:9.5 weight:UIFontWeightSemibold],
-                                  NSForegroundColorAttributeName: wxGreen, NSParagraphStyleAttributeName: rightPS}];
-
-        // 经典双横线（上粗下细）
-        [inkDark setFill];
-        CGContextFillRect(ctx, CGRectMake(pad, y, innerW, 1.5));
-        CGContextFillRect(ctx, CGRectMake(pad, y + 3.0, innerW, 0.5));
-        y += 12.0;
-
-        // 2. 基础信息两列
-        NSDateFormatter *df = [NSDateFormatter new];
-        df.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
-        df.dateFormat = @"yyyy-MM-dd HH:mm";
-        NSDate *ct = [NSDate dateWithTimeIntervalSince1970:[order[@"created_at"] doubleValue] / 1000.0];
-        [customerLine drawWithRect:CGRectMake(pad,y,innerW,customerH) options:drawing attributes:metaAttrs context:nil];
-        y += customerH;
-        [orderNumberLine drawWithRect:CGRectMake(pad,y,innerW,orderNumberHeight)
-            options:drawing attributes:orderNumberAttrs context:nil];
-        y += orderNumberHeight;
-        [[NSString stringWithFormat:@"日期：%@", [df stringFromDate:ct]]
-            drawInRect:CGRectMake(pad,y,innerW,16) withAttributes:metaAttrs];
-        y += 17;
-        [remarkLine drawWithRect:CGRectMake(pad,y,innerW,remarkH) options:drawing attributes:metaAttrs context:nil];
-        y += remarkH + 8;
-
-        // 3. 极细全边框表格
-        CGFloat tblTop = y;
-        [[UIColor colorWithWhite:0.96 alpha:1.0] setFill];
-        CGContextFillRect(ctx, CGRectMake(pad, y, innerW, tblHeadH));
-
-        NSArray *headers = showPrice ? @[@"#", @"品名/规格", @"细码(米)", @"匹", @"总米数", @"单价", @"金额"]
-                                     : @[@"#", @"品名/规格", @"细码(米)", @"匹", @"总米数"];
-        CGFloat cx = pad;
-        for (NSUInteger c = 0; c < headers.count; c++) {
-            NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
-            ps.alignment = (c >= 3) ? NSTextAlignmentRight : (c == 0 ? NSTextAlignmentCenter : NSTextAlignmentLeft);
-            [headers[c] drawInRect:CGRectMake(cx + 3, y + 6, columns.widths[c] - 6, 14)
-                    withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:9.5 weight:UIFontWeightSemibold],
-                                     NSForegroundColorAttributeName: inkDark, NSParagraphStyleAttributeName: ps}];
-            cx += columns.widths[c];
-        }
-        y += tblHeadH;
-
-        for (NSUInteger i = 0; i < items.count; i++) {
-            NSDictionary *it = items[i];
-            CGFloat rh = rowHeights[i].doubleValue;
-            NSString *pTitle = [it[@"spec"] length]
-                ? [NSString stringWithFormat:@"%@\n%@", it[@"product_name"], it[@"spec"]]
-                : (it[@"product_name"] ?: @"");
-            NSString *segStr = [(it[@"lengths"] ?: @[]) componentsJoinedByString:@" + "];
-            NSArray *vals = showPrice
-                ? @[[NSString stringWithFormat:@"%lu", (unsigned long)(i + 1)], pTitle, segStr,
-                    [NSString stringWithFormat:@"%@", it[@"piece_count"]], it[@"quantity"], it[@"unit_price"], it[@"subtotal"]]
-                : @[[NSString stringWithFormat:@"%lu", (unsigned long)(i + 1)], pTitle, segStr,
-                    [NSString stringWithFormat:@"%@", it[@"piece_count"]], it[@"quantity"]];
-            cx = pad;
-            for (NSUInteger c = 0; c < vals.count; c++) {
-                NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
-                ps.alignment = (c >= 3) ? NSTextAlignmentRight : (c == 0 ? NSTextAlignmentCenter : NSTextAlignmentLeft);
-                UIFont *f = (c >= 2) ? monoFont : cellFont;
-                if (c >= 3) {
-                    CGFloat width = [vals[c] sizeWithAttributes:@{NSFontAttributeName:f}].width;
-                    if (width > columns.widths[c] - 6) f = [f fontWithSize:f.pointSize * (columns.widths[c] - 6) / width];
-                }
-                [vals[c] drawWithRect:CGRectMake(cx + 3, y + 5, columns.widths[c] - 6, rh - 8) options:drawing
-                    attributes:@{NSFontAttributeName:f, NSForegroundColorAttributeName:inkDark, NSParagraphStyleAttributeName:ps} context:nil];
-                cx += columns.widths[c];
-            }
-            // 行分割线
-            [lineCol setStroke];
-            CGContextSetLineWidth(ctx, 0.5);
-            CGContextMoveToPoint(ctx, pad, y + rh);
-            CGContextAddLineToPoint(ctx, pad + innerW, y + rh);
-            CGContextStrokePath(ctx);
-            y += rh;
-        }
-
-        // 表格外框与列竖线
-        [lineCol setStroke];
-        CGContextSetLineWidth(ctx, 0.75);
-        CGContextStrokeRect(ctx, CGRectMake(pad, tblTop, innerW, y - tblTop));
-        cx = pad;
-        for (NSUInteger c = 0; c < headers.count - 1; c++) {
-            cx += columns.widths[c];
-            CGContextSetLineWidth(ctx, 0.5);
-            CGContextMoveToPoint(ctx, cx, tblTop);
-            CGContextAddLineToPoint(ctx, cx, y);
-            CGContextStrokePath(ctx);
-        }
-
-        // 4. 一体封口合计区
-        y += 8.0;
-        NSString *sumLine = showPrice
-            ? [NSString stringWithFormat:@"合计：%@ 匹｜总米数：%@ 米｜货款：¥%@",
-               order[@"total_pieces"], order[@"total_meterage"], order[@"goods_amount"]]
-            : [NSString stringWithFormat:@"合计：%@ 匹｜总米数：%@ 米",
-               order[@"total_pieces"], order[@"total_meterage"]];
-        [sumLine drawInRect:CGRectMake(pad, y, innerW, 18)
-             withAttributes:@{NSFontAttributeName: monoBold, NSForegroundColorAttributeName: inkDark, NSParagraphStyleAttributeName: rightPS}];
-        y += 18.0;
-
-        if (showPrice && showSubsidy && [WXOrderEngine centsFromDecimalString:order[@"shipping_subsidy"]] > 0) {
-            [[NSString stringWithFormat:@"运费抵扣：-¥%@", order[@"shipping_subsidy"]]
-                drawInRect:CGRectMake(pad, y, innerW, 16)
-            withAttributes:@{NSFontAttributeName: monoFont, NSForegroundColorAttributeName: wxGreen, NSParagraphStyleAttributeName: rightPS}];
-            y += 17.0;
-        }
-        if (showPrice) {
-            [[NSString stringWithFormat:@"实付金额：¥%@", order[@"payable_amount"]]
-                drawInRect:CGRectMake(pad, y, innerW, 18)
-            withAttributes:@{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightBold],
-                             NSForegroundColorAttributeName: inkDark, NSParagraphStyleAttributeName: rightPS}];
-            y += 19.0;
-            if (showUpper) {
-                [[NSString stringWithFormat:@"大写：%@", [WXOrderEngine rmbUppercaseFromDecimalString:order[@"payable_amount"]]]
-                    drawInRect:CGRectMake(pad, y, innerW, 16)
-                withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:9.5], NSForegroundColorAttributeName: inkMuted, NSParagraphStyleAttributeName: rightPS}];
-                y += 17.0;
-            }
-        }
-        if (showPoints) {
-            [[NSString stringWithFormat:@"成单预计赠送积分：%@ 分", order[@"points_awarded"]]
-                drawInRect:CGRectMake(pad, y, innerW, 16)
-            withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:9.5 weight:UIFontWeightMedium],
-                             NSForegroundColorAttributeName: wxGreen, NSParagraphStyleAttributeName: rightPS}];
-            y += 18.0;
-        }
-
-        // 5. 底部条款与矢量圆形业务章
-        y += 10.0;
-        [terms drawWithRect:CGRectMake(pad,y,innerW - 86,termsHeight) options:drawing attributes:termsAttrs context:nil];
-        [[NSString stringWithFormat:@"制单人：%@     客户确认：____________", order[@"created_by"] ?: @"客服"]
-            drawInRect:CGRectMake(pad, y + MAX(44,termsHeight + 5), innerW - 86, 16)
-        withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:9.5], NSForegroundColorAttributeName: inkDark}];
-
-        [self drawCircularStampInContext:ctx
-                                  center:CGPointMake(W - pad - 38, y + 32)
-                                  radius:34.0
-                                 company:comp
-                               stampText:params[@"stamp_text"]
-                                   color:stampColor];
-    }];
-
-    WXSalesSlipRenderResult *res = [WXSalesSlipRenderResult new];
-    res.image = img;
-    res.pixelWidth = (NSInteger)CGImageGetWidth(img.CGImage);
-    res.pixelHeight = (NSInteger)CGImageGetHeight(img.CGImage);
-    res.drawnColumns = drawnColumns;
-    res.stampHex = stampHex;
-    return res;
+    return row;
 }
 
++ (CGFloat)drawOrder:(NSDictionary *)order customer:(NSString *)name level:(NSString *)level params:(NSDictionary *)params
+    template:(NSDictionary *)design groups:(NSArray<NSDictionary *> *)groups context:(CGContextRef)c compact:(BOOL)compact {
+    const CGFloat x = 16, w = 343;
+    NSDictionary *colors = WXSlipColors(design), *visible = design[@"visibleFields"];
+    UIColor *top = colors[@"header"], *table = colors[@"table"], *ink = colors[@"text"], *muted = colors[@"secondary"];
+    UIColor *accent = colors[@"accent"], *stamp = colors[@"stamp"], *line = [UIColor colorWithWhite:0.81 alpha:1];
+    UIColor *light = [top colorWithAlphaComponent:0.07];
+    UIColor *white = UIColor.whiteColor;
+    BOOL erp = [design[@"layoutStyle"] isEqual:@"erp_table"], brand = [design[@"layoutStyle"] isEqual:@"brand_card"];
+    BOOL price = [params[@"show_unit_price"] boolValue], freight = [params[@"show_shipping_subsidy"] boolValue];
+    BOOL details = [visible[@"segments"] boolValue], colorCodes = [visible[@"color"] boolValue], rolls = [visible[@"rolls"] boolValue];
+    CGFloat fontScale = compact ? .85 : [design[@"scale"][@"font"] doubleValue];
+    CGFloat gap = (compact ? 3 : 6) * [design[@"scale"][@"spacing"] doubleValue];
+    UIFont *body = [UIFont systemFontOfSize:10 * fontScale];
+    UIFont *small = [UIFont systemFontOfSize:9 * fontScale];
+    UIFont *bold = [UIFont systemFontOfSize:12 * fontScale weight:UIFontWeightSemibold];
+    UIFont *hero = [UIFont systemFontOfSize:17 * fontScale weight:UIFontWeightBold];
+    NSString *company = [design[@"header"][@"title"] length] ? design[@"header"][@"title"] : params[@"company_name"];
+    NSString *subtitle = [design[@"header"][@"subtitle"] length] ? design[@"header"][@"subtitle"] : @"销货确认单";
+    NSString *status = [order[@"status"] isEqual:@"pending"] ? @"待确认" : ([order[@"status"] isEqual:@"returned"] ? @"已退货" : @"已确认");
+    NSString *align = design[@"header"][@"alignment"];
+    NSTextAlignment alignment = [align isEqual:@"center"] ? NSTextAlignmentCenter : ([align isEqual:@"right"] ? NSTextAlignmentRight : NSTextAlignmentLeft);
+    CGFloat y = 16;
+    CGFloat titleWidth = erp ? w - 84 : w;
+    NSString *heading = company.length ? company : subtitle;
+    CGFloat titleH = WXSlipText(NULL,heading,0,0,titleWidth,hero,ink,alignment);
+    CGFloat subtitleH = company.length ? WXSlipText(NULL,subtitle,0,0,titleWidth,bold,ink,alignment) + 3 : 0;
+    if (!erp) {
+        WXSlipFill(c,CGRectMake(0,0,375,titleH+subtitleH+52),top);
+        WXSlipText(c,status,x,y+titleH+subtitleH+4,w,small,WXSlipContrast(top),NSTextAlignmentRight);
+    } else {
+        WXSlipFill(c,CGRectMake(x+w-66,y,66,22),light);
+        WXSlipText(c,status,x+w-66,y+4,66,bold,top,NSTextAlignmentCenter);
+    }
+    UIColor *headerInk = erp ? top : WXSlipContrast(top);
+    WXSlipText(c,heading,x,y,titleWidth,hero,headerInk,alignment);
+    if (subtitleH) WXSlipText(c,subtitle,x,y+titleH+3,titleWidth,bold,headerInk,alignment);
+    y += titleH + subtitleH + (erp ? 12 : 36);
+    WXSlipFill(c,CGRectMake(x,y,w,1.2),brand ? accent : top); y += 8;
+    NSDateFormatter *date = [NSDateFormatter new];
+    date.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"]; date.dateFormat = @"yyyy-MM-dd HH:mm";
+    NSArray *meta = @[[NSString stringWithFormat:@"单号：%@",order[@"order_id"] ?: @""],
+        [NSString stringWithFormat:@"客户：%@%@",name ?: @"",level.length ? [NSString stringWithFormat:@"（%@）",level] : @""],
+        [NSString stringWithFormat:@"日期：%@",[date stringFromDate:[NSDate dateWithTimeIntervalSince1970:[order[@"created_at"] doubleValue]/1000]]]];
+    for (NSUInteger i=0;i<meta.count;i++)
+        y += WXSlipText(c,meta[i],x,y,w,body,ink,erp && i==0 ? NSTextAlignmentRight : NSTextAlignmentLeft) + 3;
+    y += gap;
+
+    if (erp) {
+        NSMutableArray *labels = [@[@"序号",@"品名 / 门幅"] mutableCopy];
+        NSMutableArray *widths = [@[@26,@82] mutableCopy];
+        if (details || colorCodes) { [labels addObject:@"色号与细码明细"]; [widths addObject:price ? @101 : @177]; }
+        else widths[1] = price ? @183 : @259;
+        [labels addObject:rolls ? @"匹数 / 米数" : @"米数"]; [widths addObject:@58];
+        if (price) { [labels addObjectsFromArray:@[@"单价",@"小计"]]; [widths addObjectsFromArray:@[@38,@38]]; }
+        y += WXSlipTableLine(c,labels,widths,y,gap,bold,WXSlipContrast(table),table,line);
+        NSUInteger number = 0;
+        for (NSDictionary *g in groups) {
+            NSMutableArray *values = [@[[NSString stringWithFormat:@"%lu",(unsigned long)++number],WXSlipLabel(g,visible)] mutableCopy];
+            if (details || colorCodes) {
+                NSArray *words = colorCodes && details ? g[@"details"] : g[@"lengths"];
+                if (!details) {
+                    NSMutableOrderedSet *codes = [NSMutableOrderedSet orderedSet];
+                    for (NSDictionary *item in g[@"items"]) {
+                        NSString *code = item[@"color"] ?: item[@"spec"];
+                        if (code.length) [codes addObject:code];
+                    }
+                    words = codes.array;
+                }
+                [values addObject:[words componentsJoinedByString:@" · "]];
+            }
+            [values addObject:[NSString stringWithFormat:@"%@%@米",rolls ? [NSString stringWithFormat:@"%@匹 / ",g[@"piece_count"]] : @"",g[@"quantity"]]];
+            if (price) [values addObjectsFromArray:@[[WXOrderEngine yuan:g[@"unit_price"]],[WXOrderEngine yuan:g[@"subtotal"]]]];
+            y += WXSlipTableLine(c,values,widths,y,gap,small,ink,white,line);
+        }
+    } else {
+        for (NSDictionary *g in groups) {
+            CGFloat first = y;
+            NSString *title = WXSlipLabel(g,visible);
+            NSString *amount = [NSString stringWithFormat:@"%@米%@%@",g[@"quantity"],
+                rolls ? [NSString stringWithFormat:@" · %@匹",g[@"piece_count"]] : @"",
+                price ? [NSString stringWithFormat:@" · %@",[WXOrderEngine yuan:g[@"subtotal"]]] : @""];
+            CGFloat head = MAX(WXSlipText(NULL,title,0,0,w*0.56,bold,ink,NSTextAlignmentLeft),
+                WXSlipText(NULL,amount,0,0,w*0.36,body,ink,NSTextAlignmentRight)) + 2*gap;
+            WXSlipFill(c,CGRectMake(x,y,w,head),table);
+            UIColor *headInk = WXSlipContrast(table);
+            WXSlipText(c,title,x+7,y+gap,w*0.56,bold,headInk,NSTextAlignmentLeft);
+            WXSlipText(c,amount,x+w*0.61,y+gap,w*0.36,body,headInk,NSTextAlignmentRight);
+            y += head + gap;
+            for (NSDictionary *item in g[@"items"]) {
+                NSString *code = item[@"color"] ?: item[@"spec"];
+                if (colorCodes && code.length) {
+                    CGFloat h = WXSlipText(NULL,code,0,0,w-18,small,ink,NSTextAlignmentLeft);
+                    WXSlipFill(c,CGRectMake(x+6,y,w-12,h+3),light);
+                    y += WXSlipText(c,code,x+9,y+1,w-18,small,ink,NSTextAlignmentLeft) + 4;
+                }
+                if (!details) continue;
+                NSUInteger columns = brand ? 5 : 4;
+                NSArray *pieces = item[@"lengths"];
+                CGFloat cell = (w-12)/columns;
+                for (NSUInteger i=0;i<pieces.count;i+=columns) {
+                    CGFloat h = ceil(small.lineHeight)+gap;
+                    for (NSUInteger j=0;j<columns && i+j<pieces.count;j++) {
+                        CGFloat xx=x+6+j*cell;
+                        CGRect box=CGRectMake(xx,y,cell-(brand ? 3 : 0),h);
+                        WXSlipFill(c,box,light);
+                        if (!brand) WXSlipBorder(c,box,line);
+                        WXSlipText(c,pieces[i+j],xx+2,y+1,cell-6,small,ink,NSTextAlignmentCenter);
+                    }
+                    y += h + (brand ? 2 : 0);
+                }
+                y += 2;
+            }
+            if (price) y += WXSlipText(c,[NSString stringWithFormat:@"单价 %@/米",[WXOrderEngine yuan:g[@"unit_price"]]],
+                x+6,y,w-12,small,muted,NSTextAlignmentRight);
+            y += gap;
+            WXSlipBorder(c,CGRectMake(x,first,w,y-first),line);
+            y += gap;
+        }
+    }
+    y += gap;
+    NSMutableArray *totals = [NSMutableArray arrayWithObject:[NSString stringWithFormat:@"合计 %@ 米%@",order[@"total_meterage"] ?: @"0",
+        rolls ? [NSString stringWithFormat:@" · %@匹",order[@"total_pieces"] ?: @"0"] : @""]];
+    if (price) {
+        NSString *deduction = freight ? order[@"shipping_subsidy"] : @"0.00";
+        NSString *payable = freight ? order[@"payable_amount"] : order[@"goods_amount"];
+        [totals addObject:[@"货款合计 " stringByAppendingString:[WXOrderEngine yuan:order[@"goods_amount"]]]];
+        if ([WXOrderEngine centsFromDecimalString:deduction ?: @""] > 0)
+            [totals addObject:[@"运费抵扣 −" stringByAppendingString:[WXOrderEngine yuan:deduction]]];
+        [totals addObject:[@"实付金额 " stringByAppendingString:[WXOrderEngine yuan:payable]]];
+        if ([params[@"show_rmb_uppercase"] boolValue])
+            [totals addObject:[@"人民币大写 " stringByAppendingString:[WXOrderEngine rmbUppercaseFromDecimalString:payable ?: @"0"]]];
+    }
+    if ([params[@"show_points"] boolValue]) [totals addObject:[NSString stringWithFormat:@"赠送积分 %@ 分",order[@"points_awarded"] ?: @0]];
+    CGFloat totalHeight = 2*gap;
+    for (NSString *total in totals) totalHeight += WXSlipText(NULL,total,0,0,w-16,bold,ink,NSTextAlignmentRight)+2;
+    UIColor *sumBackground = erp || brand ? light : top;
+    UIColor *sumInk = erp || brand ? ink : WXSlipContrast(top);
+    WXSlipFill(c,CGRectMake(x,y,w,totalHeight),sumBackground); y += gap;
+    for (NSString *total in totals) y += WXSlipText(c,total,x+8,y,w-16,bold,sumInk,NSTextAlignmentRight)+2;
+    y += 2*gap;
+    if ([order[@"remark"] length]) y += WXSlipText(c,[@"备注：" stringByAppendingString:order[@"remark"]],x,y,w,body,ink,NSTextAlignmentLeft) + gap;
+    NSString *terms = [design[@"footer"][@"terms"] length] ? design[@"footer"][@"terms"] : params[@"footer_notice"];
+    BOOL showStamp = [visible[@"stamp"] boolValue];
+    CGFloat stampTop = y;
+    y += WXSlipText(c,terms,x,y,w-(showStamp ? 80 : 0),small,muted,NSTextAlignmentLeft) + gap;
+    if (c && showStamp) [self drawCircularStampInContext:c center:CGPointMake(x+w-33,stampTop+31) radius:30
+        company:company stampText:params[@"stamp_text"] color:stamp];
+    if (showStamp) y = MAX(y,stampTop+64);
+    NSArray *signatures = design[@"footer"][@"signatures"];
+    if (signatures.count) {
+        CGFloat sw=w/signatures.count;
+        for (NSUInteger i=0;i<signatures.count;i++)
+            WXSlipText(c,[NSString stringWithFormat:@"%@ ________",signatures[i]],x+i*sw,y,sw,small,ink,NSTextAlignmentLeft);
+        y += small.lineHeight+4;
+    }
+    return ceil(y+16);
+}
+
++ (WXSalesSlipRenderResult *)renderSyncForOrder:(NSDictionary *)order customerName:(NSString *)customerName
+                                  customerLevel:(NSString *)levelName params:(NSDictionary *)params {
+    WXSalesSlipRenderResult *result = [WXSalesSlipRenderResult new];
+    NSDictionary *design = params[@"layout_template"] ?: [WXSalesSlipTemplates activeWithParameters:params];
+    if (!params[@"layout_template"] && [params[@"stamp_color"] isEqual:@"wechat_green"]) {
+        NSMutableDictionary *configured = [design mutableCopy];
+        NSMutableDictionary *colors = [design[@"colors"] mutableCopy];
+        colors[@"stamp"] = @"#07C160";
+        configured[@"colors"] = colors;
+        design = configured;
+    }
+    NSDictionary *effective = [WXSalesSlipTemplates renderParameters:params template:design hidePrices:NO];
+    NSArray *groups = [WXSalesOrderDraft groupsForItems:order[@"items_json"] ?: @[]];
+    CGFloat height = [self drawOrder:order customer:customerName level:levelName params:effective
+        template:design groups:groups context:NULL compact:NO];
+    BOOL compact = height > 2500;
+    if (compact) height = [self drawOrder:order customer:customerName level:levelName params:effective
+        template:design groups:groups context:NULL compact:YES];
+    CGFloat scale = height <= 2500 ? 3 : 2;
+    if (height * scale > 7500 || height <= 0 || !groups.count) {
+        result.clipOverflowCount = 1;
+        return result;
+    }
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = YES;
+    format.scale = scale;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(375,height) format:format];
+    UIImage *render = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        WXSlipFill(ctx.CGContext,CGRectMake(0,0,375,height),UIColor.whiteColor);
+        [self drawOrder:order customer:customerName level:levelName params:effective
+            template:design groups:groups context:ctx.CGContext compact:compact];
+    }];
+    result.image = render;
+    result.pixelWidth = CGImageGetWidth(render.CGImage);
+    result.pixelHeight = CGImageGetHeight(render.CGImage);
+    result.drawnColumns = [effective[@"show_unit_price"] boolValue] ?
+        @[@"product_spec",@"lengths",@"pieces",@"meterage",@"unit_price",@"subtotal"] :
+        @[@"product_spec",@"lengths",@"pieces",@"meterage"];
+    result.stampHex = design[@"colors"][@"stamp"];
+    return result;
+}
 @end

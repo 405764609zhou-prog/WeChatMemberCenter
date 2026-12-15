@@ -30,6 +30,10 @@ typedef NS_ENUM(NSInteger, WXOrderErrorCode) {
 + (NSInteger)floorIntegerFromDecimalString:(NSString *)str;
 + (NSInteger)centsFromDecimalString:(NSString *)str;
 + (NSString *)decimalStringFromCents:(NSInteger)cents;
++ (NSString *)yuan:(nullable NSString *)amount;
++ (nullable NSString *)normalizedHeight:(NSString *)height;
++ (nullable NSDictionary *)buildFabricNamed:(NSString *)name height:(NSString *)height color:(NSString *)color
+    lengths:(NSString *)lengths price:(NSString *)price error:(NSError **)error;
 
 /// 解析 "38+42.5+25"、"10.1 20.2"、"12,15" 等多段米数；非法返回 nil
 + (nullable WXOrderParsedYardage *)parseYardageInput:(NSString *)rawInput;

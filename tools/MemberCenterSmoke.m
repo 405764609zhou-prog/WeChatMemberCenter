@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <math.h>
 #import "../WeChatPointsTweak/WXMemberWorkbenchVC.h"
 #import "../WeChatPointsTweak/WXMemberCustomerVC.h"
 #import "../WeChatPointsTweak/WXPointsStore.h"
@@ -18,6 +19,8 @@
 #import "../WeChatPointsTweak/WXOrderCoordinator.h"
 #import "../WeChatPointsTweak/WXOrderStore.h"
 #import "../WeChatPointsTweak/WXSalesSlipRenderer.h"
+#import "../WeChatPointsTweak/WXSalesOrderDraft.h"
+#import "../WeChatPointsTweak/WXSalesSlipTemplates.h"
 #import "../Repurchase/WXRepurchaseCommon.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseBall.h"
@@ -2390,13 +2393,128 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     oversized[@"items_json"] = dense;
     WXSalesSlipRenderResult *bounded = [WXSalesSlipRenderer renderSyncForOrder:oversized ?: @{} customerName:@"压力测试"
         customerLevel:@"" params:[WXOrderStore defaultParameters]];
-    [self checkSalesOrder:dense.count == 20 && bounded.clipOverflowCount > 0 && !bounded.image code:@"S18-slip-resource-limit"];
+    [self checkSalesOrder:dense.count == 20 && bounded.image && bounded.pixelHeight <= 7500 &&
+        (bounded.pixelWidth == 750 || bounded.pixelWidth == 1125) code:@"S18-slip-resource-limit"];
     settings.testMode = testMode;
+}
+
+- (NSArray<NSDictionary *> *)stageAFabrics {
+    return @[
+        [WXOrderEngine buildFabricNamed:@"烟测提花面料" height:@"2.8" color:@"1#" lengths:@"6" price:@"28" error:nil],
+        [WXOrderEngine buildFabricNamed:@"烟测提花面料" height:@"2.80米" color:@"4#" lengths:@"5" price:@"28" error:nil],
+        [WXOrderEngine buildFabricNamed:@"烟测提花面料" height:@"2.8" color:@"9#" lengths:@"15" price:@"28" error:nil],
+        [WXOrderEngine buildFabricNamed:@"烟测提花面料" height:@"3.2" color:@"5#" lengths:@"15" price:@"32" error:nil],
+        [WXOrderEngine buildFabricNamed:@"烟测高密白纱" height:@"2.8" color:@"01#" lengths:@"20" price:@"18" error:nil]
+    ];
+}
+- (void)verifyStageA {
+    [self recordStage:@"Stage A draft, currency, templates and freight"];
+    NSArray *lines = [self stageAFabrics];
+    NSArray *groups = [WXSalesOrderDraft groupsForItems:lines];
+    WXSalesOrderDraft *draft = [WXSalesOrderDraft new];
+    draft.savedItems = [lines subarrayWithRange:NSMakeRange(0,4)];
+    draft.fields = @{@"product":@"烟测高密白纱",@"height":@"2.8",@"color":@"01#",@"meters":@"20",@"price":@"18"};
+    NSArray *effective = [draft effectiveDraftItems:nil];
+    NSDictionary *summary = [WXOrderEngine summarizeItems:effective shippingSubsidy:@"20" error:nil];
+    BOOL groupsOK = groups.count == 3 && effective.count == 5 && [groups[0][@"quantity"] isEqual:@"26.00"] &&
+        [groups[0][@"details"] containsObject:@"9#(15米)"] && [summary[@"goods_amount"] isEqual:@"1568.00"] &&
+        [summary[@"payable_amount"] isEqual:@"1548.00"] && [summary[@"default_points"] isEqual:@61];
+    [self check:groupsOK message:@"Stage A draft failed to include live row or group equivalent heights"];
+    NSDictionary *changed = [WXOrderEngine buildFabricNamed:@"烟测提花面料" height:@"2.8" color:@"9#" lengths:@"15+12" price:@"28" error:nil];
+    if (changed && effective.count == 5) {
+        NSMutableArray *edited = [effective mutableCopy]; edited[2] = changed;
+        NSArray *editedGroups = [WXSalesOrderDraft groupsForItems:edited];
+        [self check:editedGroups.count == 3 && [editedGroups[0][@"details"] containsObject:@"9#(15+12米)"] &&
+            [editedGroups[0][@"quantity"] isEqual:@"38.00"] message:@"Stage A single-color edit totals were incorrect"];
+    } else [self check:NO message:@"Stage A single-color edit fixture unavailable"];
+
+    WXSettings *settings = WXSettings.shared;
+    BOOL testMode = settings.testMode; settings.testMode = NO;
+    NSString *customer = @"smoke-stagea-reissue";
+    NSDictionary *preview = [WXOrderCoordinator createOrderForCustomer:customer name:@"阶段A烟测" items:effective
+        freight:@"20" points:nil remark:@"初版" previewOnly:YES error:nil];
+    BOOL before = ![WXOrderStore ordersForCustomer:customer status:nil].count;
+    NSDictionary *pending = preview ? [WXOrderCoordinator savePendingPreview:preview replacing:nil error:nil] : nil;
+    NSMutableDictionary *revision = [preview mutableCopy];
+    revision[@"remark"] = @"更正备注";
+    NSDictionary *reissued = pending ? [WXOrderCoordinator savePendingPreview:revision replacing:pending error:nil] : nil;
+    BOOL stale = pending && ![WXOrderCoordinator savePendingPreview:revision replacing:pending error:nil];
+    [self check:before && reissued && [reissued[@"order_id"] isEqual:pending[@"order_id"]] &&
+        [reissued[@"remark"] isEqual:@"更正备注"] && stale &&
+        [WXOrderStore ordersForCustomer:customer status:@"pending"].count == 1 &&
+        [WXPointsStore.sharedStore pointsForWxid:customer] == 0 message:@"Stage A preview or pending reissue changed the ledger or order ID"];
+    [self check:[WXOrderCoordinator customer:@"smoke-sales-failure" matchesLockedChat:@"smoke-sales-merge-target"] &&
+        ![WXOrderCoordinator customer:customer matchesLockedChat:@"different-chat"] message:@"Stage A canonical chat comparison failed"];
+    settings.testMode = testMode;
+
+    for (NSString *identifier in @[@"en_US",@"zh_CN"]) {
+        NSNumberFormatter *source = [NSNumberFormatter new];
+        source.locale = [NSLocale localeWithLocaleIdentifier:identifier];
+        source.numberStyle = NSNumberFormatterDecimalStyle;
+        NSString *amount = [source stringFromNumber:@28.5];
+        NSString *value = [WXOrderEngine yuan:amount];
+        NSString *plain = [WXOrderEngine confirmationTextForOrder:preview customerName:@"阶段A烟测" params:[WXOrderStore defaultParameters]];
+        [self check:[value isEqual:@"¥28.50"] && [plain containsString:@"¥"] && ![plain containsString:@"$"]
+            message:[@"Stage A yuan formatting failed for " stringByAppendingString:identifier]];
+    }
+
+    NSDate *now = [NSDate dateWithTimeIntervalSince1970:1765000000];
+    for (NSArray *expectation in @[@[@24,@0,@0],@[@25,@20,@5],@[@30,@20,@0],@[@55,@50,@5],
+        @[@60,@50,@0],@[@85,@100,@5],@[@90,@100,@0]]) {
+        NSDate *last = [now dateByAddingTimeInterval:-[expectation[0] integerValue]*86400];
+        NSDictionary *warning = [WXSalesOrderDraft freightWarningForBalance:1234 lastPurchase:last lastGrant:nil now:now];
+        [self check:[warning[@"rate"] integerValue] == [expectation[1] integerValue] &&
+            [warning[@"remaining"] integerValue] == [expectation[2] integerValue] &&
+            [warning[@"cents"] integerValue] == 1234*[expectation[1] integerValue]/100
+            message:[NSString stringWithFormat:@"Stage A freight warning incorrect at %@ days",expectation[0]]];
+    }
+    NSString *inactive = @"smoke-stagea-freight";
+    WXFreightStore *freight = WXFreightStore.shared;
+    NSDate *granted = [NSDate.date dateByAddingTimeInterval:-25*86400];
+    [freight apply:@"grant" cents:12000 customer:inactive expiresAt:nil source:@"smoke" note:@"" operation:NSUUID.UUID.UUIDString
+        batch:nil at:granted];
+    NSData *freightBefore = [NSData dataWithContentsOfFile:freight.storeFilePath];
+    NSDictionary *readonly = [freight readOnlyOrderFreightForCustomer:inactive at:NSDate.date];
+    [self check:[readonly[@"balance"] integerValue] == 12000 && [readonly[@"lastGrant"] isEqual:granted] &&
+        [freightBefore isEqual:[NSData dataWithContentsOfFile:freight.storeFilePath]] message:@"Stage A freight warning must perform no writes"];
+
+    NSDictionary *base = [WXOrderStore defaultParameters];
+    NSDictionary *imported = [WXSalesSlipTemplates parseJSON:@"{\"id\":\"local-test\",\"name\":\"导入样式\",\"layoutStyle\":\"brand_card\",\"scale\":{\"font\":1.1}}" error:nil];
+    NSMutableDictionary *library = [base mutableCopy];
+    if (imported) library[@"custom_templates"] = @[[WXSalesSlipTemplates JSONForTemplate:imported]];
+    library[@"default_template"] = @"local-test";
+    NSDictionary *removed = [WXSalesSlipTemplates parametersByDeletingTemplateID:@"local-test" from:library];
+    [self check:[WXOrderStore validParameters:library] && [removed[@"default_template"] isEqual:@"erp"] &&
+        ![removed[@"custom_templates"] count] && [WXOrderStore validParameters:removed]
+        message:@"Stage A template backup schema or fallback failed"];
+    for (NSString *bad in @[@"{", @"[]", @"{\"id\":\"x\",\"name\":\"x\",\"layoutStyle\":\"erp_table\",\"colors\":{\"text\":\"#FF\"}}",
+        @"{\"id\":\"x\",\"name\":\"x\",\"layoutStyle\":\"erp_table\",\"scale\":{\"font\":9}}"]) {
+        NSError *error = nil;
+        [self check:![WXSalesSlipTemplates parseJSON:bad error:&error] && error != nil message:@"Stage A malformed JSON accepted"];
+    }
+    NSArray *paths = @[@"34-sales-order-slip",@"35-sales-order-brand",@"36-sales-order-matrix"];
+    [[WXSalesSlipTemplates builtIns] enumerateObjectsUsingBlock:^(NSDictionary *design, NSUInteger i, BOOL *stop) {
+        NSDictionary *params = [WXSalesSlipTemplates renderParameters:base template:design hidePrices:NO];
+        WXSalesSlipRenderResult *sample = [WXSalesSlipRenderer renderSyncForOrder:preview customerName:@"阶段A烟测" customerLevel:nil params:params];
+        NSDictionary *hidden = [WXSalesSlipTemplates renderParameters:base template:design hidePrices:YES];
+        WXSalesSlipRenderResult *secret = [WXSalesSlipRenderer renderSyncForOrder:preview customerName:@"阶段A烟测" customerLevel:nil params:hidden];
+        NSString *plain = [WXOrderEngine confirmationTextForOrder:preview customerName:@"阶段A烟测" params:hidden];
+        [self check:sample.pixelWidth == 1125 && sample.image && secret.image &&
+            ![secret.drawnColumns containsObject:@"unit_price"] && ![plain containsString:@"¥"]
+            message:[@"Stage A render or hidden pricing failed: " stringByAppendingString:design[@"name"]]];
+        if (sample.image) {
+            NSString *file = [NSString stringWithFormat:@"Documents/%@.png",paths[i]];
+            [UIImagePNGRepresentation(sample.image) writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:file] atomically:YES];
+        }
+    }];
+    [self check:[WXOrderStore parseProductImport:@"烟测  面料  2.8  28\n烟测白纱 3.6 32" error:nil].count == 2 &&
+        ![WXOrderStore parseProductImport:@"坏品名 2.8 abc" error:nil] message:@"Stage A product paste validation failed"];
 }
 
 - (void)writeReport {
     [self verifyCloudAndFreightTransactions];
     [self verifySalesOrders];
+    [self verifyStageA];
     [self captureSalesOrderDrawer];
 }
 
@@ -2410,6 +2528,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:chat];
     UIViewController *drawer = [NSClassFromString(@"WXChatQuickDrawerVC") new];
     [drawer setValue:chat.contact.userName forKey:@"rawWxid"];
+    [drawer setValue:chat.contact.userName forKey:@"lockedChatWxid"];
     [drawer setValue:chat.contact.userName forKey:@"resolvedWxid"];
     [drawer setValue:@"隔离订单测试客户" forKey:@"customerName"];
     [drawer setValue:chat forKey:@"chatPresenter"];
@@ -2421,7 +2540,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     }
     [chat presentViewController:drawer animated:NO completion:^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            NSDictionary *fixture = @{@"sales-order-product":@"烟测面料", @"sales-order-spec":@"白色",
+            NSDictionary *fixture = @{@"sales-order-product":@"烟测面料", @"sales-order-spec":@"白色", @"sales-order-height":@"2.8",
                 @"sales-order-meters":@"38+42.5+25", @"sales-order-price":@"28.00"};
             for (NSString *identifier in fixture) {
                 UITextField *field = (UITextField *)ViewWithIdentifier(drawer.view, identifier);
@@ -2433,7 +2552,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             [drawer.view layoutIfNeeded];
             UIButton *submit = (UIButton *)ViewWithIdentifier(drawer.view, @"sales-order-submit");
             UILabel *summary = (UILabel *)ViewWithIdentifier(drawer.view, @"sales-order-summary");
-            [self check:[submit.currentTitle isEqual:@"生成确认单（待确认）"] && summary.window != nil
+            [self check:[submit.currentTitle isEqual:@"预览销货确认单（订单预览）"] && summary.window != nil
                 message:@"The sales order tab was absent from the actual single-chat drawer"];
 
             WXUIBentoMetricView *available = (WXUIBentoMetricView *)ViewWithIdentifier(drawer.view, @"sales-order-available-points");
@@ -2448,6 +2567,108 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             [self savePreview:@"33-sales-order-drawer"];
             [drawer dismissViewControllerAnimated:NO completion:^{
                 self.window.rootViewController = previous;
+                [self captureStageAMultiDrawer];
+            }];
+        });
+    }];
+}
+
+static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *traits) {
+    CGFloat r=0,g=0,b=0,a=0;
+    [[color resolvedColorWithTraitCollection:traits] getRed:&r green:&g blue:&b alpha:&a];
+    CGFloat (^linear)(CGFloat) = ^CGFloat(CGFloat c) { return c <= 0.04045 ? c/12.92 : pow((c+0.055)/1.055, 2.4); };
+    return 0.2126*linear(r)+0.7152*linear(g)+0.0722*linear(b);
+}
+
+- (void)verifyDrawerGeometry:(UIViewController *)drawer {
+    UIView *root = drawer.view;
+    UIScrollView *scroll = (UIScrollView *)ViewWithIdentifier(root,@"sales-drawer-form-scroll");
+    UIView *header = ViewWithIdentifier(root,@"sales-drawer-fixed-header");
+    UIView *footer = ViewWithIdentifier(root,@"sales-drawer-fixed-footer");
+    CGRect top = [header convertRect:header.bounds toView:root], bottom = [footer convertRect:footer.bounds toView:root];
+    [root layoutIfNeeded];
+    [scroll setContentOffset:CGPointMake(0,MIN(60,MAX(0,scroll.contentSize.height-scroll.bounds.size.height))) animated:NO];
+    [self check:scroll && header && footer && CGRectContainsRect(root.bounds,top) &&
+        CGRectContainsRect(root.bounds,bottom) && !CGRectIntersectsRect(top,bottom) &&
+        CGRectEqualToRect(top,[header convertRect:header.bounds toView:root]) &&
+        CGRectEqualToRect(bottom,[footer convertRect:footer.bounds toView:root])
+        message:@"Stage A fixed regions moved or clipped during form scroll"];
+    [scroll setContentOffset:CGPointZero animated:NO];
+
+    NSArray *fields = @[@"product",@"height",@"spec",@"meters",@"price",@"remark",@"freight"];
+    for (NSString *name in fields) {
+        UITextField *field = (UITextField *)ViewWithIdentifier(root,[@"sales-order-" stringByAppendingString:name]);
+        NSString *before = field.text ?: @"";
+        BOOL text = [@[@"product",@"spec",@"remark"] containsObject:name];
+        field.text = text ? @"中文拼音录入预览加长字段中文字显示测试" :
+            ([name isEqual:@"meters"] ? @"38+42.5+25+15.25+29.01+30.50+10.01" : @"100.10");
+        [field sendActionsForControlEvents:UIControlEventEditingChanged];
+        [root layoutIfNeeded];
+        UIView *neighbor = [name isEqual:@"meters"] ? ViewWithIdentifier(root,@"sales-order-piece-badge") :
+            ([name isEqual:@"freight"] ? ViewWithIdentifier(root,@"sales-order-freight-fill") : nil);
+        BOOL exclusive = !neighbor || neighbor.hidden ||
+            !CGRectIntersectsRect([field convertRect:field.bounds toView:root],[neighbor convertRect:neighbor.bounds toView:root]);
+        BOOL contrast = YES;
+        for (NSNumber *style in @[@(UIUserInterfaceStyleLight),@(UIUserInterfaceStyleDark)]) {
+            UITraitCollection *traits = [UITraitCollection traitCollectionWithUserInterfaceStyle:style.integerValue];
+            CGFloat fg = WXSmokeRelativeLuminance(field.textColor,traits), bg = WXSmokeRelativeLuminance(WXUISecondarySurface(),traits);
+            contrast &= (MAX(fg,bg)+0.05)/(MIN(fg,bg)+0.05) >= 4.5;
+        }
+        [self check:field && field.bounds.size.height >= 28 && exclusive && contrast && !field.adjustsFontSizeToFitWidth
+            message:[@"Stage A input size, contrast or overlap failed for " stringByAppendingString:name]];
+        BOOL focused = [field becomeFirstResponder];
+        CGRect kb = CGRectMake(0,CGRectGetHeight(root.bounds)-214,CGRectGetWidth(root.bounds),214);
+        CGRect screenKB = [root convertRect:kb toCoordinateSpace:root.window.screen.coordinateSpace];
+        NSDictionary *keyboard = @{UIKeyboardFrameEndUserInfoKey:[NSValue valueWithCGRect:screenKB],UIKeyboardAnimationDurationUserInfoKey:@0};
+        [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillChangeFrameNotification object:nil userInfo:keyboard];
+        [root layoutIfNeeded];
+        CGRect frame = [field convertRect:field.bounds toView:root];
+        CGRect visible = [scroll convertRect:scroll.bounds toView:root];
+        [self check:focused && CGRectGetMaxY(frame) <= CGRectGetMinY(kb)-15 &&
+            CGRectGetMinY(frame) >= CGRectGetMinY(visible)-1 && CGRectGetMaxY(frame) <= CGRectGetMaxY(visible)+1
+            message:[NSString stringWithFormat:@"Stage A keyboard obscured %@ (field %@, viewport %@)",name,
+                NSStringFromCGRect(frame),NSStringFromCGRect(visible)]];
+        [field resignFirstResponder];
+        [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillHideNotification object:nil userInfo:keyboard];
+        field.text = before;
+        [field sendActionsForControlEvents:UIControlEventEditingChanged];
+    }
+}
+
+- (void)captureStageAMultiDrawer {
+    [self recordStage:@"Capture Stage A grouped order drawer and validate inputs"];
+    NSString *customer = @"smoke-stagea-freight";
+    WXSalesOrderDraft *draft = [WXSalesOrderDraft draftForCustomer:customer];
+    draft.savedItems = [self stageAFabrics]; draft.freight = @"20.00"; draft.remark = @"顺丰到付";
+    BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
+    chat.contact = [SmokeChatContact new]; chat.contact.userName = customer;
+    chat.view.backgroundColor = UIColor.systemBackgroundColor;
+    UIViewController *previous = self.window.rootViewController;
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:chat];
+    UIViewController *drawer = [NSClassFromString(@"WXChatQuickDrawerVC") new];
+    [drawer setValue:customer forKey:@"rawWxid"];
+    [drawer setValue:customer forKey:@"lockedChatWxid"];
+    [drawer setValue:customer forKey:@"resolvedWxid"];
+    [drawer setValue:@"阶段A多款烟测" forKey:@"customerName"];
+    [drawer setValue:chat forKey:@"chatPresenter"];
+    drawer.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    [chat presentViewController:drawer animated:NO completion:^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(), ^{
+            [drawer.view layoutIfNeeded];
+            UIView *groups = ViewWithIdentifier(drawer.view,@"sales-order-added-products");
+            UILabel *warning = (UILabel *)ViewWithIdentifier(drawer.view,@"sales-order-freight-warning");
+            UILabel *summary = (UILabel *)ViewWithIdentifier(drawer.view,@"sales-order-summary");
+            [self check:groups.window && !groups.hidden && [warning.text containsString:@"25 天"] &&
+                [summary.text containsString:@"¥1568.00"] && [summary.text containsString:@"−¥20.00"]
+                message:@"Stage A grouped drawer did not show warning and grouped totals"];
+            [self savePreview:@"37-sales-order-multi-drawer"];
+            UIScrollView *scroll = (UIScrollView *)ViewWithIdentifier(drawer.view,@"sales-drawer-form-scroll");
+            [scroll scrollRectToVisible:[warning convertRect:warning.bounds toView:scroll] animated:NO];
+            [self savePreview:@"38-sales-order-freight-warning"];
+            [self verifyDrawerGeometry:drawer];
+            [drawer dismissViewControllerAnimated:NO completion:^{
+                self.window.rootViewController = previous;
+                [WXSalesOrderDraft clearDraftForCustomer:customer];
                 [self finalizeSalesOrderReport];
             }];
         });

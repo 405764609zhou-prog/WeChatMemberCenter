@@ -675,7 +675,7 @@ else:
 
 # ---------- 多段码单一期 ----------
 order_modules = ("WXOrderEngine", "WXOrderStore", "WXOrderCoordinator", "WXSalesSlipRenderer",
-                 "WXOrderTabView", "WXOrderSheetVCs")
+                 "WXOrderTabView", "WXOrderSheetVCs", "WXSalesOrderDraft", "WXSalesSlipTemplates")
 order_error_start = len(errors)
 for module in order_modules:
     for suffix in (".h", ".m"):
@@ -705,7 +705,14 @@ wired = re.findall(r'code:@"(S\d\d-[a-z-]+)"', smoke_file)
 if len(order_spec) != 18 or len(set(order_spec)) != 18 or wired != order_spec or "[self verifySalesOrders]" not in smoke_file:
     errors.append("一期 18 条烟测断言没有逐条接入运行入口")
 if len(errors) == order_error_start:
-    oks.append("一期订单 6 个模块、禁用 API、偏好白名单及 18 条烟测接线通过")
+    oks.append("订单模块、禁用 API、偏好白名单及 18 条烟测接线通过")
+for name in ("WXOrderEngine.m", "WXOrderTabView.m", "WXOrderSheetVCs.m", "WXSalesSlipRenderer.m"):
+    order_ui = read(os.path.join(MAIN_DIR, name))
+    if "NSNumberFormatterCurrencyStyle" in order_ui or re.search(r'@"[^"\n]*\$%@', order_ui):
+        errors.append("订单金额格式禁止使用系统货币样式或美元前缀: " + name)
+for name in ("verifyStageA", "verifyDrawerGeometry", "captureStageAMultiDrawer"):
+    if smoke_file.count(name) < 2:
+        errors.append("阶段 A 烟测未接入: " + name)
 
 # ---------- 输出 ----------
 print("=" * 62)

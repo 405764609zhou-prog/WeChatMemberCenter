@@ -459,6 +459,25 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     return changed;
 }
 
+- (NSDictionary *)readOnlyOrderFreightForCustomer:(NSString *)customer at:(NSDate *)date {
+    if (!customer.length) return @{};
+    @synchronized (self) {
+        NSDictionary *account = [self readState][@"accounts"][customer];
+        NSInteger cents = 0;
+        NSDate *lastGrant = nil;
+        for (NSDictionary *lot in account[@"lots"]) {
+            NSDate *end = lot[@"expiresAt"];
+            if (!end || [end compare:date] == NSOrderedDescending) cents += [lot[@"remaining"] integerValue];
+        }
+        for (NSDictionary *entry in account[@"ledger"]) {
+            NSDate *issued = entry[@"date"];
+            if ([entry[@"kind"] isEqual:@"grant"] && [issued isKindOfClass:NSDate.class])
+                lastGrant = lastGrant ? [lastGrant laterDate:issued] : issued;
+        }
+        return lastGrant ? @{@"balance":@(cents), @"lastGrant":lastGrant} : @{@"balance":@(cents)};
+    }
+}
+
 - (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date {
     if (!customer.length) return @{};
     @synchronized (self) {

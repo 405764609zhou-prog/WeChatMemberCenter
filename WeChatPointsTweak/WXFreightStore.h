@@ -11,6 +11,7 @@ FOUNDATION_EXPORT NSString * const WXFreightDidChangeNotification;
 + (NSDate *)defaultExpirationFromDate:(NSDate *)date;
 + (NSString *)labelForExpiration:(NSDate *)end;
 - (NSDictionary *)overviewAt:(NSDate *)date;
+- (NSDictionary *)readOnlyOrderFreightForCustomer:(NSString *)customer at:(NSDate *)date;
 - (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date;
 - (NSDictionary<NSString *, NSNumber *> *)balancesAt:(NSDate *)date;
 - (NSDictionary *)apply:(NSString *)kind cents:(NSInteger)cents customer:(NSString *)customer

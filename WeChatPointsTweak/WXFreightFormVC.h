@@ -6,6 +6,8 @@
 @property (nonatomic, copy) NSString *expiryText;
 @property (nonatomic, assign) NSUInteger batchCount;
 @property (nonatomic, copy) NSString *actionTitle;
+@property (nonatomic, copy) NSString *initialAmount;
+@property (nonatomic, copy) NSString *initialNote;
 @property (nonatomic, copy) void (^submit)(WXFreightFormVC *form, NSInteger cents, NSString *note);
 - (void)showMessage:(NSString *)title detail:(NSString *)detail;
 @end

@@ -24,7 +24,8 @@ case "${1:-core}" in
         ;;
     *) printf 'Usage: %s [core|full]\n' "$0" >&2; exit 2 ;;
 esac
-capture_names+=(33-sales-order-drawer)
+capture_names+=(33-sales-order-drawer 34-sales-order-slip 35-sales-order-brand 36-sales-order-matrix
+    37-sales-order-multi-drawer 38-sales-order-freight-warning)
 mkdir -p "$bundle"
 
 stage() {
@@ -251,6 +252,6 @@ for name in "${capture_names[@]}"; do
     fi
     cp "$documents/$name.png" "$previews/"
 done
-cp "$report" "$documents/07-audit-results.txt" "$documents/34-sales-order-slip.png" "$previews/"
+cp "$report" "$documents/07-audit-results.txt" "$previews/"
 cat "$documents/07-audit-results.txt"
 stage "Simulator validation finished"

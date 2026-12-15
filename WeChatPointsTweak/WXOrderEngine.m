@@ -1,4 +1,5 @@
 #import "WXOrderEngine.h"
+#import "WXSalesOrderDraft.h"
 
 
 NSString * const WXOrderErrorDomain = @"WXOrderErrorDomain";
@@ -72,6 +73,37 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
     BOOL neg = cents < 0;
     long long absCents = llabs((long long)cents);
     return [NSString stringWithFormat:@"%@%lld.%02lld", neg ? @"-" : @"", absCents / 100LL, absCents % 100LL];
+}
+
++ (NSString *)yuan:(NSString *)amount {
+    return [@"¥" stringByAppendingString:[self format2DP:[self decimalFromString:amount]]];
+}
+
++ (NSString *)normalizedHeight:(NSString *)height {
+    NSString *value = [height stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([value hasSuffix:@"米"]) value = [[value substringToIndex:value.length - 1]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (!value.length) return @"";
+    if ([value rangeOfString:@"^[0-9]{1,3}(\\.[0-9]{1,3})?$" options:NSRegularExpressionSearch].location == NSNotFound ||
+        [[self decimalFromString:value] compare:NSDecimalNumber.zero] != NSOrderedDescending) return nil;
+    return [self decimalFromString:value].stringValue;
+}
+
++ (NSDictionary *)buildFabricNamed:(NSString *)name height:(NSString *)height color:(NSString *)color
+    lengths:(NSString *)lengths price:(NSString *)price error:(NSError **)error {
+    NSString *normalized = [self normalizedHeight:height];
+    if (!normalized) {
+        if (error) *error = [NSError errorWithDomain:WXOrderErrorDomain code:WXOrderErrorInvalidInput
+            userInfo:@{NSLocalizedDescriptionKey:@"请输入有效门幅，例如 2.8。"}];
+        return nil;
+    }
+    NSMutableDictionary *line = [[self buildLineItemWithProductID:nil productName:name spec:color
+        lengthsRaw:lengths unit:@"米" unitPrice:price source:@"manual" error:error] mutableCopy];
+    if (!line) return nil;
+    line[@"height"] = normalized;
+    line[@"color"] = line[@"spec"];
+    line[@"raw_segments"] = lengths;
+    return line;
 }
 
 + (WXOrderParsedYardage *)parseYardageInput:(NSString *)rawInput {
@@ -275,28 +307,27 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
     NSMutableString *txt = [NSMutableString stringWithFormat:@"【销货确认单】%@\n", order[@"order_id"] ?: @""];
     [txt appendFormat:@"客户：%@\n", customerName ?: @""];
     [txt appendString:@"--------------------\n"];
-    NSArray<NSDictionary *> *items = order[@"items_json"] ?: @[];
-    for (NSUInteger i = 0; i < items.count; i++) {
-        NSDictionary *it = items[i];
-        NSString *spec = [it[@"spec"] length] ? [NSString stringWithFormat:@"（%@）", it[@"spec"]] : @"";
-        NSArray<NSString *> *segs = it[@"lengths"] ?: @[];
-        NSString *segDesc = segs.count > 1 ? [NSString stringWithFormat:@" [%@]", [segs componentsJoinedByString:@"+"]] : @"";
-        if (showPrice) {
-            [txt appendFormat:@"%lu. %@%@｜%@匹 共%@%@%@ × ¥%@ = ¥%@\n",
-             (unsigned long)(i + 1), it[@"product_name"], spec, it[@"piece_count"], it[@"quantity"],
-             it[@"unit"] ?: @"米", segDesc, it[@"unit_price"], it[@"subtotal"]];
-        } else {
-            [txt appendFormat:@"%lu. %@%@｜%@匹 共%@%@%@\n",
-             (unsigned long)(i + 1), it[@"product_name"], spec, it[@"piece_count"], it[@"quantity"],
-             it[@"unit"] ?: @"米", segDesc];
+    NSDictionary *visible = params[@"layout_template"][@"visibleFields"];
+    NSArray *groups = [WXSalesOrderDraft groupsForItems:order[@"items_json"] ?: @[]];
+    for (NSDictionary *group in groups) {
+        [txt appendFormat:@"%@",group[@"product_name"]];
+        if ((!visible || [visible[@"height"] boolValue]) && [group[@"height"] length])
+            [txt appendFormat:@" · %@米",group[@"height"]];
+        if (!visible || [visible[@"segments"] boolValue]) {
+            NSArray *detail = !visible || [visible[@"color"] boolValue] ? group[@"details"] : group[@"lengths"];
+            [txt appendFormat:@"｜%@",[detail componentsJoinedByString:@" · "]];
         }
+        if (!visible || [visible[@"rolls"] boolValue]) [txt appendFormat:@"｜%@匹",group[@"piece_count"]];
+        [txt appendFormat:@"｜%@米",group[@"quantity"]];
+        if (showPrice) [txt appendFormat:@" × %@ = %@",[self yuan:group[@"unit_price"]],[self yuan:group[@"subtotal"]]];
+        [txt appendString:@"\n"];
     }
     [txt appendString:@"--------------------\n"];
     [txt appendFormat:@"合计：%@ 匹｜总米数：%@ 米", order[@"total_pieces"], order[@"total_meterage"]];
-    if (showPrice) [txt appendFormat:@"｜货款 ¥%@", order[@"goods_amount"]];
+    if (showPrice) [txt appendFormat:@"｜货款 %@", [self yuan:order[@"goods_amount"]]];
     [txt appendString:@"\n"];
     if (showPrice && showSubsidy && [self centsFromDecimalString:order[@"shipping_subsidy"]] > 0) {
-        [txt appendFormat:@"运费抵扣：-¥%@｜实付：¥%@\n", order[@"shipping_subsidy"], order[@"payable_amount"]];
+        [txt appendFormat:@"运费抵扣：−%@｜实付：%@\n", [self yuan:order[@"shipping_subsidy"]], [self yuan:order[@"payable_amount"]]];
     }
     if (showPoints) {
         [txt appendFormat:@"确认成单赠送积分：%@ 分\n", order[@"points_awarded"]];
