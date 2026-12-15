@@ -2040,113 +2040,235 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     WXMemberCustomerVC *detail = [[WXMemberCustomerVC alloc] initWithWxid:customer];
     UITableViewController *freightPage = (UITableViewController *)[WXSettingsVC freightManagementPage];
     WXSettingsVC *notice = (WXSettingsVC *)[WXSettingsVC customerNoticePage];
-    [navigation setViewControllers:@[root, detail] animated:NO];
-    void (^select)(UITableViewController *, NSInteger, NSInteger) = ^(UITableViewController *page, NSInteger section, NSInteger row) {
+    __block WXSettingsVC *customers = nil;
+
+    NSString *(^describeNav)(void) = ^NSString *{
+        NSMutableArray *stack = [NSMutableArray array];
+        for (UIViewController *vc in navigation.viewControllers) [stack addObject:NSStringFromClass(vc.class)];
+        UIViewController *top = navigation.topViewController;
+        return [NSString stringWithFormat:@"stack=[%@], top=%@('%@'), presented=%@('%@'), navTC=%d, topTC=%d, win=%d",
+            [stack componentsJoinedByString:@"->"],
+            NSStringFromClass(top.class), top.title ?: @"",
+            top.presentedViewController ? NSStringFromClass(top.presentedViewController.class) : @"none",
+            top.presentedViewController.title ?: @"",
+            navigation.transitionCoordinator != nil,
+            top.transitionCoordinator != nil,
+            top.viewIfLoaded.window != nil];
+    };
+    BOOL (^isTopClass)(NSString *) = ^BOOL(NSString *className) {
+        Class cls = NSClassFromString(className);
+        return cls && [navigation.topViewController isKindOfClass:cls];
+    };
+    BOOL (^selectRow)(UITableViewController *, NSInteger, NSInteger, NSString *) = ^BOOL(UITableViewController *page, NSInteger section, NSInteger row, NSString *label) {
+        BOOL navOK = (page.navigationController == navigation);
+        BOOL topOK = (navigation.topViewController == page);
+        BOOL delOK = (page.tableView.delegate != nil);
+        BOOL idleOK = (navigation.transitionCoordinator == nil);
+        if (!(navOK && topOK && delOK && idleOK)) {
+            NSString *msg = [NSString stringWithFormat:@"Pre-tap guard failed for %@ (navOK=%d, topOK=%d, delOK=%d, idleOK=%d, %@)",
+                label, navOK, topOK, delOK, idleOK, describeNav()];
+            [self recordStage:msg];
+            [self check:NO message:msg];
+            return NO;
+        }
         [page.tableView.delegate tableView:page.tableView didSelectRowAtIndexPath:
             [NSIndexPath indexPathForRow:row inSection:section]];
+        return YES;
+    };
+    BOOL (^tapButton)(NSString *, NSString *) = ^BOOL(NSString *identifier, NSString *label) {
+        UIButton *btn = (UIButton *)ViewWithIdentifier(navigation.topViewController.view, identifier);
+        if (![btn isKindOfClass:UIButton.class]) {
+            NSString *msg = [NSString stringWithFormat:@"Pre-tap button '%@' missing for %@ (%@)",
+                identifier, label, describeNav()];
+            [self recordStage:msg];
+            [self check:NO message:msg];
+            return NO;
+        }
+        [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+        return YES;
     };
     void (^pop)(void) = ^{ [navigation popViewControllerAnimated:NO]; };
-    NSArray *steps = @[
-        ^NSString *{ select(detail, 1, 2); return @"20-purchase-history"; },
-        ^NSString *{ pop(); select(detail, 1, 3); return @"21-points-account"; },
-        ^NSString *{ pop(); select(detail, 3, 1); return @"22-customer-freight"; },
-        ^NSString *{
-            UISegmentedControl *filter = (UISegmentedControl *)ViewWithIdentifier(navigation.topViewController.view, @"freight-ledger-filter");
-            [self check:filter.numberOfSegments == 4 message:@"Freight history filter did not open"];
-            filter.selectedSegmentIndex = 2;
-            [filter sendActionsForControlEvents:UIControlEventValueChanged];
-            UITableViewController *account = (UITableViewController *)navigation.topViewController;
-            UITableViewCell *entry = [account.tableView.dataSource tableView:account.tableView
-                cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-            [self check:[entry.textLabel.text containsString:@"50.00"]
-                message:[NSString stringWithFormat:@"Freight usage filter did not show the actual debit: %@", entry.textLabel.text]];
-            [account.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
-                atScrollPosition:UITableViewScrollPositionBottom animated:NO];
-            return @"23-freight-ledger";
-        },
-        ^NSString *{
-            [(UIButton *)ViewWithIdentifier(navigation.topViewController.view, @"freight-account-grant")
-                sendActionsForControlEvents:UIControlEventTouchUpInside];
-            return @"24-freight-grant";
-        },
-        ^NSString *{
-            pop();
-            [(UIButton *)ViewWithIdentifier(navigation.topViewController.view, @"freight-account-debit")
-                sendActionsForControlEvents:UIControlEventTouchUpInside];
-            return @"25-freight-debit";
-        },
-        ^NSString *{
-            pop();
-            [(UIButton *)ViewWithIdentifier(navigation.topViewController.view, @"freight-account-restore")
-                sendActionsForControlEvents:UIControlEventTouchUpInside];
-            return @"26-freight-restore";
-        },
-        ^NSString *{
-            [navigation setViewControllers:@[root, freightPage] animated:NO];
-            select(freightPage, 0, 0);
-            return nil;
-        },
-        ^NSString *{
-            UITextField *amount = (UITextField *)ViewWithIdentifier(navigation.topViewController.view, @"freight-form-amount");
-            amount.text = @"50";
-            [amount sendActionsForControlEvents:UIControlEventEditingChanged];
-            UILabel *estimate = (UILabel *)ViewWithIdentifier(navigation.topViewController.view, @"freight-batch-estimate");
-            [self check:[estimate.text containsString:@"预计发放"]
-                message:[NSString stringWithFormat:@"Batch amount did not update the preview: %@", navigation.topViewController.title]];
-            return @"27-freight-batch";
-        },
-        ^NSString *{
-            [(UIButton *)ViewWithIdentifier(navigation.topViewController.view, @"freight-form-submit")
-                sendActionsForControlEvents:UIControlEventTouchUpInside];
-            return @"28-freight-confirm";
-        }
+
+    __block BOOL freightOpened = NO;
+    __block BOOL batchOpened = NO;
+    NSArray<NSDictionary *> *steps = @[
+        @{@"label":@"set-detail", @"action":^{ [navigation setViewControllers:@[root, detail] animated:NO]; },
+          @"ready":^BOOL{ return navigation.topViewController == detail && detail.navigationController == navigation && detail.tableView.delegate != nil && detail.tableView.numberOfSections >= 4; }},
+        @{@"label":@"20-purchase-history", @"preview":@"20-purchase-history",
+          @"action":^{ selectRow(detail, 1, 2, @"20-purchase-history"); },
+          @"ready":^BOOL{ return isTopClass(@"WXCustomerRecordsVC"); }},
+        @{@"label":@"pop-after-20", @"action":pop,
+          @"ready":^BOOL{ return navigation.topViewController == detail; }},
+        @{@"label":@"21-points-account", @"preview":@"21-points-account",
+          @"action":^{ selectRow(detail, 1, 3, @"21-points-account"); },
+          @"ready":^BOOL{ return isTopClass(@"WXCustomerRecordsVC"); }},
+        @{@"label":@"pop-after-21", @"action":pop,
+          @"ready":^BOOL{ return navigation.topViewController == detail; }},
+        @{@"label":@"22-customer-freight", @"preview":@"22-customer-freight",
+          @"action":^{ selectRow(detail, 3, 1, @"22-customer-freight"); },
+          @"ready":^BOOL{ return isTopClass(@"WXCustomerFreightVC") && ViewWithIdentifier(navigation.topViewController.view, @"freight-ledger-filter") != nil; },
+          @"afterReady":^(BOOL ready){ freightOpened = ready; }},
+        @{@"label":@"23-freight-ledger", @"preview":@"23-freight-ledger",
+          @"action":^{
+              if (!freightOpened) return;
+              UISegmentedControl *filter = (UISegmentedControl *)ViewWithIdentifier(navigation.topViewController.view, @"freight-ledger-filter");
+              [self check:filter.numberOfSegments == 4 message:@"Freight history filter did not open"];
+              filter.selectedSegmentIndex = 2;
+              [filter sendActionsForControlEvents:UIControlEventValueChanged];
+              UITableViewController *account = (UITableViewController *)navigation.topViewController;
+              UITableViewCell *entry = [account.tableView.dataSource tableView:account.tableView
+                  cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+              [self check:[entry.textLabel.text containsString:@"50.00"]
+                  message:[NSString stringWithFormat:@"Freight usage filter did not show the actual debit: %@", entry.textLabel.text]];
+              [account.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
+                  atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+          }},
+        @{@"label":@"24-freight-grant", @"preview":@"24-freight-grant",
+          @"action":^{ if (freightOpened) tapButton(@"freight-account-grant", @"24-freight-grant"); },
+          @"ready":^BOOL{ return !freightOpened || (isTopClass(@"WXFreightFormVC") && ViewWithIdentifier(navigation.topViewController.view, @"freight-form-amount") != nil); }},
+        @{@"label":@"pop-after-24", @"action":^{ if (freightOpened) pop(); },
+          @"ready":^BOOL{ return !freightOpened || (isTopClass(@"WXCustomerFreightVC") && ViewWithIdentifier(navigation.topViewController.view, @"freight-account-debit") != nil); }},
+        @{@"label":@"25-freight-debit", @"preview":@"25-freight-debit",
+          @"action":^{ if (freightOpened) tapButton(@"freight-account-debit", @"25-freight-debit"); },
+          @"ready":^BOOL{ return !freightOpened || (isTopClass(@"WXFreightFormVC") && ViewWithIdentifier(navigation.topViewController.view, @"freight-form-amount") != nil); }},
+        @{@"label":@"pop-after-25", @"action":^{ if (freightOpened) pop(); },
+          @"ready":^BOOL{ return !freightOpened || (isTopClass(@"WXCustomerFreightVC") && ViewWithIdentifier(navigation.topViewController.view, @"freight-account-restore") != nil); }},
+        @{@"label":@"26-freight-restore", @"preview":@"26-freight-restore",
+          @"action":^{ if (freightOpened) tapButton(@"freight-account-restore", @"26-freight-restore"); },
+          @"ready":^BOOL{ return !freightOpened || (isTopClass(@"WXFreightFormVC") && ViewWithIdentifier(navigation.topViewController.view, @"freight-form-amount") != nil); }},
+        @{@"label":@"set-freight-page", @"action":^{ [navigation setViewControllers:@[root, freightPage] animated:NO]; },
+          @"ready":^BOOL{ return navigation.topViewController == freightPage && freightPage.navigationController == navigation && freightPage.tableView.delegate != nil && freightPage.tableView.numberOfSections >= 1 && [freightPage.tableView numberOfRowsInSection:0] >= 1; }},
+        @{@"label":@"open-freight-batch",
+          @"action":^{ selectRow(freightPage, 0, 0, @"open-freight-batch"); },
+          @"ready":^BOOL{ return isTopClass(@"WXFreightBatchVC") && ViewWithIdentifier(navigation.topViewController.view, @"freight-form-amount") != nil && ViewWithIdentifier(navigation.topViewController.view, @"freight-batch-estimate") != nil; },
+          @"afterReady":^(BOOL ready){ batchOpened = ready; }},
+        @{@"label":@"27-freight-batch", @"preview":@"27-freight-batch",
+          @"action":^{
+              if (!batchOpened) return;
+              UITextField *amount = (UITextField *)ViewWithIdentifier(navigation.topViewController.view, @"freight-form-amount");
+              amount.text = @"50";
+              [amount sendActionsForControlEvents:UIControlEventEditingChanged];
+              UILabel *estimate = (UILabel *)ViewWithIdentifier(navigation.topViewController.view, @"freight-batch-estimate");
+              [self check:[estimate.text containsString:@"预计发放"]
+                  message:[NSString stringWithFormat:@"Batch amount did not update the preview: %@", navigation.topViewController.title]];
+          }},
+        @{@"label":@"28-freight-confirm", @"preview":@"28-freight-confirm",
+          @"action":^{ if (batchOpened) tapButton(@"freight-form-submit", @"28-freight-confirm"); },
+          @"ready":^BOOL{ return !batchOpened || (navigation.topViewController.presentedViewController != nil && navigation.topViewController.presentedViewController.transitionCoordinator == nil); }}
     ];
-    [self runDesignPreviewSteps:steps index:0 completion:^{
+    [self runDesignPreviewSteps:steps index:0 navigation:navigation describeNav:describeNav completion:^{
         UIViewController *batch = navigation.topViewController;
-        [self check:[batch.presentedViewController.title isEqualToString:@"确认批量发放"]
-            message:@"Batch did not require a second confirmation"];
-        [batch dismissViewControllerAnimated:NO completion:^{
-            [navigation setViewControllers:@[root, notice] animated:NO];
-            [notice editPurchaseNoticeInNavigation:navigation];
-            NSArray *noticeSteps = @[
-                ^NSString *{ return @"29-notice-template-editor"; },
-                ^NSString *{
-                    UISegmentedControl *segment = (UISegmentedControl *)ViewWithIdentifier(navigation.topViewController.view, @"notice-preview-switch");
-                    [self check:segment.numberOfSegments == 2 message:@"The template editor lost its preview switch"];
-                    segment.selectedSegmentIndex = 1;
-                    [segment sendActionsForControlEvents:UIControlEventValueChanged];
-                    return @"30-notice-preview";
-                },
-                ^NSString *{
-                    [navigation setViewControllers:@[root, freightPage] animated:NO];
-                    [freightPage editExpirationDay];
-                    return @"31-freight-custom-expiry";
-                },
-                ^NSString *{
-                    WXSettingsVC *customers = (WXSettingsVC *)[WXSettingsVC managementPageForCustomers:YES];
-                    [navigation setViewControllers:@[root, customers] animated:NO];
-                    UIBarButtonItem *groups = customers.navigationItem.rightBarButtonItem;
-                    [UIApplication.sharedApplication sendAction:groups.action to:groups.target from:groups forEvent:nil];
-                    return @"32-customer-level-groups";
-                }
+        if (batchOpened) {
+            [self check:[batch.presentedViewController.title isEqualToString:@"确认批量发放"]
+                message:[NSString stringWithFormat:@"Batch did not require a second confirmation (%@)", describeNav()]];
+        }
+        dispatch_block_t runNoticePhase = ^{
+            NSArray<NSDictionary *> *noticeSteps = @[
+                @{@"label":@"set-notice", @"action":^{ [navigation setViewControllers:@[root, notice] animated:NO]; },
+                  @"ready":^BOOL{ return navigation.topViewController == notice; }},
+                @{@"label":@"29-notice-template-editor", @"preview":@"29-notice-template-editor",
+                  @"action":^{ [notice editPurchaseNoticeInNavigation:navigation]; },
+                  @"ready":^BOOL{ return isTopClass(@"WXTextEditorVC") && ViewWithIdentifier(navigation.topViewController.view, @"notice-preview-switch") != nil; }},
+                @{@"label":@"30-notice-preview", @"preview":@"30-notice-preview",
+                  @"action":^{
+                      UISegmentedControl *segment = (UISegmentedControl *)ViewWithIdentifier(navigation.topViewController.view, @"notice-preview-switch");
+                      [self check:segment.numberOfSegments == 2 message:@"The template editor lost its preview switch"];
+                      segment.selectedSegmentIndex = 1;
+                      [segment sendActionsForControlEvents:UIControlEventValueChanged];
+                  }},
+                @{@"label":@"set-freight-for-expiry", @"action":^{ [navigation setViewControllers:@[root, freightPage] animated:NO]; },
+                  @"ready":^BOOL{ return navigation.topViewController == freightPage && freightPage.navigationController == navigation; }},
+                @{@"label":@"31-freight-custom-expiry", @"preview":@"31-freight-custom-expiry",
+                  @"action":^{ [freightPage editExpirationDay]; },
+                  @"ready":^BOOL{ return isTopClass(@"WXFreightExpiryVC"); }},
+                @{@"label":@"set-customers-page",
+                  @"action":^{
+                      customers = (WXSettingsVC *)[WXSettingsVC managementPageForCustomers:YES];
+                      [navigation setViewControllers:@[root, customers] animated:NO];
+                  },
+                  @"ready":^BOOL{ return navigation.topViewController == customers && customers.navigationItem.rightBarButtonItem != nil; }},
+                @{@"label":@"32-customer-level-groups", @"preview":@"32-customer-level-groups",
+                  @"action":^{
+                      UIBarButtonItem *groups = customers.navigationItem.rightBarButtonItem;
+                      [UIApplication.sharedApplication sendAction:groups.action to:groups.target from:groups forEvent:nil];
+                  },
+                  @"ready":^BOOL{ return isTopClass(@"WXLevelCustomersVC"); }}
             ];
-            [self runDesignPreviewSteps:noticeSteps index:0 completion:^{
+            [self runDesignPreviewSteps:noticeSteps index:0 navigation:navigation describeNav:describeNav completion:^{
                 WXSettings.shared.testMode = testMode;
                 [self writeReport];
             }];
-        }];
+        };
+        if (batch.presentedViewController) {
+            [batch dismissViewControllerAnimated:NO completion:runNoticePhase];
+        } else {
+            runNoticePhase();
+        }
     }];
 }
 
-- (void)runDesignPreviewSteps:(NSArray *)steps index:(NSUInteger)index completion:(dispatch_block_t)done {
+- (void)waitForNavigation:(UINavigationController *)navigation
+                    ready:(BOOL (^)(void))ready
+                  attempt:(NSUInteger)attempt
+               completion:(void (^)(BOOL settled))completion {
+    [self.window layoutIfNeeded];
+    UIViewController *top = navigation.topViewController;
+    BOOL transitionIdle = (navigation.transitionCoordinator == nil && top.transitionCoordinator == nil);
+    BOOL windowAttached = (top.viewIfLoaded.window != nil);
+    BOOL targetReady = (!ready || ready());
+    if (transitionIdle && windowAttached && targetReady) {
+        completion(YES);
+        return;
+    }
+    if (attempt >= 30) {
+        completion(NO);
+        return;
+    }
+    id<UIViewControllerTransitionCoordinator> tc = navigation.transitionCoordinator ?: top.transitionCoordinator;
+    if (tc && attempt == 0) {
+        __block BOOL advanced = NO;
+        dispatch_block_t advance = ^{
+            if (advanced) return;
+            advanced = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [self waitForNavigation:navigation ready:ready attempt:attempt + 1 completion:completion];
+            });
+        };
+        [tc animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) { advance(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), advance);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self waitForNavigation:navigation ready:ready attempt:attempt + 1 completion:completion];
+    });
+}
+
+- (void)runDesignPreviewSteps:(NSArray<NSDictionary *> *)steps
+                        index:(NSUInteger)index
+                   navigation:(UINavigationController *)navigation
+                  describeNav:(NSString *(^)(void))describeNav
+                   completion:(dispatch_block_t)done {
     if (index >= steps.count) { done(); return; }
-    NSString *(^open)(void) = steps[index];
-    __block NSString *name;
-    [UIView performWithoutAnimation:^{ name = open(); }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.44 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self.window layoutIfNeeded];
-        if (name.length) [self savePreview:name];
-        [self runDesignPreviewSteps:steps index:index + 1 completion:done];
+    NSDictionary *step = steps[index];
+    NSString *label = step[@"label"] ?: [NSString stringWithFormat:@"step-%lu", (unsigned long)index];
+    NSString *preview = step[@"preview"];
+    dispatch_block_t action = step[@"action"];
+    BOOL (^ready)(void) = step[@"ready"];
+    void (^afterReady)(BOOL) = step[@"afterReady"];
+    if (action) [UIView performWithoutAnimation:action];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self waitForNavigation:navigation ready:ready attempt:0 completion:^(BOOL settled) {
+            [self.window layoutIfNeeded];
+            if (!settled) {
+                NSString *diag = [NSString stringWithFormat:@"Design navigation step '%@' timed out (%@)",
+                    label, describeNav ? describeNav() : @""];
+                [self recordStage:diag];
+                [self check:NO message:diag];
+            }
+            if (afterReady) afterReady(settled);
+            if (preview.length) [self savePreview:preview];
+            [self runDesignPreviewSteps:steps index:index + 1 navigation:navigation describeNav:describeNav completion:done];
+        }];
     });
 }
 - (void)verifyRepurchaseLedgerRoster:(WXPointsStore *)store navigation:(UINavigationController *)navigation
