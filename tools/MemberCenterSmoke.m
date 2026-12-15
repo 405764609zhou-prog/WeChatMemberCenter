@@ -788,10 +788,34 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             [navigation pushViewController:detail animated:NO];
             [detail loadViewIfNeeded];
             [detail.tableView layoutIfNeeded];
-            [self check:navigation.topViewController == detail &&
-                [detail.title isEqualToString:@"陈测试"] && detail.tableView.numberOfSections == 4
-                message:[NSString stringWithFormat:@"Customer screen did not render: top=%@ title=%@ sections=%ld",
-                    NSStringFromClass([navigation.topViewController class]), detail.title, (long)detail.tableView.numberOfSections]];
+            UITableView *detailTable = detail.tableView;
+            NSArray<NSString *> *expectedSections = @[@"收货与偏好", @"会员账本与流水", @"跟进历史", @"运费补贴账户", @"历史订单"];
+            NSMutableArray<NSString *> *sectionTitles = [NSMutableArray array];
+            for (NSInteger section = 0; section < detailTable.numberOfSections; section++) {
+                NSString *title = [detailTable.dataSource tableView:detailTable titleForHeaderInSection:section];
+                [sectionTitles addObject:title ?: @""];
+            }
+            [self check:navigation.topViewController == detail && [detail.title isEqualToString:@"陈测试"] &&
+                [sectionTitles isEqualToArray:expectedSections]
+                message:[NSString stringWithFormat:@"Customer detail sections did not match: %@", sectionTitles]];
+
+            NSInteger historySection = [sectionTitles indexOfObject:@"历史订单"];
+            NSIndexPath *historyRow = historySection != NSNotFound && [detailTable numberOfRowsInSection:historySection] > 0
+                ? [NSIndexPath indexPathForRow:0 inSection:historySection] : nil;
+            UITableViewCell *historyCell = historyRow ? [detailTable.dataSource tableView:detailTable cellForRowAtIndexPath:historyRow] : nil;
+            BOOL hasHistoryLink = [historyCell.accessibilityIdentifier isEqualToString:@"customer-sales-orders"];
+            [self check:hasHistoryLink message:@"Customer detail did not expose the history orders link"];
+            if (hasHistoryLink) {
+                [UIView performWithoutAnimation:^{
+                    [detail tableView:detailTable didSelectRowAtIndexPath:historyRow];
+                    UIViewController *history = navigation.topViewController;
+                    [history loadViewIfNeeded];
+                    [self check:history != detail && [history.title isEqualToString:@"历史订单"] &&
+                        ViewWithIdentifier(history.view, @"sales-order-list") != nil
+                        message:@"Customer detail did not open the history orders list"];
+                    if (history != detail) [navigation popViewControllerAnimated:NO];
+                }];
+            }
             NSIndexPath *freightRow = [NSIndexPath indexPathForRow:0 inSection:3];
             UITableViewCell *freightBalance = [detail.tableView.dataSource tableView:detail.tableView cellForRowAtIndexPath:freightRow];
             [self check:([freightBalance.accessibilityLabel isEqualToString:@"运费补贴余额 0.00 元"] ||
@@ -1008,12 +1032,23 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:page];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UITableView *table = page.tableView;
-        UITableViewCell *first = [table.dataSource tableView:table
-            cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-        UIListContentConfiguration *content = (UIListContentConfiguration *)first.contentConfiguration;
-        NSString *expected = index == 0 ? @"客户通知" : @"跟进规则";
-        [self check:table.numberOfSections == 2 && [content.text isEqualToString:expected]
-            message:@"Settings home did not show the grouped mobile actions"];
+        NSMutableArray<NSString *> *primaryTitles = [NSMutableArray array];
+        if (table.numberOfSections > 0) {
+            for (NSInteger row = 0; row < [table numberOfRowsInSection:0]; row++) {
+                UITableViewCell *cell = [table.dataSource tableView:table
+                    cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+                UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+                if (content.text.length) [primaryTitles addObject:content.text];
+            }
+        }
+        BOOL groupedActions = table.numberOfSections == 2;
+        if (index == 0 && groupedActions) {
+            NSSet *expected = [NSSet setWithArray:@[@"客户通知", @"常用产品库", @"订单参数设置"]];
+            NSString *header = [table.dataSource tableView:table titleForHeaderInSection:0];
+            groupedActions = [header isEqualToString:@"基础配置"] && [expected isSubsetOfSet:[NSSet setWithArray:primaryTitles]];
+        } else if (index == 1) groupedActions = groupedActions && [primaryTitles.firstObject isEqualToString:@"跟进规则"];
+        [self check:groupedActions message:[NSString stringWithFormat:@"Settings home %@ grouped actions did not match: %@",
+            page.title, primaryTitles]];
         [self savePreview:(index == 0 ? @"01-member-settings" : @"02-repurchase-settings")];
         [self previewSettingsPages:pages index:index + 1 restoring:navigation customer:customer];
     });
