@@ -805,17 +805,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             UITableViewCell *historyCell = historyRow ? [detailTable.dataSource tableView:detailTable cellForRowAtIndexPath:historyRow] : nil;
             BOOL hasHistoryLink = [historyCell.accessibilityIdentifier isEqualToString:@"customer-sales-orders"];
             [self check:hasHistoryLink message:@"Customer detail did not expose the history orders link"];
-            if (hasHistoryLink) {
-                [UIView performWithoutAnimation:^{
-                    [detail tableView:detailTable didSelectRowAtIndexPath:historyRow];
-                    UIViewController *history = navigation.topViewController;
-                    [history loadViewIfNeeded];
-                    [self check:history != detail && [history.title isEqualToString:@"历史订单"] &&
-                        ViewWithIdentifier(history.view, @"sales-order-list") != nil
-                        message:@"Customer detail did not open the history orders list"];
-                    if (history != detail) [navigation popViewControllerAnimated:NO];
-                }];
-            }
+            if (hasHistoryLink) [self auditCustomerOrdersRouteFor:customer row:historyRow];
             NSIndexPath *freightRow = [NSIndexPath indexPathForRow:0 inSection:3];
             UITableViewCell *freightBalance = [detail.tableView.dataSource tableView:detail.tableView cellForRowAtIndexPath:freightRow];
             [self check:([freightBalance.accessibilityLabel isEqualToString:@"运费补贴余额 0.00 元"] ||
@@ -1163,6 +1153,31 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self savePreview:@"07-role-editor"];
     [navigation popViewControllerAnimated:NO];
 }
+- (void)auditCustomerOrdersRouteFor:(NSString *)customer row:(NSIndexPath *)path {
+    // Use a separate stack so the history push cannot compete with the earlier customer preview transition.
+    WXMemberCustomerVC *profile = [[WXMemberCustomerVC alloc] initWithWxid:customer];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:profile];
+    [profile loadViewIfNeeded];
+    UITableView *profileTable = profile.tableView;
+    if (path.section >= profileTable.numberOfSections || path.row >= [profileTable numberOfRowsInSection:path.section]) {
+        [self check:NO message:@"Customer history row was missing from the isolated navigation stack"];
+        return;
+    }
+    [profile tableView:profileTable didSelectRowAtIndexPath:path];
+    UIViewController *destination = navigation.viewControllers.lastObject;
+    [destination loadViewIfNeeded];
+    UITableView *orders = [destination isKindOfClass:UITableViewController.class] ?
+        ((UITableViewController *)destination).tableView : nil;
+    [orders reloadData];
+    NSIndexPath *first = [NSIndexPath indexPathForRow:0 inSection:0];
+    UITableViewCell *empty = orders.numberOfSections > 0 && [orders numberOfRowsInSection:0] > 0 ?
+        [orders.dataSource tableView:orders cellForRowAtIndexPath:first] : nil;
+    BOOL opened = destination != profile && [destination.title isEqualToString:@"历史订单"] &&
+        [empty.textLabel.text isEqualToString:@"暂无符合条件的订单"];
+    [self check:opened message:[NSString stringWithFormat:@"Customer orders route: screen=%@ title=%@ first row=%@",
+        NSStringFromClass(destination.class), destination.title, empty.textLabel.text]];
+}
+
 - (void)auditSettingsRoutes:(NSMutableString *)audit {
     NSArray<UITableViewController *> *hubs = @[
         (UITableViewController *)[WXSettingsVC managementPageForCustomers:NO],

@@ -1667,7 +1667,6 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
             }]
         ];
         WXSettingsHubVC *hub = [[WXSettingsHubVC alloc] initWithTitle:@"会员设置" primary:primary support:support];
-        hub.primaryHeaderTitle = @"基础配置";
         WXSyncService *sync = [WXSyncService sharedService];
         WXSettings *cfg = [WXSettings shared];
         NSDictionary *rep = [sync cachedRepInfo];
@@ -1759,7 +1758,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
         ]];
 
         hub.customHeaderView = healthCard;
-        hub.primaryHeaderTitle = @"日常经营配置";
+        hub.primaryHeaderTitle = @"基础配置";
         hub.supportHeaderTitle = @"同步、安全与系统诊断";
         hub.supportFooterText = @"支持手机记账上传与商城兑换/奖励双向拉取；敏感操作受管理密码保护。";
         return hub;
