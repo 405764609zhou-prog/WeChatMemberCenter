@@ -2557,6 +2557,30 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     }
     [self check:pagesValid message:@"Stage A 20-group super-long order failed safe pagination"];
 
+    // Verify ERP table column width variants (large amounts, 1.15 font scale, no details, hidden prices, long order)
+    NSDictionary *bigAmountItem = [WXOrderEngine buildFabricNamed:@"高精密大额检验面料" height:@"2.8" color:@"08#深咖"
+        lengths:@"38.5+42.5+24" price:@"128.50" error:nil];
+    NSDictionary *bigOrder = bigAmountItem ? [WXOrderCoordinator createOrderForCustomer:customer name:@"大额ERP测试"
+        items:@[bigAmountItem] freight:@"" points:nil remark:@"" previewOnly:YES error:nil] : nil;
+    NSDictionary *erpScaledTpl = [WXSalesSlipTemplates parseJSON:@"{\"id\":\"erp-scaled\",\"name\":\"缩放ERP\",\"layoutStyle\":\"erp_table\",\"visibleFields\":{\"color\":false,\"segments\":false},\"scale\":{\"font\":1.15,\"spacing\":1.1}}" error:nil];
+    WXSalesSlipRenderResult *erpBigRes = bigOrder ? [WXSalesSlipRenderer renderSyncForOrder:bigOrder customerName:@"大额ERP测试"
+        customerLevel:nil params:[WXSalesSlipTemplates renderParameters:base template:[WXSalesSlipTemplates builtIns][0] hidePrices:NO]] : nil;
+    WXSalesSlipRenderResult *erpScaledRes = (bigOrder && erpScaledTpl) ? [WXSalesSlipRenderer renderSyncForOrder:bigOrder customerName:@"大额ERP测试"
+        customerLevel:nil params:[WXSalesSlipTemplates renderParameters:base template:erpScaledTpl hidePrices:NO]] : nil;
+    NSDictionary *erpHiddenParams = erpScaledTpl ? [WXSalesSlipTemplates renderParameters:base template:erpScaledTpl hidePrices:YES] : nil;
+    WXSalesSlipRenderResult *erpHiddenRes = (bigOrder && erpHiddenParams) ? [WXSalesSlipRenderer renderSyncForOrder:bigOrder customerName:@"大额ERP测试"
+        customerLevel:nil params:erpHiddenParams] : nil;
+    NSString *erpHiddenText = (bigOrder && erpHiddenParams) ? [WXOrderEngine confirmationTextForOrder:bigOrder customerName:@"大额ERP测试" params:erpHiddenParams] : @"";
+    WXSalesSlipRenderResult *erpLongRes = hugeOrder ? [WXSalesSlipRenderer renderSyncForOrder:hugeOrder customerName:@"超长分页测试"
+        customerLevel:nil params:[WXSalesSlipTemplates renderParameters:base template:[WXSalesSlipTemplates builtIns][0] hidePrices:NO]] : nil;
+    BOOL erpLongOK = erpLongRes.image && erpLongRes.pages.count >= 1 && !erpLongRes.clipOverflowCount;
+    for (UIImage *pg in erpLongRes.pages ?: @[]) erpLongOK &= CGImageGetHeight(pg.CGImage) <= 7500;
+    [self check:erpBigRes.pixelWidth == 1125 && erpBigRes.image && !erpBigRes.clipOverflowCount &&
+        erpScaledRes.image && !erpScaledRes.clipOverflowCount &&
+        erpHiddenRes.image && !erpHiddenRes.clipOverflowCount &&
+        ![erpHiddenRes.drawnColumns containsObject:@"unit_price"] && ![erpHiddenText containsString:@"¥"] && erpLongOK
+        message:@"Stage A ERP column width variants (large amount, font scale, no details, hidden price, long order) failed"];
+
     // Verify P1-09 product import preview stats (added/existing/conflict/overflow) and 40-height guard
     NSMutableArray *over40 = [NSMutableArray array];
     for (NSUInteger h = 1; h <= 41; h++) {

@@ -208,12 +208,23 @@ static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSAr
     y += gap;
 
     if (erp) {
+        CGFloat indexW = 22, nameW = 74, qtyW = 56;
+        CGFloat priceW = price ? 50 : 0, subtotalW = price ? 54 : 0;
+        CGFloat detailW = w - indexW - nameW - qtyW - priceW - subtotalW;
         NSMutableArray *labels = [@[@"序号",@"品名 / 门幅"] mutableCopy];
-        NSMutableArray *widths = [@[@26,@82] mutableCopy];
-        if (details || colorCodes) { [labels addObject:@"色号与细码明细"]; [widths addObject:price ? @101 : @177]; }
-        else widths[1] = price ? @183 : @259;
-        [labels addObject:rolls ? @"匹数 / 米数" : @"米数"]; [widths addObject:@58];
-        if (price) { [labels addObjectsFromArray:@[@"单价",@"小计"]]; [widths addObjectsFromArray:@[@38,@38]]; }
+        NSMutableArray *widths = [@[@(indexW),@(nameW)] mutableCopy];
+        if (details || colorCodes) {
+            [labels addObject:@"色号与细码明细"];
+            [widths addObject:@(detailW)];
+        } else {
+            widths[1] = @(nameW + detailW);
+        }
+        [labels addObject:rolls ? @"匹数 / 米数" : @"米数"];
+        [widths addObject:@(qtyW)];
+        if (price) {
+            [labels addObjectsFromArray:@[@"单价",@"小计"]];
+            [widths addObjectsFromArray:@[@(priceW),@(subtotalW)]];
+        }
         y += WXSlipTableLine(c,labels,widths,y,gap,bold,WXSlipContrast(table),table,line);
         NSUInteger number = groupStartNumber;
         for (NSDictionary *g in groups) {
