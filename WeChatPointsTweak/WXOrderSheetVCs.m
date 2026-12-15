@@ -429,7 +429,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
         image.isAccessibilityElement = YES;
         image.accessibilityLabel = @"销货确认单图片";
         [image.heightAnchor constraintEqualToAnchor:image.widthAnchor multiplier:(CGFloat)result.pixelHeight / result.pixelWidth].active = YES;
-        NSData *png = UIImagePNGRepresentation(result.image);
+        NSData *png = result.pngData;
         if (png) [page.stack addArrangedSubview:WXOrderAction(@"复制高清 PNG", YES, ^{
             [UIPasteboard.generalPasteboard setData:png forPasteboardType:@"public.png"];
         })];

@@ -17,6 +17,7 @@
     dispatch_once(&once, ^{ renderQueue = dispatch_queue_create("local.wxmember.sales-slip", DISPATCH_QUEUE_SERIAL); });
     dispatch_async(renderQueue, ^{
         WXSalesSlipRenderResult *res = [self renderSyncForOrder:order customerName:customerName customerLevel:levelName params:params];
+        if (res.image) res.pngData = UIImagePNGRepresentation(res.image);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (completion) completion(res);
         });

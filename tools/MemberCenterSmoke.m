@@ -2275,10 +2275,13 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         if (allowed && priceEdit) latest = [WXOrderCoordinator editOrder:priceEdit items:@[line(@"60",@"29")]
             freight:@"" points:@60 reason:@"改单" error:nil];
     }];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+    BOOL invalidatedAfterLock = !WXAppLock.shared.orderActionAuthorized &&
+        [[WXAppLock.shared valueForKey:@"lastVerifiedAt"] doubleValue] == 0;
     [WXAppLock.shared removePassword];
     [store addDelta:5 meters:0 forWxid:editCustomer note:@"smoke" raw:@"" kind:@"credit" error:nil];
     NSDictionary *latestPreview = latest ? [WXOrderCoordinator returnPreview:latest] : nil;
-    [self checkSalesOrder:latestPreview && [WXOrderCoordinator returnOrder:latest reason:@"" acceptedPreview:latestPreview error:nil] &&
+    [self checkSalesOrder:invalidatedAfterLock && latestPreview && [WXOrderCoordinator returnOrder:latest reason:@"" acceptedPreview:latestPreview error:nil] &&
         [store pointsForWxid:editCustomer] == -75 && [store metersForWxid:editCustomer] == 0 code:@"S13-repeated-edit-then-return"];
     [self checkSalesOrder:record.recordID.length && ![store reverseRecord:record.recordID forWxid:customer error:nil] &&
         ![store addDelta:-1 meters:-1 forWxid:failureCustomer note:@"smoke legacy return" raw:@"" kind:@"return" error:nil]

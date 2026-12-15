@@ -1667,6 +1667,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
             }]
         ];
         WXSettingsHubVC *hub = [[WXSettingsHubVC alloc] initWithTitle:@"会员设置" primary:primary support:support];
+        hub.primaryHeaderTitle = @"基础配置";
         WXSyncService *sync = [WXSyncService sharedService];
         WXSettings *cfg = [WXSettings shared];
         NSDictionary *rep = [sync cachedRepInfo];

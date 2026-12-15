@@ -139,10 +139,11 @@ static NSString *WXSHA256Hex(NSString *s) {
     if (self = [super init]) {
         _store = [NSMutableDictionary dictionaryWithContentsOfFile:[self lockFilePath]] ?: [NSMutableDictionary dictionary];
         _lastVerifiedAt = 0;
-        [[NSNotificationCenter defaultCenter] addObserver:self
-                                                 selector:@selector(onEnterBackground)
-                                                     name:UIApplicationDidEnterBackgroundNotification
-                                                   object:nil];
+        NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
+        [notifications addObserver:self selector:@selector(protectedSessionDidEnd:)
+            name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [notifications addObserver:self selector:@selector(protectedSessionDidEnd:)
+            name:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
     }
     return self;
 }
@@ -151,8 +152,8 @@ static NSString *WXSHA256Hex(NSString *s) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)onEnterBackground {
-    self.lastVerifiedAt = 0;
+- (void)protectedSessionDidEnd:(NSNotification *)notification {
+    [self invalidateSession];
 }
 
 - (NSInteger)sessionGraceMinutes {
