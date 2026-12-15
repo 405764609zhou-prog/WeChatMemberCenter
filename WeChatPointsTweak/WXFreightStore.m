@@ -478,6 +478,42 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
     }
 }
 
+- (NSDictionary *)readOnlySummaryForCustomer:(NSString *)customer at:(NSDate *)date {
+    if (!customer.length) return @{};
+    @synchronized (self) {
+        NSDictionary *account = [self readState][@"accounts"][customer];
+        if (!account) return @{};
+        NSInteger balance = 0, granted = 0, used = 0, expired = 0, expiring = 0;
+        NSDate *next = nil;
+        for (NSDictionary *entry in account[@"ledger"]) {
+            NSString *kind = entry[@"kind"];
+            NSInteger cents = [entry[@"cents"] integerValue];
+            if ([kind isEqualToString:@"grant"] || [kind isEqualToString:@"restore"]) granted += cents;
+            else if ([kind isEqualToString:@"expire"]) expired += cents;
+            else used += cents;
+        }
+        for (NSDictionary *lot in account[@"lots"]) {
+            NSDate *until = lot[@"expiresAt"];
+            NSInteger remaining = [lot[@"remaining"] integerValue];
+            if (!remaining) continue;
+            if (until && [until compare:date] != NSOrderedDescending) {
+                expired += remaining;
+                continue;
+            }
+            balance += remaining;
+            if (!until) continue;
+            if (!next || [until compare:next] == NSOrderedAscending) {
+                next = until;
+                expiring = remaining;
+            } else if ([until isEqualToDate:next]) expiring += remaining;
+        }
+        NSMutableDictionary *summary = [@{@"balance":@(balance), @"granted":@(granted),
+            @"used":@(used), @"expired":@(expired), @"expiring":@(expiring), @"ledger":[account[@"ledger"] copy] ?: @[]} mutableCopy];
+        if (next) summary[@"nextExpiration"] = next;
+        return summary;
+    }
+}
+
 - (NSDictionary *)summaryForCustomer:(NSString *)customer at:(NSDate *)date {
     if (!customer.length) return @{};
     @synchronized (self) {

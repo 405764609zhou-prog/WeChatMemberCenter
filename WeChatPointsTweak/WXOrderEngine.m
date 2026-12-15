@@ -326,8 +326,13 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
     [txt appendFormat:@"合计：%@ 匹｜总米数：%@ 米", order[@"total_pieces"], order[@"total_meterage"]];
     if (showPrice) [txt appendFormat:@"｜货款 %@", [self yuan:order[@"goods_amount"]]];
     [txt appendString:@"\n"];
-    if (showPrice && showSubsidy && [self centsFromDecimalString:order[@"shipping_subsidy"]] > 0) {
-        [txt appendFormat:@"运费抵扣：−%@｜实付：%@\n", [self yuan:order[@"shipping_subsidy"]], [self yuan:order[@"payable_amount"]]];
+    if (showPrice) {
+        BOOL hasSubsidy = [self centsFromDecimalString:order[@"shipping_subsidy"]] > 0;
+        if (showSubsidy && hasSubsidy) {
+            [txt appendFormat:@"运费抵扣：−%@｜实付：%@\n", [self yuan:order[@"shipping_subsidy"]], [self yuan:order[@"payable_amount"]]];
+        } else {
+            [txt appendFormat:@"实付：%@\n", [self yuan:order[@"payable_amount"] ?: order[@"goods_amount"]]];
+        }
     }
     if (showPoints) {
         [txt appendFormat:@"确认成单赠送积分：%@ 分\n", order[@"points_awarded"]];

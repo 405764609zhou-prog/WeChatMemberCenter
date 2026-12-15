@@ -78,6 +78,13 @@
     self.amount.keyboardType = UIKeyboardTypeDecimalPad;
     self.amount.font = WXUIMonospacedFont(24.0, UIFontWeightBold);
     self.amount.placeholder = @"0.00";
+    UILabel *yuanPrefix = [UILabel new];
+    yuanPrefix.text = @" ¥ ";
+    yuanPrefix.font = self.amount.font;
+    yuanPrefix.textColor = UIColor.labelColor;
+    [yuanPrefix sizeToFit];
+    self.amount.leftView = yuanPrefix;
+    self.amount.leftViewMode = UITextFieldViewModeAlways;
     self.amount.text = self.initialAmount;
     self.amount.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
     [self.amount addTarget:self action:@selector(updatePreview) forControlEvents:UIControlEventEditingChanged];

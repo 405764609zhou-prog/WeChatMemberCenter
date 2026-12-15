@@ -5,7 +5,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface WXSalesSlipRenderResult : NSObject
 @property (nonatomic, strong, nullable) UIImage *image;
 @property (nonatomic, strong, nullable) NSData *pngData;
-@property (nonatomic, assign) NSInteger pixelWidth;          // 恒为 1125 (375pt @3x)
+@property (nonatomic, copy, nullable) NSArray<UIImage *> *pages;
+@property (nonatomic, copy, nullable) NSArray<NSData *> *pagePNGs;
+@property (nonatomic, assign) NSInteger pixelWidth;          // 恒为 1125 (375pt @3x) 或降级 750 (@2x)
 @property (nonatomic, assign) NSInteger pixelHeight;
 @property (nonatomic, copy) NSArray<NSString *> *drawnColumns;
 @property (nonatomic, copy) NSString *stampHex;

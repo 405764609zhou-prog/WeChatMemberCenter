@@ -873,6 +873,17 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     if (recs.count > 500 && freightDebit == 0) {
         NSArray *overflow = [recs subarrayWithRange:NSMakeRange(500, recs.count - 500)];
         if ([self archiveOverflowRecords:overflow forWxid:wxid]) {
+            double archivedMax = [b[@"archivedLastPurchaseStamp"] doubleValue];
+            for (NSDictionary *ov in overflow) {
+                if (![ov isKindOfClass:[NSDictionary class]]) continue;
+                NSString *ovKind = ov[@"kind"] ?: ([ov[@"meters"] integerValue] > 0 ? WXMemberPurchaseKind : @"");
+                BOOL isPurchase = [ovKind isEqualToString:WXMemberPurchaseKind] || [ovKind isEqualToString:@"order"];
+                if (isPurchase && ![ov[@"reversed"] boolValue] && [ov[@"meters"] integerValue] > 0) {
+                    double s = [ov[@"stamp"] doubleValue];
+                    if (s > archivedMax) archivedMax = s;
+                }
+            }
+            if (archivedMax > 0) b[@"archivedLastPurchaseStamp"] = @(archivedMax);
             [recs removeObjectsInRange:NSMakeRange(500, recs.count - 500)];
         } else {
             [self appendOpLog_unlocked:@"流水归档失败"
@@ -2411,6 +2422,28 @@ static BOOL WXOrderWriteMayContinue(NSInteger step) {
     }
     [_lock unlock];
     return out;
+}
+
+- (NSDate *)latestEffectivePurchaseDateForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return nil;
+    [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
+    NSDictionary *bucket = _db[wxid];
+    double maxStamp = [bucket[@"archivedLastPurchaseStamp"] doubleValue];
+    NSArray *arr = bucket[@"records"] ?: @[];
+    for (NSDictionary *d in arr) {
+        if (![d isKindOfClass:[NSDictionary class]]) continue;
+        if ([d[@"reversed"] boolValue]) continue;
+        NSInteger meters = [d[@"meters"] integerValue];
+        if (meters <= 0) continue;
+        NSString *kind = [d[@"kind"] isKindOfClass:[NSString class]] ? d[@"kind"] : WXMemberPurchaseKind;
+        if (![kind isEqualToString:WXMemberPurchaseKind] && ![kind isEqualToString:@"order"]) continue;
+        if ([d[@"raw"] isEqual:@"sales_order"]) continue;
+        double s = [d[@"stamp"] doubleValue];
+        if (s > maxStamp) maxStamp = s;
+    }
+    [_lock unlock];
+    return maxStamp > 0 ? [NSDate dateWithTimeIntervalSince1970:maxStamp] : nil;
 }
 
 - (NSString *)summaryForWxid:(NSString *)wxid {

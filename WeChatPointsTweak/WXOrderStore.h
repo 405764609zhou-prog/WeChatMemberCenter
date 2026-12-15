@@ -24,6 +24,7 @@ typedef NSDictionary * _Nullable (^WXOrderMutation)(NSMutableDictionary *state, 
 + (NSArray<NSDictionary *> *)productsIncludingDisabled:(BOOL)includeDisabled;
 + (NSArray<NSDictionary *> *)variantsMatching:(NSString *)query;
 + (nullable NSArray<NSDictionary *> *)parseProductImport:(NSString *)text error:(NSError **)error;
++ (NSDictionary *)previewProductImport:(NSArray<NSDictionary *> *)products;
 + (BOOL)importProducts:(NSArray<NSDictionary *> *)products error:(NSError **)error;
 + (void)rememberProducts:(NSArray<NSDictionary *> *)items inState:(NSMutableDictionary *)state;
 + (BOOL)updateProduct:(NSString *)name price:(NSString *)price disabled:(BOOL)disabled error:(NSError **)error;

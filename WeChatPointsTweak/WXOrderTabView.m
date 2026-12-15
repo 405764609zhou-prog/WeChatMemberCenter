@@ -13,6 +13,15 @@
 
 static UIColor *WXOrderGreen(void) { return [UIColor colorWithRed:0.02 green:0.68 blue:0.32 alpha:1]; }
 static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimalFromString:value].stringValue; }
+static void WXOrderAttachYuanLeftView(UITextField *field) {
+    UILabel *prefix = [UILabel new];
+    prefix.text = @" ¥ ";
+    prefix.font = field.font ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    prefix.textColor = UIColor.labelColor;
+    [prefix sizeToFit];
+    field.leftView = prefix;
+    field.leftViewMode = UITextFieldViewModeAlways;
+}
 
 @interface WXOrderTabView () <UITextFieldDelegate>
 @property (nonatomic, weak) UIViewController *host;
@@ -23,7 +32,7 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
 @property (nonatomic, copy) NSDictionary<NSString *, UITextField *> *inputs;
 @property (nonatomic, strong) UITextField *remark;
 @property (nonatomic, strong) UITextField *freight;
-@property (nonatomic, weak) UITextField *focused;
+@property (nonatomic, weak) UITextField *focusedField;
 @property (nonatomic, strong) UILabel *pieceBadge;
 @property (nonatomic, strong) UILabel *summary;
 @property (nonatomic, strong) UILabel *payable;
@@ -45,20 +54,26 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
 @property (nonatomic, copy) NSArray *matches;
 @property (nonatomic, copy) NSDictionary *warning;
 @property (nonatomic) NSInteger availableCents;
+@property (nonatomic) BOOL freightLoaded;
 @property (nonatomic) BOOL collapsed;
 @end
 
 @implementation WXOrderTabView
 
 - (instancetype)initWithHost:(UIViewController *)host customer:(NSString *)customer name:(NSString *)name {
+    return [self initWithHost:host customer:customer name:name isolatedDraft:NO];
+}
+
+- (instancetype)initWithHost:(UIViewController *)host customer:(NSString *)customer name:(NSString *)name isolatedDraft:(BOOL)isolated {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     _host = host;
     _customer = [customer copy];
     _customerName = [name copy];
-    _draft = [WXSalesOrderDraft draftForCustomer:customer];
+    _draft = isolated ? [WXSalesOrderDraft new] : [WXSalesOrderDraft draftForCustomer:customer];
+    _requiresLockedChat = !isolated;
     [self build];
+    [self loadFreightState];
     [self populateFields];
-    [self refreshFreight];
     [self reloadPending];
     return self;
 }
@@ -261,22 +276,34 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
     self.draft.remark = self.remark.text ?: @"";
     self.draft.freight = self.freight.text ?: @"";
 }
+- (NSInteger)freightLimitForItems:(NSArray<NSDictionary *> *)items {
+    NSDictionary *summary = [WXOrderEngine summarizeItems:items ?: @[] shippingSubsidy:@"" error:nil];
+    return MIN(self.availableCents, [WXOrderEngine centsFromDecimalString:summary[@"goods_amount"] ?: @""]);
+}
 - (NSInteger)freightLimit {
-    NSDictionary *summary = [WXOrderEngine summarizeItems:[self.draft effectiveDraftItems:nil] ?: @[] shippingSubsidy:@"" error:nil];
-    return MIN(self.availableCents,[WXOrderEngine centsFromDecimalString:summary[@"goods_amount"] ?: @""]);
+    return [self freightLimitForItems:[self.draft evaluatedDraft][@"items"]];
 }
 - (void)updateTotals {
     WXOrderParsedYardage *meters = [WXOrderEngine parseYardageInput:self.inputs[@"meters"].text ?: @""];
     self.pieceBadge.hidden = meters == nil;
     self.pieceBadge.text = meters ? [NSString stringWithFormat:@"%ld匹 · %@米",(long)meters.pieceCount,WXOrderDecimal(meters.totalMeterage)] : @"";
+    NSDictionary *eval = [self.draft evaluatedDraft];
+    NSArray<NSDictionary *> *effectiveItems = eval[@"items"];
+    BOOL activeValid = [eval[@"activeValid"] boolValue];
     NSInteger cents = [WXOrderEngine centsFromDecimalString:self.draft.freight];
-    NSInteger limit = self.confirmedEdit ? NSIntegerMax : [self freightLimit];
-    if (!self.freight.markedTextRange && (cents < 0 || cents > limit)) {
-        self.freight.text = [WXOrderEngine decimalStringFromCents:MAX(0,MIN(cents,limit))];
+    NSInteger limit = self.confirmedEdit ? NSIntegerMax : [self freightLimitForItems:effectiveItems];
+    BOOL zeroBalance = self.freightLoaded && !self.confirmedEdit && self.availableCents <= 0;
+    BOOL canClampToGoods = self.freightLoaded && !self.confirmedEdit && activeValid && effectiveItems.count > 0;
+    if (!self.freight.markedTextRange && ((zeroBalance && cents > 0) || (canClampToGoods && (cents < 0 || cents > limit)))) {
+        NSInteger clamped = MAX(0, MIN(cents, zeroBalance ? 0 : limit));
+        self.freight.text = [WXOrderEngine decimalStringFromCents:clamped];
         self.draft.freight = self.freight.text;
+        cents = clamped;
     }
-    NSDictionary *summary = [WXOrderEngine summarizeItems:[self.draft effectiveDraftItems:nil] ?: @[]
-        shippingSubsidy:self.draft.freight error:nil];
+    NSString *displayFreight = self.confirmedEdit ? self.draft.freight :
+        [WXOrderEngine decimalStringFromCents:MAX(0, MIN(cents, limit))];
+    NSDictionary *summary = [WXOrderEngine summarizeItems:effectiveItems ?: @[]
+        shippingSubsidy:displayFreight error:nil];
     NSNumber *points = [summary[@"default_points"] integerValue] ? (self.draft.points ?: summary[@"default_points"]) : @0;
     NSString *goods = [WXOrderEngine yuan:summary[@"goods_amount"]];
     self.summary.text = [WXOrderEngine centsFromDecimalString:summary[@"shipping_subsidy"] ?: @""] > 0 ?
@@ -292,16 +319,16 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
 - (void)doneTyping { [self endEditing:YES]; }
 - (BOOL)textFieldShouldReturn:(UITextField *)field { [field resignFirstResponder]; return YES; }
 - (void)textFieldDidBeginEditing:(UITextField *)field {
-    self.focused = field;
+    self.focusedField = field;
     if (field == self.inputs[@"product"]) [self reloadSuggestions];
     [self revealFocusedField];
 }
 - (void)textFieldDidEndEditing:(UITextField *)field {
-    if (self.focused == field) self.focused = nil;
+    if (self.focusedField == field) self.focusedField = nil;
     if (field == self.inputs[@"product"]) self.suggestions.hidden = YES;
 }
 - (void)revealFocusedField {
-    UITextField *field = self.focused;
+    UITextField *field = self.focusedField;
     if (!field.isFirstResponder) return;
     UIView *ancestor = self.superview;
     while (ancestor && ![ancestor isKindOfClass:UIScrollView.class]) ancestor = ancestor.superview;
@@ -328,7 +355,7 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
         match.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         [self.suggestions addArrangedSubview:match];
     }];
-    self.suggestions.hidden = !self.matches.count || self.focused != self.inputs[@"product"];
+    self.suggestions.hidden = !self.matches.count || self.focusedField != self.inputs[@"product"];
 }
 - (void)selectMatch:(UIButton *)sender { if (sender.tag < self.matches.count) [self choose:self.matches[sender.tag]]; }
 - (void)choose:(NSDictionary *)product {
@@ -404,65 +431,78 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
     NSDictionary *group = groups[sender.tag];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑商品色号" message:group[@"product_name"]
         preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
     for (NSDictionary *line in group[@"items"]) {
         NSString *label = [NSString stringWithFormat:@"%@ · %@米",line[@"color"] ?: line[@"spec"] ?: @"未填色号",line[@"quantity"]];
         [alert addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [alert dismissViewControllerAnimated:YES completion:^{ [self editLine:line]; }];
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf editLine:line]; });
         }]];
     }
     [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
     [self.host presentViewController:alert animated:YES completion:nil];
 }
 - (void)editLine:(NSDictionary *)line {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑色号明细" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑色号明细" message:line[@"product_name"]
+        preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *f) {
-        f.text = line[@"raw_segments"] ?: [line[@"lengths"] componentsJoinedByString:@"+"]; f.placeholder = @"细码";
+        f.text = line[@"color"] ?: line[@"spec"] ?: @""; f.placeholder = @"色号（如 03# 米白）";
+        f.keyboardType = UIKeyboardTypeDefault;
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *f) {
+        f.text = line[@"raw_segments"] ?: [line[@"lengths"] componentsJoinedByString:@"+"]; f.placeholder = @"细码（如 38+42.5）";
         f.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
     }];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *f) {
-        f.text = line[@"unit_price"]; f.placeholder = @"¥ 单价"; f.keyboardType = UIKeyboardTypeDecimalPad;
+        f.text = line[@"unit_price"]; f.placeholder = @"单价/米"; f.keyboardType = UIKeyboardTypeDecimalPad;
+        WXOrderAttachYuanLeftView(f);
     }];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"删除这个色号" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        NSMutableArray *items = [self.draft.savedItems mutableCopy];
-        [items removeObjectIdenticalTo:line]; self.draft.savedItems = items;
-        [self reloadGroups]; [self updateTotals];
+        WXOrderTabView *tab = weakSelf;
+        if (!tab) return;
+        NSMutableArray *items = [tab.draft.savedItems mutableCopy];
+        [items removeObjectIdenticalTo:line]; tab.draft.savedItems = items;
+        [tab reloadGroups]; [tab updateTotals];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        WXOrderTabView *tab = weakSelf;
+        UIAlertController *a = weakAlert;
+        if (!tab || !a || a.textFields.count < 3) return;
         NSError *error = nil;
         NSDictionary *updated = [WXOrderEngine buildFabricNamed:line[@"product_name"] height:line[@"height"] ?: @""
-            color:line[@"color"] ?: line[@"spec"] ?: @"" lengths:alert.textFields[0].text ?: @""
-            price:alert.textFields[1].text ?: @"" error:&error];
-        NSMutableArray *items = [self.draft.savedItems mutableCopy];
+            color:a.textFields[0].text ?: @"" lengths:a.textFields[1].text ?: @""
+            price:a.textFields[2].text ?: @"" error:&error];
+        NSMutableArray *items = [tab.draft.savedItems mutableCopy];
         NSUInteger index = [items indexOfObjectIdenticalTo:line];
         if (updated && index != NSNotFound) items[index] = updated;
         if (!updated || ![WXOrderEngine summarizeItems:items shippingSubsidy:@"" error:&error]) {
             NSString *message = error.localizedDescription;
-            [alert dismissViewControllerAnimated:YES completion:^{ [WXOrderSheetVCs showError:message from:self.host]; }]; return;
+            dispatch_async(dispatch_get_main_queue(), ^{ [WXOrderSheetVCs showError:message from:tab.host]; });
+            return;
         }
-        self.draft.savedItems = items; [self reloadGroups]; [self updateTotals];
+        tab.draft.savedItems = items; [tab reloadGroups]; [tab updateTotals];
     }]];
     [self.host presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)refreshFreight {
+- (void)loadFreightState {
     NSDate *now = NSDate.date;
     NSDictionary *account = [WXFreightStore.shared readOnlyOrderFreightForCustomer:self.customer at:now];
-    self.availableCents = [account[@"balance"] integerValue];
-    self.freightBalance.text = [@"可用余额 " stringByAppendingString:[WXOrderEngine yuan:[WXOrderEngine decimalStringFromCents:self.availableCents]]];
-    self.freightCard.hidden = self.availableCents <= 0 && !self.confirmedEdit;
+    self.availableCents = self.confirmedEdit ? NSIntegerMax : [account[@"balance"] integerValue];
+    self.freightLoaded = YES;
+    NSInteger displayCents = [account[@"balance"] integerValue];
+    self.freightBalance.text = [@"可用余额 " stringByAppendingString:[WXOrderEngine yuan:[WXOrderEngine decimalStringFromCents:displayCents]]];
+    self.freightCard.hidden = displayCents <= 0 && !self.confirmedEdit;
     NSDate *latest = nil;
     for (NSDictionary *order in [WXOrderStore ordersForCustomer:self.customer status:@"confirmed"]) {
         NSDate *date = order[@"confirmed_date"];
         if ([order[@"total_pieces"] integerValue] > 0 && date) latest = latest ? [latest laterDate:date] : date;
     }
-    for (WXPointsRecord *record in [WXPointsStore.sharedStore recordsForWxid:self.customer limit:500]) {
-        if (![record.kind isEqual:@"purchase"] || [record.raw isEqual:@"sales_order"] ||
-            record.reversed || record.meters <= 0 || record.stamp <= 0) continue;
-        NSDate *date = [NSDate dateWithTimeIntervalSince1970:record.stamp];
-        latest = latest ? [latest laterDate:date] : date;
-    }
-    self.warning = [WXSalesOrderDraft freightWarningForBalance:self.availableCents lastPurchase:latest lastGrant:account[@"lastGrant"] now:now];
+    NSDate *ledgerLatest = [WXPointsStore.sharedStore latestEffectivePurchaseDateForWxid:self.customer];
+    if (ledgerLatest) latest = latest ? [latest laterDate:ledgerLatest] : ledgerLatest;
+    self.warning = [WXSalesOrderDraft freightWarningForBalance:displayCents lastPurchase:latest lastGrant:account[@"lastGrant"] now:now];
     self.warningCard.hidden = !self.warning || self.confirmedEdit != nil;
     NSInteger remaining = [self.warning[@"remaining"] integerValue];
     self.warningDebit.hidden = remaining > 0 || [self.warning[@"cents"] integerValue] <= 0;
@@ -472,6 +512,10 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
             self.warning[@"days"],when,self.warning[@"rate"],
             [WXOrderEngine yuan:[WXOrderEngine decimalStringFromCents:[self.warning[@"cents"] integerValue]]]];
     }
+}
+
+- (void)refreshFreight {
+    [self loadFreightState];
     [self updateTotals];
 }
 - (void)fillFreight {
@@ -523,27 +567,37 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"改价 / 改分"
         message:@"调整当前录入商品单价或本单赠分。已添加商品可在明细中编辑。" preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *f) {
-        f.placeholder = @"¥ 当前单价"; f.text = self.inputs[@"price"].text; f.keyboardType = UIKeyboardTypeDecimalPad;
+        f.placeholder = @"当前单价/米"; f.text = self.inputs[@"price"].text; f.keyboardType = UIKeyboardTypeDecimalPad;
+        WXOrderAttachYuanLeftView(f);
     }];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *f) {
         f.placeholder = @"赠分（留空按米数）"; f.text = self.draft.points.stringValue; f.keyboardType = UIKeyboardTypeNumberPad;
     }];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
     [alert addAction:[UIAlertAction actionWithTitle:@"清空草稿" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        if (self.confirmedEdit) return;
-        [WXSalesOrderDraft clearDraftForCustomer:self.customer];
-        self.draft = [WXSalesOrderDraft draftForCustomer:self.customer];
-        [self populateFields];
+        WXOrderTabView *tab = weakSelf;
+        if (!tab || tab.confirmedEdit) return;
+        [WXSalesOrderDraft clearDraftForCustomer:tab.customer];
+        tab.draft = [WXSalesOrderDraft draftForCustomer:tab.customer];
+        [tab populateFields];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"应用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSString *price = alert.textFields[0].text ?: @"", *points = alert.textFields[1].text ?: @"";
+        WXOrderTabView *tab = weakSelf;
+        UIAlertController *a = weakAlert;
+        if (!tab || !a || a.textFields.count < 2) return;
+        NSString *price = a.textFields[0].text ?: @"", *points = a.textFields[1].text ?: @"";
         if ((price.length && [price rangeOfString:@"^[0-9]{1,6}(\\.[0-9]{1,2})?$" options:NSRegularExpressionSearch].location == NSNotFound) ||
             (points.length && ([points rangeOfString:@"^[0-9]{1,6}$" options:NSRegularExpressionSearch].location == NSNotFound || points.integerValue > 100000))) {
-            [alert dismissViewControllerAnimated:YES completion:^{ [WXOrderSheetVCs showError:@"请检查单价及 0 至 100000 的整数赠分。" from:self.host]; }]; return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [WXOrderSheetVCs showError:@"请检查单价及 0 至 100000 的整数赠分。" from:tab.host];
+            });
+            return;
         }
-        self.inputs[@"price"].text = price;
-        self.draft.points = points.length ? @(points.integerValue) : nil;
-        [self captureFields]; [self updateTotals];
+        tab.inputs[@"price"].text = price;
+        tab.draft.points = points.length ? @(points.integerValue) : nil;
+        [tab captureFields]; [tab updateTotals];
     }]];
     [self.host presentViewController:alert animated:YES completion:nil];
 }
@@ -561,8 +615,11 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
     [self loadOrder:order];
 }
 - (void)editExistingOrder:(NSDictionary *)order {
-    self.confirmedEdit = order; self.draft = [WXSalesOrderDraft new];
+    self.confirmedEdit = order;
+    self.requiresLockedChat = NO;
+    self.draft = [WXSalesOrderDraft new];
     self.availableCents = NSIntegerMax;
+    self.freightLoaded = YES;
     [self loadOrder:order];
     self.remark.text = @"";
     self.remark.placeholder = @"改单原因（必填）";
@@ -585,7 +642,8 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
         }];
         return;
     }
-    if (self.lockedChatWxid.length && ![WXOrderCoordinator customer:self.customer matchesLockedChat:self.lockedChatWxid]) {
+    if ((self.requiresLockedChat || self.lockedChatWxid.length) &&
+        ![WXOrderCoordinator customer:self.customer matchesLockedChat:self.lockedChatWxid]) {
         [WXOrderSheetVCs showError:@"当前聊天与订单客户不匹配。" from:self.host]; return;
     }
     [self refreshFreight];

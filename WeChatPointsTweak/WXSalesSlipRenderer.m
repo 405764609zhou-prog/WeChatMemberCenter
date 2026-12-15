@@ -19,7 +19,18 @@
     dispatch_once(&once, ^{ renderQueue = dispatch_queue_create("local.wxmember.sales-slip", DISPATCH_QUEUE_SERIAL); });
     dispatch_async(renderQueue, ^{
         WXSalesSlipRenderResult *res = [self renderSyncForOrder:order customerName:customerName customerLevel:levelName params:params];
-        if (res.image) res.pngData = UIImagePNGRepresentation(res.image);
+        if (res.pages.count) {
+            NSMutableArray<NSData *> *encoded = [NSMutableArray arrayWithCapacity:res.pages.count];
+            for (UIImage *pg in res.pages) {
+                NSData *d = UIImagePNGRepresentation(pg);
+                if (d) [encoded addObject:d];
+            }
+            res.pagePNGs = [encoded copy];
+            res.pngData = encoded.firstObject;
+        } else if (res.image) {
+            res.pngData = UIImagePNGRepresentation(res.image);
+            if (res.pngData) res.pagePNGs = @[res.pngData];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (completion) completion(res);
         });
@@ -144,8 +155,10 @@ static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSAr
 }
 
 + (CGFloat)drawOrder:(NSDictionary *)order customer:(NSString *)name level:(NSString *)level params:(NSDictionary *)params
-    template:(NSDictionary *)design groups:(NSArray<NSDictionary *> *)groups context:(CGContextRef)c compact:(BOOL)compact {
+    template:(NSDictionary *)design groups:(NSArray<NSDictionary *> *)groups context:(CGContextRef)c compact:(BOOL)compact
+    pageIndex:(NSUInteger)pageIndex pageCount:(NSUInteger)pageCount groupStartNumber:(NSUInteger)groupStartNumber {
     const CGFloat x = 16, w = 343;
+    BOOL isLastPage = (pageIndex + 1 >= pageCount);
     NSDictionary *colors = WXSlipColors(design), *visible = design[@"visibleFields"];
     UIColor *top = colors[@"header"], *table = colors[@"table"], *ink = colors[@"text"], *muted = colors[@"secondary"];
     UIColor *accent = colors[@"accent"], *stamp = colors[@"stamp"], *line = [UIColor colorWithWhite:0.81 alpha:1];
@@ -184,7 +197,10 @@ static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSAr
     WXSlipFill(c,CGRectMake(x,y,w,1.2),brand ? accent : top); y += 8;
     NSDateFormatter *date = [NSDateFormatter new];
     date.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"]; date.dateFormat = @"yyyy-MM-dd HH:mm";
-    NSArray *meta = @[[NSString stringWithFormat:@"单号：%@",order[@"order_id"] ?: @""],
+    NSString *orderNoMeta = pageCount > 1 ?
+        [NSString stringWithFormat:@"单号：%@（第 %lu/%lu 页）", order[@"order_id"] ?: @"", (unsigned long)(pageIndex + 1), (unsigned long)pageCount] :
+        [NSString stringWithFormat:@"单号：%@", order[@"order_id"] ?: @""];
+    NSArray *meta = @[orderNoMeta,
         [NSString stringWithFormat:@"客户：%@%@",name ?: @"",level.length ? [NSString stringWithFormat:@"（%@）",level] : @""],
         [NSString stringWithFormat:@"日期：%@",[date stringFromDate:[NSDate dateWithTimeIntervalSince1970:[order[@"created_at"] doubleValue]/1000]]]];
     for (NSUInteger i=0;i<meta.count;i++)
@@ -199,7 +215,7 @@ static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSAr
         [labels addObject:rolls ? @"匹数 / 米数" : @"米数"]; [widths addObject:@58];
         if (price) { [labels addObjectsFromArray:@[@"单价",@"小计"]]; [widths addObjectsFromArray:@[@38,@38]]; }
         y += WXSlipTableLine(c,labels,widths,y,gap,bold,WXSlipContrast(table),table,line);
-        NSUInteger number = 0;
+        NSUInteger number = groupStartNumber;
         for (NSDictionary *g in groups) {
             NSMutableArray *values = [@[[NSString stringWithFormat:@"%lu",(unsigned long)++number],WXSlipLabel(g,visible)] mutableCopy];
             if (details || colorCodes) {
@@ -264,11 +280,17 @@ static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSAr
         }
     }
     y += gap;
+    if (!isLastPage) {
+        NSString *cont = [NSString stringWithFormat:@"本页共 %lu 组，明细续接下一页（第 %lu / %lu 页）",
+            (unsigned long)groups.count, (unsigned long)(pageIndex + 1), (unsigned long)pageCount];
+        y += WXSlipText(c, cont, x, y, w, small, muted, NSTextAlignmentRight) + gap;
+        return ceil(y + 12);
+    }
     NSMutableArray *totals = [NSMutableArray arrayWithObject:[NSString stringWithFormat:@"合计 %@ 米%@",order[@"total_meterage"] ?: @"0",
         rolls ? [NSString stringWithFormat:@" · %@匹",order[@"total_pieces"] ?: @"0"] : @""]];
     if (price) {
         NSString *deduction = freight ? order[@"shipping_subsidy"] : @"0.00";
-        NSString *payable = freight ? order[@"payable_amount"] : order[@"goods_amount"];
+        NSString *payable = order[@"payable_amount"] ?: order[@"goods_amount"] ?: @"0.00";
         [totals addObject:[@"货款合计 " stringByAppendingString:[WXOrderEngine yuan:order[@"goods_amount"]]]];
         if ([WXOrderEngine centsFromDecimalString:deduction ?: @""] > 0)
             [totals addObject:[@"运费抵扣 −" stringByAppendingString:[WXOrderEngine yuan:deduction]]];
@@ -302,11 +324,34 @@ static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSAr
     return ceil(y+16);
 }
 
++ (UIImage *)renderPageForOrder:(NSDictionary *)order customer:(NSString *)customerName level:(NSString *)levelName
+                         params:(NSDictionary *)effective template:(NSDictionary *)design
+                         groups:(NSArray<NSDictionary *> *)groups compact:(BOOL)compact scale:(CGFloat)scale
+                      pageIndex:(NSUInteger)pageIndex pageCount:(NSUInteger)pageCount
+               groupStartNumber:(NSUInteger)groupStartNumber outHeight:(CGFloat *)outHeight {
+    CGFloat height = [self drawOrder:order customer:customerName level:levelName params:effective
+        template:design groups:groups context:NULL compact:compact
+        pageIndex:pageIndex pageCount:pageCount groupStartNumber:groupStartNumber];
+    if (outHeight) *outHeight = height;
+    if (height <= 0 || height * scale > 7500) return nil;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = YES;
+    format.scale = scale;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(375,height) format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        WXSlipFill(ctx.CGContext,CGRectMake(0,0,375,height),UIColor.whiteColor);
+        [self drawOrder:order customer:customerName level:levelName params:effective
+            template:design groups:groups context:ctx.CGContext compact:compact
+            pageIndex:pageIndex pageCount:pageCount groupStartNumber:groupStartNumber];
+    }];
+}
+
 + (WXSalesSlipRenderResult *)renderSyncForOrder:(NSDictionary *)order customerName:(NSString *)customerName
                                   customerLevel:(NSString *)levelName params:(NSDictionary *)params {
     WXSalesSlipRenderResult *result = [WXSalesSlipRenderResult new];
     NSDictionary *design = params[@"layout_template"] ?: [WXSalesSlipTemplates activeWithParameters:params];
-    if (!params[@"layout_template"] && [params[@"stamp_color"] isEqual:@"wechat_green"]) {
+    BOOL isBuiltIn = [@[@"erp", @"brand", @"mill"] containsObject:design[@"id"] ?: @""];
+    if (isBuiltIn && [params[@"stamp_color"] isEqual:@"wechat_green"]) {
         NSMutableDictionary *configured = [design mutableCopy];
         NSMutableDictionary *colors = [design[@"colors"] mutableCopy];
         colors[@"stamp"] = @"#07C160";
@@ -315,32 +360,68 @@ static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSAr
     }
     NSDictionary *effective = [WXSalesSlipTemplates renderParameters:params template:design hidePrices:NO];
     NSArray *groups = [WXSalesOrderDraft groupsForItems:order[@"items_json"] ?: @[]];
-    CGFloat height = [self drawOrder:order customer:customerName level:levelName params:effective
-        template:design groups:groups context:NULL compact:NO];
-    BOOL compact = height > 2500;
-    if (compact) height = [self drawOrder:order customer:customerName level:levelName params:effective
-        template:design groups:groups context:NULL compact:YES];
-    CGFloat scale = height <= 2500 ? 3 : 2;
-    if (height * scale > 7500 || height <= 0 || !groups.count) {
-        result.clipOverflowCount = 1;
-        return result;
-    }
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.opaque = YES;
-    format.scale = scale;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(375,height) format:format];
-    UIImage *render = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        WXSlipFill(ctx.CGContext,CGRectMake(0,0,375,height),UIColor.whiteColor);
-        [self drawOrder:order customer:customerName level:levelName params:effective
-            template:design groups:groups context:ctx.CGContext compact:compact];
-    }];
-    result.image = render;
-    result.pixelWidth = CGImageGetWidth(render.CGImage);
-    result.pixelHeight = CGImageGetHeight(render.CGImage);
     result.drawnColumns = [effective[@"show_unit_price"] boolValue] ?
         @[@"product_spec",@"lengths",@"pieces",@"meterage",@"unit_price",@"subtotal"] :
         @[@"product_spec",@"lengths",@"pieces",@"meterage"];
     result.stampHex = design[@"colors"][@"stamp"];
+    if (!groups.count) {
+        result.clipOverflowCount = 1;
+        return result;
+    }
+    CGFloat height = [self drawOrder:order customer:customerName level:levelName params:effective
+        template:design groups:groups context:NULL compact:NO pageIndex:0 pageCount:1 groupStartNumber:0];
+    BOOL compact = height > 2500;
+    if (compact) height = [self drawOrder:order customer:customerName level:levelName params:effective
+        template:design groups:groups context:NULL compact:YES pageIndex:0 pageCount:1 groupStartNumber:0];
+    CGFloat scale = height <= 2500 ? 3 : 2;
+    if (height > 0 && height * scale <= 7500) {
+        UIImage *render = [self renderPageForOrder:order customer:customerName level:levelName params:effective
+            template:design groups:groups compact:compact scale:scale pageIndex:0 pageCount:1 groupStartNumber:0 outHeight:NULL];
+        if (render) {
+            result.image = render;
+            result.pages = @[render];
+            result.pixelWidth = CGImageGetWidth(render.CGImage);
+            result.pixelHeight = CGImageGetHeight(render.CGImage);
+            return result;
+        }
+    }
+    // 超长单自动分页（每页严格 <= 7500px @2x，保障大单清晰且永不阻断落单）
+    NSMutableArray<NSArray<NSDictionary *> *> *chunks = [NSMutableArray array];
+    NSUInteger cursor = 0;
+    while (cursor < groups.count) {
+        NSUInteger end = cursor + 1;
+        while (end < groups.count) {
+            NSArray *candidate = [groups subarrayWithRange:NSMakeRange(cursor, end - cursor + 1)];
+            BOOL candidateLast = (end + 1 == groups.count);
+            CGFloat h = [self drawOrder:order customer:customerName level:levelName params:effective
+                template:design groups:candidate context:NULL compact:YES
+                pageIndex:chunks.count pageCount:(candidateLast ? chunks.count + 1 : chunks.count + 2)
+                groupStartNumber:cursor];
+            if (h * 2.0 > 7500.0) break;
+            end++;
+        }
+        [chunks addObject:[groups subarrayWithRange:NSMakeRange(cursor, end - cursor)]];
+        cursor = end;
+    }
+    NSMutableArray<UIImage *> *renderedPages = [NSMutableArray arrayWithCapacity:chunks.count];
+    NSUInteger startNum = 0;
+    for (NSUInteger p = 0; p < chunks.count; p++) {
+        NSArray<NSDictionary *> *chunk = chunks[p];
+        CGFloat pageH = 0;
+        UIImage *img = [self renderPageForOrder:order customer:customerName level:levelName params:effective
+            template:design groups:chunk compact:YES scale:2.0 pageIndex:p pageCount:chunks.count
+            groupStartNumber:startNum outHeight:&pageH];
+        if (!img) {
+            result.clipOverflowCount = 1;
+            return result;
+        }
+        [renderedPages addObject:img];
+        startNum += chunk.count;
+    }
+    result.pages = [renderedPages copy];
+    result.image = renderedPages.firstObject;
+    result.pixelWidth = CGImageGetWidth(result.image.CGImage);
+    result.pixelHeight = CGImageGetHeight(result.image.CGImage);
     return result;
 }
 @end

@@ -38,13 +38,37 @@
         color:f[@"color"] ?: @"" lengths:f[@"meters"] ?: @"" price:f[@"price"] ?: @"" error:error];
 }
 
-- (NSArray<NSDictionary *> *)effectiveDraftItems:(NSError **)error {
+- (NSDictionary *)evaluatedDraft {
+    BOOL hasActiveInput = NO;
     for (NSString *field in @[@"product", @"height", @"color", @"meters", @"price"]) {
-        if (![self.fields[field] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) continue;
-        NSDictionary *line = [self inputLine:error];
-        return line ? [self.savedItems arrayByAddingObject:line] : (error ? nil : self.savedItems);
+        if ([self.fields[field] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+            hasActiveInput = YES;
+            break;
+        }
     }
-    return self.savedItems;
+    if (!hasActiveInput) {
+        return @{@"items":self.savedItems ?: @[], @"hasActiveInput":@NO, @"activeValid":@YES};
+    }
+    NSError *lineError = nil;
+    NSDictionary *line = [self inputLine:&lineError];
+    if (line) {
+        return @{@"items":[self.savedItems arrayByAddingObject:line], @"hasActiveInput":@YES, @"activeValid":@YES};
+    }
+    NSMutableDictionary *res = [@{@"items":self.savedItems ?: @[], @"hasActiveInput":@YES, @"activeValid":@NO} mutableCopy];
+    if (lineError) res[@"error"] = lineError;
+    return res;
+}
+
+- (NSArray<NSDictionary *> *)effectiveDraftItems:(NSError **)error {
+    NSDictionary *eval = [self evaluatedDraft];
+    if (![eval[@"activeValid"] boolValue]) {
+        if (error) {
+            *error = eval[@"error"];
+            return nil;
+        }
+        return eval[@"items"];
+    }
+    return eval[@"items"];
 }
 
 + (NSArray<NSDictionary *> *)groupsForItems:(NSArray<NSDictionary *> *)items {

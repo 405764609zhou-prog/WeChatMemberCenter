@@ -293,6 +293,46 @@ static BOOL WXOrderAmount(id value) {
     return nil;
 }
 
++ (NSDictionary *)previewProductImport:(NSArray<NSDictionary *> *)products {
+    NSDictionary *catalog = [WXPointsStore.sharedStore orderSnapshot][@"catalog"] ?: @{};
+    NSMutableDictionary<NSString *, NSMutableDictionary *> *simPrices = [NSMutableDictionary dictionary];
+    NSInteger added = 0, existing = 0, conflicts = 0, overflow = 0;
+    NSMutableArray<NSDictionary *> *annotated = [NSMutableArray arrayWithCapacity:products.count];
+    for (NSDictionary *item in products) {
+        NSString *name = item[@"product_name"] ?: @"";
+        NSString *height = item[@"height"] ?: @"";
+        NSString *price = item[@"unit_price"] ?: @"0.00";
+        NSMutableDictionary *prices = simPrices[name];
+        if (!prices) {
+            NSDictionary *existingProd = catalog[name];
+            prices = [existingProd[@"heightPrices"] mutableCopy] ?: [NSMutableDictionary dictionary];
+            simPrices[name] = prices;
+        }
+        NSString *status = @"added";
+        NSString *existingPrice = height.length ? prices[height] : nil;
+        if (existingPrice) {
+            if ([existingPrice isEqualToString:price]) {
+                existing++;
+                status = @"existing";
+            } else {
+                conflicts++;
+                status = @"conflict";
+            }
+        } else if (height.length && prices.count >= 40) {
+            overflow++;
+            status = @"overflow";
+        } else {
+            added++;
+            if (height.length) prices[height] = price;
+        }
+        NSMutableDictionary *row = [item mutableCopy];
+        row[@"import_status"] = status;
+        if (existingPrice) row[@"existing_price"] = existingPrice;
+        [annotated addObject:row];
+    }
+    return @{@"added":@(added), @"existing":@(existing), @"conflicts":@(conflicts), @"overflow":@(overflow), @"items":[annotated copy]};
+}
+
 + (BOOL)importProducts:(NSArray<NSDictionary *> *)products error:(NSError **)error {
     if (!WXAppLock.shared.orderActionAuthorized) {
         if (error) *error = WXOrderFailure(@"请先验证管理密码。");
@@ -300,6 +340,25 @@ static BOOL WXOrderAmount(id value) {
     }
     return [WXPointsStore.sharedStore commitOrderForCustomer:nil mutation:^NSDictionary *(NSMutableDictionary *state,
         NSString *customer, NSInteger balance, NSError **failure) {
+        NSMutableDictionary *catalog = state[@"catalog"];
+        NSMutableDictionary<NSString *, NSMutableDictionary *> *sim = [NSMutableDictionary dictionary];
+        for (NSDictionary *item in products) {
+            NSString *name = item[@"product_name"] ?: @"";
+            NSString *height = item[@"height"] ?: @"";
+            if (!height.length) continue;
+            NSMutableDictionary *prices = sim[name];
+            if (!prices) {
+                prices = [catalog[name][@"heightPrices"] mutableCopy] ?: [NSMutableDictionary dictionary];
+                sim[name] = prices;
+            }
+            if (!prices[height]) {
+                if (prices.count >= 40) {
+                    if (failure) *failure = WXOrderFailure([NSString stringWithFormat:@"产品「%@」门幅数量已达 40 个上限，请精简后再导入。", name]);
+                    return nil;
+                }
+                prices[height] = item[@"unit_price"];
+            }
+        }
         [self rememberProducts:products inState:state];
         return @{};
     } error:error];
@@ -321,8 +380,20 @@ static BOOL WXOrderAmount(id value) {
             return nil;
         }
         NSMutableDictionary *product = [state[@"catalog"][name] mutableCopy];
-        product[@"price"] = [WXOrderEngine format2DP:[WXOrderEngine decimalFromString:price]];
+        NSString *oldDefault = product[@"price"] ?: @"";
+        NSString *newDefault = [WXOrderEngine format2DP:[WXOrderEngine decimalFromString:price]];
+        product[@"price"] = newDefault;
         product[@"disabled"] = @(disabled);
+        NSDictionary *oldHeights = product[@"heightPrices"];
+        if ([oldHeights isKindOfClass:[NSDictionary class]] && oldHeights.count > 0 && ![newDefault isEqualToString:oldDefault]) {
+            NSMutableDictionary *updatedHeights = [oldHeights mutableCopy];
+            for (NSString *hKey in oldHeights.allKeys) {
+                if ([oldHeights[hKey] isEqualToString:oldDefault] || oldHeights.count == 1) {
+                    updatedHeights[hKey] = newDefault;
+                }
+            }
+            product[@"heightPrices"] = updatedHeights;
+        }
         state[@"catalog"][name] = product;
         return @{};
     } error:error];

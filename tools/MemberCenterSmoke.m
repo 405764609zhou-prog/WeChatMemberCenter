@@ -2507,6 +2507,61 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             [UIImagePNGRepresentation(sample.image) writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:file] atomically:YES];
         }
     }];
+    // Verify P1-04 unified evaluatedDraft vs strict effectiveDraftItems:&err semantics
+    WXSalesOrderDraft *partialDraft = [WXSalesOrderDraft new];
+    partialDraft.savedItems = [lines subarrayWithRange:NSMakeRange(0,4)];
+    partialDraft.fields = @{@"product":@"半截录入品名"};
+    partialDraft.freight = @"20.00";
+    NSDictionary *partialEval = [partialDraft evaluatedDraft];
+    NSError *strictErr = nil;
+    NSArray *strictResult = [partialDraft effectiveDraftItems:&strictErr];
+    [self check:[partialEval[@"hasActiveInput"] boolValue] && ![partialEval[@"activeValid"] boolValue] &&
+        [partialEval[@"items"] count] == 4 && !strictResult && strictErr != nil
+        message:@"Stage A evaluatedDraft and strict effectiveDraftItems semantics diverged"];
+
+    // Verify P0-03 hidden freight line still preserves real payable_amount (¥1548.00, never ¥1568.00)
+    NSMutableDictionary *noFreightParams = [[WXOrderStore defaultParameters] mutableCopy];
+    noFreightParams[@"show_shipping_subsidy"] = @NO;
+    NSString *noFreightText = [WXOrderEngine confirmationTextForOrder:preview customerName:@"阶段A烟测" params:noFreightParams];
+    WXSalesSlipRenderResult *noFreightImg = [WXSalesSlipRenderer renderSyncForOrder:preview customerName:@"阶段A烟测" customerLevel:nil params:noFreightParams];
+    [self check:[noFreightText containsString:@"实付：¥1548.00"] && ![noFreightText containsString:@"运费抵扣"] &&
+        noFreightImg.image && !noFreightImg.clipOverflowCount
+        message:@"Stage A hiding freight deduction altered real payable amount"];
+
+    // Verify P1-07 MAX(lastPurchase, lastGrant) chooses the more recent active date
+    NSDate *older = [now dateByAddingTimeInterval:-30 * 86400];
+    NSDate *recent = [now dateByAddingTimeInterval:-10 * 86400];
+    NSDictionary *recentPurchaseWarn = [WXSalesOrderDraft freightWarningForBalance:1234 lastPurchase:recent lastGrant:older now:now];
+    NSDictionary *recentGrantWarn = [WXSalesOrderDraft freightWarningForBalance:1234 lastPurchase:older lastGrant:recent now:now];
+    [self check:!recentPurchaseWarn && !recentGrantWarn message:@"Stage A freight warning did not take MAX(lastPurchase, lastGrant)"];
+
+    // Verify P1-08 distinct 45-group long order auto-paginates safely within <= 7500px per page
+    NSMutableArray *manyDistinct = [NSMutableArray array];
+    for (NSUInteger idx = 1; idx <= 45; idx++) {
+        NSString *pName = [NSString stringWithFormat:@"超长多款测试精梳提花窗帘布料编号%02lu", (unsigned long)idx];
+        NSDictionary *item = [WXOrderEngine buildFabricNamed:pName height:@"2.8" color:@"01#米白"
+            lengths:@"38+42.5+25+19.5+31.2+28.8+40+35.5" price:@"28.50" error:nil];
+        if (item) [manyDistinct addObject:item];
+    }
+    NSDictionary *hugeOrder = [WXOrderCoordinator createOrderForCustomer:customer name:@"超长分页测试" items:manyDistinct
+        freight:@"" points:nil remark:@"" previewOnly:YES error:nil];
+    WXSalesSlipRenderResult *pagedRes = [WXSalesSlipRenderer renderSyncForOrder:hugeOrder customerName:@"超长分页测试"
+        customerLevel:nil params:[WXSalesSlipTemplates renderParameters:base template:[WXSalesSlipTemplates builtIns][1] hidePrices:NO]];
+    BOOL pagesValid = pagedRes.image && pagedRes.pages.count >= 2 && !pagedRes.clipOverflowCount;
+    for (UIImage *pg in pagedRes.pages ?: @[]) {
+        pagesValid &= CGImageGetHeight(pg.CGImage) <= 7500;
+    }
+    [self check:pagesValid message:@"Stage A 45-group super-long order failed safe pagination"];
+
+    // Verify P1-09 product import preview stats (added/existing/conflict/overflow) and 40-height guard
+    NSMutableArray *over40 = [NSMutableArray array];
+    for (NSUInteger h = 1; h <= 41; h++) {
+        [over40 addObject:@{@"product_name":@"超限门幅品", @"height":[NSString stringWithFormat:@"%lu.0", (unsigned long)h], @"unit_price":@"20.00"}];
+    }
+    NSDictionary *overPreview = [WXOrderStore previewProductImport:over40];
+    [self check:[overPreview[@"added"] integerValue] == 40 && [overPreview[@"overflow"] integerValue] == 1
+        message:@"Stage A product import preview failed to flag >40 height overflow"];
+
     [self check:[WXOrderStore parseProductImport:@"烟测  面料  2.8  28\n烟测白纱 3.6 32" error:nil].count == 2 &&
         ![WXOrderStore parseProductImport:@"坏品名 2.8 abc" error:nil] message:@"Stage A product paste validation failed"];
 }
@@ -2614,7 +2669,10 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
             CGFloat fg = WXSmokeRelativeLuminance(field.textColor,traits), bg = WXSmokeRelativeLuminance(WXUISecondarySurface(),traits);
             contrast &= (MAX(fg,bg)+0.05)/(MIN(fg,bg)+0.05) >= 4.5;
         }
-        [self check:field && field.bounds.size.height >= 28 && exclusive && contrast && !field.adjustsFontSizeToFitWidth
+        UIView *box = field.superview;
+        while (box && box != root && box.layer.cornerRadius < 9.5) box = box.superview;
+        BOOL containerOK = (box && box != root && box.bounds.size.height >= 53.5);
+        [self check:field && field.bounds.size.height >= 28 && containerOK && exclusive && contrast && !field.adjustsFontSizeToFitWidth
             message:[@"Stage A input size, contrast or overlap failed for " stringByAppendingString:name]];
         BOOL focused = [field becomeFirstResponder];
         CGRect kb = CGRectMake(0,CGRectGetHeight(root.bounds)-214,CGRectGetWidth(root.bounds),214);
@@ -2652,15 +2710,18 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
     [drawer setValue:@"阶段A多款烟测" forKey:@"customerName"];
     [drawer setValue:chat forKey:@"chatPresenter"];
     drawer.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    NSData *freightSnapshotBeforeDrawer = [NSData dataWithContentsOfFile:WXFreightStore.shared.storeFilePath];
     [chat presentViewController:drawer animated:NO completion:^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(), ^{
             [drawer.view layoutIfNeeded];
             UIView *groups = ViewWithIdentifier(drawer.view,@"sales-order-added-products");
             UILabel *warning = (UILabel *)ViewWithIdentifier(drawer.view,@"sales-order-freight-warning");
             UILabel *summary = (UILabel *)ViewWithIdentifier(drawer.view,@"sales-order-summary");
+            NSData *freightSnapshotInDrawer = [NSData dataWithContentsOfFile:WXFreightStore.shared.storeFilePath];
             [self check:groups.window && !groups.hidden && [warning.text containsString:@"25 天"] &&
-                [summary.text containsString:@"¥1568.00"] && [summary.text containsString:@"−¥20.00"]
-                message:@"Stage A grouped drawer did not show warning and grouped totals"];
+                [summary.text containsString:@"¥1568.00"] && [summary.text containsString:@"−¥20.00"] &&
+                [freightSnapshotBeforeDrawer isEqual:freightSnapshotInDrawer]
+                message:@"Stage A grouped drawer did not preserve freight deduction, warning, or read-only freight file"];
             [self savePreview:@"37-sales-order-multi-drawer"];
             UIScrollView *scroll = (UIScrollView *)ViewWithIdentifier(drawer.view,@"sales-drawer-form-scroll");
             [scroll scrollRectToVisible:[warning convertRect:warning.bounds toView:scroll] animated:NO];

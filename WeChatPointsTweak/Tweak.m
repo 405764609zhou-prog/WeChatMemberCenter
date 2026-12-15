@@ -1490,6 +1490,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 @interface WXChatQuickDrawerVC : UIViewController <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *rawWxid;
 @property (nonatomic, copy) NSString *lockedChatWxid;
+@property (nonatomic, assign) BOOL openedFromCustomerManagement;
 @property (nonatomic, copy) NSDictionary *pendingRevision;
 @property (nonatomic, copy) NSString *resolvedWxid;
 @property (nonatomic, copy) NSString *customerName;
@@ -1502,6 +1503,11 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 @property (nonatomic, strong) WXUIBentoMetricView *orderMetersMetric;
 @property (nonatomic, strong) WXUIBentoMetricView *orderFreightMetric;
 @property (nonatomic, strong) UILabel *orderDebtLabel;
+@property (nonatomic, strong) UIView *dragHeaderZoneView;
+@property (nonatomic, strong) UIView *assetCardView;
+@property (nonatomic, assign) CGFloat assetCardSavedHeight;
+@property (nonatomic, strong) UIView *fixedHeaderView;
+@property (nonatomic, strong) UIView *fixedFooterView;
 @property (nonatomic, strong) WXUILiquidGlassView *glassSheet;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) NSLayoutConstraint *sheetBottomConstraint;
@@ -1548,6 +1554,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 
     UIView *dragHeaderZone = [UIView new];
     dragHeaderZone.translatesAutoresizingMaskIntoConstraints = NO;
+    self.dragHeaderZoneView = dragHeaderZone;
     [sheetContent addSubview:dragHeaderZone];
     UIPanGestureRecognizer *dismissPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onSheetPan:)];
     [dragHeaderZone addGestureRecognizer:dismissPan];
@@ -1565,7 +1572,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     NSDictionary *curLv = [cfg levelForMeters:meters];
     NSDictionary *nextLv = [cfg nextLevelForMeters:meters];
     NSString *lvName = curLv[@"name"] ?: @"普通会员";
-    NSDictionary *freightAcc = [[WXFreightStore shared] summaryForCustomer:self.resolvedWxid at:NSDate.date];
+    NSDictionary *freightAcc = [[WXFreightStore shared] readOnlySummaryForCustomer:self.resolvedWxid at:NSDate.date];
     NSInteger freightCents = [freightAcc[@"balance"] integerValue];
     self.availableFreightCents = freightCents;
     NSString *freightExp = [WXFreightStore expirationSummaryForAccount:freightAcc];
@@ -1644,6 +1651,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     assetCard.layer.cornerRadius = 18.0;
     assetCard.layer.borderWidth = 0.6;
     assetCard.layer.borderColor = [WXMemberUI translucentGlassBorderColor].CGColor;
+    self.assetCardView = assetCard;
 
     self.actionSegment = [WXMemberUI styledSegmentedControlWithItems:@[@"下单", @"退货", @"运费", @"调积分"]];
     self.actionSegment.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.14];
@@ -1719,7 +1727,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     self.noteField.returnKeyType = UIReturnKeyDone;
     self.noteField.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
 
-    self.legacyForm = WXGlassInnerCard(WXUIStack(@[
+    UIView *legacyCard = WXGlassInnerCard(WXUIStack(@[
         self.subModeSegment,
         self.inputCaptionLabel,
         self.valueField,
@@ -1728,6 +1736,19 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
         self.dateRow,
         self.noteField
     ], UILayoutConstraintAxisVertical, 9.0), 13.0);
+    UIView *legacyWrap = [UIView new];
+    legacyWrap.clipsToBounds = YES;
+    legacyCard.translatesAutoresizingMaskIntoConstraints = NO;
+    [legacyWrap addSubview:legacyCard];
+    NSLayoutConstraint *legacyBottom = [legacyCard.bottomAnchor constraintEqualToAnchor:legacyWrap.bottomAnchor];
+    legacyBottom.priority = 999;
+    [NSLayoutConstraint activateConstraints:@[
+        [legacyCard.leadingAnchor constraintEqualToAnchor:legacyWrap.leadingAnchor],
+        [legacyCard.trailingAnchor constraintEqualToAnchor:legacyWrap.trailingAnchor],
+        [legacyCard.topAnchor constraintEqualToAnchor:legacyWrap.topAnchor],
+        legacyBottom,
+    ]];
+    self.legacyForm = legacyWrap;
 
     self.submitBtn = WXUIAction(@"确认下单并填入通知", @"checkmark.circle.fill", YES);
     [self.submitBtn addTarget:self action:@selector(submitAction) forControlEvents:UIControlEventTouchUpInside];
@@ -1768,6 +1789,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     self.orderTab = [[WXOrderTabView alloc] initWithHost:self customer:self.resolvedWxid name:self.customerName];
     __weak typeof(self) drawer = self;
     self.orderTab.lockedChatWxid = self.lockedChatWxid;
+    self.orderTab.requiresLockedChat = !self.openedFromCustomerManagement;
     if (self.pendingRevision) [self.orderTab resumePendingOrder:self.pendingRevision];
     self.orderTab.ordersChanged = ^{ [drawer refreshOrderMetrics]; };
     self.orderTab.notice = ^(NSString *text) {
@@ -1782,9 +1804,11 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     UIStackView *fixedHeader = WXUIStack(@[assetCard,self.orderDebtLabel,self.actionSegment], UILayoutConstraintAxisVertical, 4);
     fixedHeader.accessibilityIdentifier = @"sales-drawer-fixed-header";
     fixedHeader.translatesAutoresizingMaskIntoConstraints = NO;
+    self.fixedHeaderView = fixedHeader;
     UIStackView *fixedFooter = WXUIStack(@[self.orderTab.footerView,self.submitBtn,footerBtns], UILayoutConstraintAxisVertical, 5);
     fixedFooter.accessibilityIdentifier = @"sales-drawer-fixed-footer";
     fixedFooter.translatesAutoresizingMaskIntoConstraints = NO;
+    self.fixedFooterView = fixedFooter;
     self.scrollView.accessibilityIdentifier = @"sales-drawer-form-scroll";
     [sheetContent addSubview:fixedHeader];
     [sheetContent addSubview:fixedFooter];
@@ -1805,6 +1829,8 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     endTyping.delegate = self;
     [sheetContent addGestureRecognizer:endTyping];
 
+    NSLayoutConstraint *minScrollHeight = [self.scrollView.heightAnchor constraintGreaterThanOrEqualToConstant:120.0];
+    minScrollHeight.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
         [backdrop.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [backdrop.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
@@ -1841,7 +1867,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
         [fixedFooter.bottomAnchor constraintEqualToAnchor:sheetContent.bottomAnchor constant:-7],
         [self.scrollView.topAnchor constraintEqualToAnchor:fixedHeader.bottomAnchor constant:4],
         [self.scrollView.bottomAnchor constraintEqualToAnchor:fixedFooter.topAnchor constant:-4],
-        [self.scrollView.heightAnchor constraintGreaterThanOrEqualToConstant:0],
+        minScrollHeight,
 
         [body.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor constant:14.0],
         [body.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor constant:-14.0],
@@ -1989,9 +2015,20 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
         fromCoordinateSpace:window.screen.coordinateSpace];
     CGFloat available = CGRectGetMaxY(self.view.bounds) - self.view.safeAreaInsets.bottom;
     CGFloat overlap = hiding ? 0 : MAX(0,available - CGRectGetMinY(frame));
-    CGFloat maxLift = MAX(0,available - self.view.safeAreaInsets.top - 290);
     self.quickFooter.hidden = !hiding && overlap > 0;
-    self.sheetBottomConstraint.constant = -4 - MIN(overlap,maxLift);
+    if (!self.assetCardView.hidden && CGRectGetHeight(self.assetCardView.bounds) > 1.0) {
+        self.assetCardSavedHeight = CGRectGetHeight(self.assetCardView.bounds);
+    }
+    CGFloat fullHeaderH = CGRectGetHeight(self.fixedHeaderView.bounds) +
+        (self.assetCardView.hidden ? self.assetCardSavedHeight : 0.0);
+    CGFloat fullChromeH = CGRectGetHeight(self.dragHeaderZoneView.bounds) + fullHeaderH +
+        CGRectGetHeight(self.fixedFooterView.bounds) + 28.0;
+    CGFloat usableAboveKB = MAX(0, CGRectGetMinY(frame) - self.view.safeAreaInsets.top - 8.0);
+    BOOL tightViewport = !hiding && overlap > 0 && (usableAboveKB - fullChromeH < 120.0);
+    self.assetCardView.hidden = tightViewport;
+    CGFloat effectiveChrome = MAX(180.0, fullChromeH - (tightViewport ? self.assetCardSavedHeight : 0.0));
+    CGFloat maxLift = MAX(0, available - self.view.safeAreaInsets.top - (effectiveChrome + 120.0));
+    self.sheetBottomConstraint.constant = -4 - MIN(overlap, maxLift);
     NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
     UIViewAnimationOptions options = ([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16) |
         UIViewAnimationOptionBeginFromCurrentState;
@@ -2014,7 +2051,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     WXPointsStore *store = WXPointsStore.sharedStore;
     NSInteger points = [store pointsForWxid:self.resolvedWxid];
     NSInteger meters = [store metersForWxid:self.resolvedWxid];
-    self.availableFreightCents = [[WXFreightStore.shared summaryForCustomer:self.resolvedWxid at:NSDate.date][@"balance"] integerValue];
+    self.availableFreightCents = [[WXFreightStore.shared readOnlySummaryForCustomer:self.resolvedWxid at:NSDate.date][@"balance"] integerValue];
     [self.orderPointsMetric setValue:[NSNumberFormatter localizedStringFromNumber:@(MAX(0,points)) numberStyle:NSNumberFormatterDecimalStyle]
         unit:@"分" accentColor:UIColor.labelColor fontSize:18.5];
     [self.orderMetersMetric setValue:[NSNumberFormatter localizedStringFromNumber:@(meters) numberStyle:NSNumberFormatterDecimalStyle]
@@ -2040,7 +2077,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     if (idx == 0) { [self.orderTab reloadPending]; [self.orderTab refreshFreight]; }
     self.valueField.text = @"";
     self.dateRow.hidden = (idx != 1);
-    self.deductFreightBox.hidden = !(idx == 0 && self.availableFreightCents > 0);
+    self.deductFreightBox.hidden = YES;
     if (idx != 0) {
         self.deductFreightSwitch.on = NO;
         self.deductFreightInputRow.hidden = YES;
@@ -2048,13 +2085,8 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 
     if (idx == 0) {
         self.subModeSegment.hidden = YES;
-        self.inputCaptionLabel.text = @"本次采购米数（1 米 = 1 积分）";
-        self.valueField.placeholder = @"输入米数，例如 200";
-        self.valueField.keyboardType = UIKeyboardTypeNumberPad;
-        self.submitBtn.backgroundColor = WXUIDeepGreen();
-        [self.submitBtn setTitle:@"确认下单并填入通知" forState:UIControlStateNormal];
-        [self installChips:@[@"50米", @"100米", @"200米", @"500米", @"1000米"]
-                    values:@[@"50", @"100", @"200", @"500", @"1000"]];
+        for (UIView *v in [self.chipHolder.subviews copy]) [v removeFromSuperview];
+        self.activeChipButtons = @[];
     } else if (idx == 1) {
         self.subModeSegment.hidden = YES;
         self.inputCaptionLabel.text = @"本次退货米数（同步扣减积分）";
@@ -2392,7 +2424,15 @@ __attribute__((constructor)) static void WXInit(void) {
             WXChatQuickDrawerVC *drawer = [WXChatQuickDrawerVC new];
             drawer.rawWxid = wxid;
             NSString *visibleChat = [WXContactHelper accountForChatController:top];
-            if ([WXOrderCoordinator customer:resolved matchesLockedChat:visibleChat]) drawer.lockedChatWxid = visibleChat;
+            if (visibleChat.length > 0 && ![WXOrderCoordinator customer:resolved matchesLockedChat:visibleChat]) {
+                [WXMemberUI showToast:@"当前聊天与目标客户不匹配，请切换至对应客户单聊"];
+                return;
+            }
+            if (visibleChat.length > 0) {
+                drawer.lockedChatWxid = visibleChat;
+            } else {
+                drawer.openedFromCustomerManagement = YES;
+            }
             drawer.pendingRevision = [note.userInfo[@"pendingOrder"] isKindOfClass:NSDictionary.class] ? note.userInfo[@"pendingOrder"] : nil;
             drawer.resolvedWxid = resolved;
             drawer.customerName = name ?: @"客户";

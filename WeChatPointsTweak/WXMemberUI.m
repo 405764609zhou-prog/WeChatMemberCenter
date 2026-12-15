@@ -273,7 +273,9 @@ UIButton *WXUIAction(NSString *title, NSString *symbol, BOOL primary) {
     button.titleLabel.numberOfLines = 0;
     button.titleLabel.textAlignment = NSTextAlignmentCenter;
     button.contentEdgeInsets = UIEdgeInsetsMake(12, 16, 12, 16);
-    [button.heightAnchor constraintGreaterThanOrEqualToConstant:48.0].active = YES;
+    NSLayoutConstraint *minHeight = [button.heightAnchor constraintGreaterThanOrEqualToConstant:48.0];
+    minHeight.priority = 999;
+    minHeight.active = YES;
     return button;
 }
 

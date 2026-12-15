@@ -78,6 +78,16 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     return [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:target action:action];
 }
 
+static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
+    UILabel *prefix = [UILabel new];
+    prefix.text = @" ¥ ";
+    prefix.font = field.font ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    prefix.textColor = UIColor.labelColor;
+    [prefix sizeToFit];
+    field.leftView = prefix;
+    field.leftViewMode = UITextFieldViewModeAlways;
+}
+
 @interface WXOrderListVC : UITableViewController
 @property (nonatomic, copy) NSString *customer;
 @property (nonatomic, copy) NSString *status;
@@ -104,10 +114,13 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 @property (nonatomic, copy) NSDictionary *design;
 @property (nonatomic, strong) UISwitch *hidePrices;
 @property (nonatomic, strong) UIImageView *slip;
+@property (nonatomic, strong) UIStackView *extraPages;
 @property (nonatomic, strong) UILabel *renderStatus;
 @property (nonatomic, strong) UIButton *primary;
 @property (nonatomic, strong) NSLayoutConstraint *aspect;
 @property (nonatomic, strong) NSData *png;
+@property (nonatomic, copy) NSArray<NSData *> *pagePNGs;
+@property (nonatomic) BOOL textFallbackOnly;
 @property (nonatomic) NSUInteger renderGeneration;
 @end
 
@@ -286,11 +299,15 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 - (void)showPendingActions:(NSDictionary *)order {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"待确认订单" message:order[@"order_id"]
         preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"确认成单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [alert dismissViewControllerAnimated:YES completion:^{ [self confirm:order]; }];
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf confirm:order]; });
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"修改重出" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [self dismissViewControllerAnimated:YES completion:^{ if (self.revise) self.revise(order); }];
+        WXOrderListVC *list = weakSelf;
+        if (!list) return;
+        void (^reviseBlock)(NSDictionary *) = list.revise;
+        [list dismissViewControllerAnimated:YES completion:^{ if (reviseBlock) reviseBlock(order); }];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -304,7 +321,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     input.textColor = UIColor.labelColor;
     input.backgroundColor = WXUISecondarySurface();
     [input.heightAnchor constraintGreaterThanOrEqualToConstant:135].active = YES;
-    [form.stack addArrangedSubview:WXOrderParagraph(@"每行输入 品名 高度 单价。已有门幅价格保留。")];
+    [form.stack addArrangedSubview:WXOrderParagraph(@"每行输入 品名 高度 单价。已有门幅价格保留，每品名最多 40 个门幅。")];
     [form.stack addArrangedSubview:input];
     __weak WXOrderFormVC *page = form;
     __weak typeof(self) weakSelf = self;
@@ -313,13 +330,24 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
         NSError *error = nil;
         NSArray *items = [WXOrderStore parseProductImport:input.text error:&error];
         if (!items) { [WXOrderSheetVCs showError:error.localizedDescription from:page]; return; }
+        NSDictionary *summary = [WXOrderStore previewProductImport:items];
         WXOrderFormVC *preview = [WXOrderFormVC new];
         preview.title = @"核对产品导入";
         [preview loadViewIfNeeded];
-        for (NSDictionary *item in items) [preview.stack addArrangedSubview:WXOrderParagraph([NSString stringWithFormat:@"%@ · %@米 · %@/米",
-            item[@"product_name"],item[@"height"],[WXOrderEngine yuan:item[@"unit_price"]]])];
+        NSString *stats = [NSString stringWithFormat:@"共 %lu 行：新增 %@ · 已有保留 %@ · 价格冲突保留 %@ · 超限 %@。",
+            (unsigned long)items.count, summary[@"added"], summary[@"existing"], summary[@"conflicts"], summary[@"overflow"]];
+        [preview.stack addArrangedSubview:WXOrderParagraph(stats)];
+        for (NSDictionary *item in summary[@"items"]) {
+            NSString *st = item[@"import_status"];
+            NSString *tag = [st isEqual:@"added"] ? @"新增" :
+                ([st isEqual:@"existing"] ? @"已有" :
+                ([st isEqual:@"conflict"] ? [NSString stringWithFormat:@"冲突保留原价 %@", [WXOrderEngine yuan:item[@"existing_price"]]] : @"超出 40 门幅上限"));
+            [preview.stack addArrangedSubview:WXOrderParagraph([NSString stringWithFormat:@"%@ · %@米 · %@/米（%@）",
+                item[@"product_name"],item[@"height"],[WXOrderEngine yuan:item[@"unit_price"]],tag])];
+        }
         __weak WXOrderFormVC *weakPreview = preview;
-        [preview.stack addArrangedSubview:WXOrderAction(@"确认入库",YES,^{
+        BOOL hasOverflow = [summary[@"overflow"] integerValue] > 0;
+        UIButton *confirmBtn = WXOrderAction(hasOverflow ? @"存在超限行，请返回精简" : @"确认入库", YES, ^{
             [WXAppLock.shared verifyOrderAction:^(BOOL allowed) {
                 if (!allowed || WXSettings.shared.testMode) return;
                 NSError *failure = nil;
@@ -328,7 +356,9 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
                     [weakSelf reload];
                 } else [WXOrderSheetVCs showError:failure.localizedDescription from:weakPreview];
             }];
-        })];
+        });
+        confirmBtn.enabled = !hasOverflow;
+        [preview.stack addArrangedSubview:confirmBtn];
         [page.navigationController pushViewController:preview animated:YES];
     })];
     [self.navigationController pushViewController:form animated:YES];
@@ -339,23 +369,27 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
         [WXOrderSheetVCs showError:@"请先在数据与安全中设置管理密码。" from:self];
         return;
     }
+    __weak typeof(self) weakSelf = self;
     [WXAppLock.shared verifyOrderAction:^(BOOL authorized) {
-        if (!authorized) return;
+        WXOrderListVC *list = weakSelf;
+        if (!authorized || !list) return;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:product[@"name"]
-            message:@"修改默认单价只影响后续订单。" preferredStyle:UIAlertControllerStyleAlert];
+            message:@"修改默认单价将同步更新同价门幅，仅影响后续订单。" preferredStyle:UIAlertControllerStyleAlert];
         [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
             field.placeholder = @"默认单价/米"; field.text = product[@"price"]; field.keyboardType = UIKeyboardTypeDecimalPad;
+            WXOrderSheetAttachYuanLeftView(field);
         }];
         BOOL disabled = [product[@"disabled"] boolValue];
+        __weak UIAlertController *weakAlert = alert;
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"保存价格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [self saveProduct:product price:alert.textFields.firstObject.text disabled:disabled];
+            [weakSelf saveProduct:product price:weakAlert.textFields.firstObject.text disabled:disabled];
         }]];
         [alert addAction:[UIAlertAction actionWithTitle:disabled ? @"恢复使用" : @"停用"
             style:disabled ? UIAlertActionStyleDefault : UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-            [self saveProduct:product price:product[@"price"] disabled:!disabled];
+            [weakSelf saveProduct:product price:product[@"price"] disabled:!disabled];
         }]];
-        [self presentViewController:alert animated:YES completion:nil];
+        [list presentViewController:alert animated:YES completion:nil];
     }];
 }
 
@@ -443,22 +477,25 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 
 - (void)showActions:(NSDictionary *)order {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"历史订单" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"查看或补发确认单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [WXOrderSheetVCs presentSlip:order from:self]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ [WXOrderSheetVCs presentSlip:order from:weakSelf]; });
     }]];
     if ([order[@"status"] isEqual:@"pending"]) {
         [alert addAction:[UIAlertAction actionWithTitle:@"修改重出" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [alert dismissViewControllerAnimated:YES completion:^{
-                [NSNotificationCenter.defaultCenter postNotificationName:@"WXOpenQuickDrawerForWxidNotification" object:self
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [NSNotificationCenter.defaultCenter postNotificationName:@"WXOpenQuickDrawerForWxidNotification" object:weakSelf
                     userInfo:@{@"wxid":order[@"wxid"],@"pendingOrder":order}];
-            }];
+            });
         }]];
     }
     if ([order[@"status"] isEqual:@"confirmed"]) {
         [alert addAction:[UIAlertAction actionWithTitle:@"已成单改单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self startEdit:order]; });
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf startEdit:order]; });
         }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"整单退货" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { [self beginReturn:order]; }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"整单退货" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf beginReturn:order]; });
+        }]];
     }
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -466,16 +503,18 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 
 - (void)startEdit:(NSDictionary *)order {
     if (!WXAppLock.shared.isPasswordSet) { [WXOrderSheetVCs showError:@"请先在数据与安全中设置管理密码。" from:self]; return; }
+    __weak typeof(self) weakSelf = self;
     [WXAppLock.shared verifyOrderAction:^(BOOL allowed) {
-        if (!allowed) return;
+        WXOrderListVC *list = weakSelf;
+        if (!allowed || !list) return;
         WXOrderFormVC *form = [WXOrderFormVC new];
         form.title = @"已成单改单";
         [form loadViewIfNeeded];
-        WXOrderTabView *editor = [[WXOrderTabView alloc] initWithHost:form customer:order[@"wxid"] name:order[@"customer_name"]];
+        WXOrderTabView *editor = [[WXOrderTabView alloc] initWithHost:form customer:order[@"wxid"] name:order[@"customer_name"] isolatedDraft:YES];
         [editor editExistingOrder:order];
         [form.stack addArrangedSubview:editor];
         [form.stack addArrangedSubview:editor.footerView];
-        [self.navigationController pushViewController:form animated:YES];
+        [list.navigationController pushViewController:form animated:YES];
     }];
 }
 @end
@@ -575,6 +614,9 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     self.slip.isAccessibilityElement = YES;
     self.slip.accessibilityLabel = @"销货确认单图片";
     [self.stack addArrangedSubview:self.slip];
+    self.extraPages = WXUIStack(@[], UILayoutConstraintAxisVertical, 10);
+    self.extraPages.hidden = YES;
+    [self.stack addArrangedSubview:self.extraPages];
     self.primary = WXOrderAction(self.allowsSave ? @"确定生成（待确认）" : @"复制确认单图片",YES,^{ [weakSelf finish]; });
     [self.stack addArrangedSubview:self.primary];
     [self.stack addArrangedSubview:WXOrderAction(@"复制核对文字",NO,^{
@@ -601,8 +643,13 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
     NSUInteger generation = ++self.renderGeneration;
     self.primary.enabled = NO;
     self.png = nil;
+    self.pagePNGs = nil;
+    self.textFallbackOnly = NO;
     self.slip.hidden = YES;
+    for (UIView *v in [self.extraPages.arrangedSubviews copy]) [v removeFromSuperview];
+    self.extraPages.hidden = YES;
     self.aspect.active = NO;
+    [self.primary setTitle:(self.allowsSave ? @"确定生成（待确认）" : @"复制确认单图片") forState:UIControlStateNormal];
     self.renderStatus.text = [NSString stringWithFormat:@"%@ · 正在生成确认单…",self.design[@"name"]];
     __weak typeof(self) weakSelf = self;
     [WXSalesSlipRenderer renderAsyncForOrder:self.order customerName:self.order[@"customer_name"] ?: @""
@@ -610,21 +657,44 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
         WXOrderPreviewVC *page = weakSelf;
         if (!page || generation != page.renderGeneration) return;
         if (!result.image || !result.pngData) {
-            page.renderStatus.text = @"当前单据过长或无法完整生成；可复制核对文字。";
+            page.textFallbackOnly = YES;
+            page.renderStatus.text = page.allowsSave ?
+                @"当前单据过长，已切换核对文字落单；点击下方按钮仍可生成待确认单并复制核对文字。" :
+                @"当前单据过长或无法完整生成；可复制核对文字。";
+            if (page.allowsSave) {
+                [page.primary setTitle:@"确定生成（待确认 · 复制文字）" forState:UIControlStateNormal];
+                page.primary.enabled = YES;
+            }
             return;
         }
-        page.renderStatus.text = page.design[@"name"];
+        NSUInteger pageCount = result.pages.count;
+        page.renderStatus.text = pageCount > 1 ?
+            [NSString stringWithFormat:@"%@ · 已自动分页（共 %lu 页）", page.design[@"name"], (unsigned long)pageCount] :
+            page.design[@"name"];
         page.slip.image = result.image;
         page.slip.hidden = NO;
         page.aspect = [page.slip.heightAnchor constraintEqualToAnchor:page.slip.widthAnchor
             multiplier:(CGFloat)result.pixelHeight/result.pixelWidth];
         page.aspect.active = YES;
+        if (pageCount > 1) {
+            for (NSUInteger i = 1; i < pageCount; i++) {
+                UIImage *extra = result.pages[i];
+                UIImageView *iv = [[UIImageView alloc] initWithImage:extra];
+                iv.contentMode = UIViewContentModeScaleAspectFit;
+                CGFloat pw = MAX(1.0, (CGFloat)CGImageGetWidth(extra.CGImage));
+                CGFloat ph = MAX(1.0, (CGFloat)CGImageGetHeight(extra.CGImage));
+                [iv.heightAnchor constraintEqualToAnchor:iv.widthAnchor multiplier:ph / pw].active = YES;
+                [page.extraPages addArrangedSubview:iv];
+            }
+            page.extraPages.hidden = NO;
+        }
         page.png = result.pngData;
+        page.pagePNGs = result.pagePNGs ?: @[result.pngData];
         page.primary.enabled = YES;
     }];
 }
 - (void)finish {
-    if (!self.png || !self.primary.enabled) return;
+    if (!self.primary.enabled || (!self.png && !self.textFallbackOnly)) return;
     if (self.allowsSave) {
         NSError *error = nil;
         if (![WXOrderCoordinator savePendingPreview:self.order replacing:self.replacing error:&error]) {
@@ -632,12 +702,23 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
         }
         self.primary.enabled = NO;
     }
-    [UIPasteboard.generalPasteboard setData:self.png forPasteboardType:@"public.png"];
+    if (self.textFallbackOnly) {
+        UIPasteboard.generalPasteboard.string = [WXOrderEngine confirmationTextForOrder:self.order
+            customerName:self.order[@"customer_name"] ?: @"" params:[self selectedParameters]];
+    } else if (self.pagePNGs.count > 1) {
+        NSMutableArray<NSDictionary<NSString *, id> *> *pbItems = [NSMutableArray arrayWithCapacity:self.pagePNGs.count];
+        for (NSData *d in self.pagePNGs) [pbItems addObject:@{@"public.png": d}];
+        UIPasteboard.generalPasteboard.items = pbItems;
+    } else {
+        [UIPasteboard.generalPasteboard setData:self.png forPasteboardType:@"public.png"];
+    }
     if (self.allowsSave) {
         if (self.saved) self.saved();
         [self dismissViewControllerAnimated:YES completion:nil];
     }
-    [WXMemberUI showToast:self.allowsSave && !WXSettings.shared.testMode ? @"已生成待确认单并复制图片" : @"已复制确认单图片"];
+    NSString *msg = self.textFallbackOnly ? @"已生成待确认单并复制核对文字" :
+        (self.allowsSave && !WXSettings.shared.testMode ? @"已生成待确认单并复制图片" : @"已复制确认单图片");
+    [WXMemberUI showToast:msg];
 }
 @end
 
@@ -667,17 +748,18 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
         UIPasteboard.generalPasteboard.string = [WXSalesSlipTemplates JSONForTemplate:design];
         [WXMemberUI showToast:@"模板 JSON 已复制"];
     }]];
+    __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"设为默认" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [alert dismissViewControllerAnimated:YES completion:^{
-            [self change:^(NSMutableDictionary *parameters) { parameters[@"default_template"] = design[@"id"]; } done:nil];
-        }];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf change:^(NSMutableDictionary *parameters) { parameters[@"default_template"] = design[@"id"]; } done:nil];
+        });
     }]];
     if (path.row >= 3) [alert addAction:[UIAlertAction actionWithTitle:@"删除自定义模板" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [alert dismissViewControllerAnimated:YES completion:^{
-            [self change:^(NSMutableDictionary *parameters) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf change:^(NSMutableDictionary *parameters) {
                 [parameters addEntriesFromDictionary:[WXSalesSlipTemplates parametersByDeletingTemplateID:design[@"id"] from:parameters]];
             } done:nil];
-        }];
+        });
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];

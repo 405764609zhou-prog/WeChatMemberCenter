@@ -11,6 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSDictionary *pendingOrder;
 + (instancetype)draftForCustomer:(NSString *)customer;
 + (void)clearDraftForCustomer:(NSString *)customer;
+/// 统一评估草稿状态：@{@"items":NSArray, @"hasActiveInput":@(BOOL), @"activeValid":@(BOOL), @"error"?:NSError}
+- (NSDictionary *)evaluatedDraft;
 - (nullable NSArray<NSDictionary *> *)effectiveDraftItems:(NSError **)error;
 - (nullable NSDictionary *)inputLine:(NSError **)error;
 + (NSArray<NSDictionary *> *)groupsForItems:(NSArray<NSDictionary *> *)items;
