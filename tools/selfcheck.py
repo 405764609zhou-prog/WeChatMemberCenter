@@ -15,6 +15,7 @@ WeChatRepurchase 静态自检
   6. 文件齐全、接口声明与实现配对、括号平衡
   7. 定稿参数（提前 7 天 / 新客 3 天回访 / 沉睡 1.5 倍）与五状态模板各 3 条
 """
+import json
 import os
 import re
 import sys
@@ -671,6 +672,40 @@ if os.path.exists(baseline):
     oks.append("会员源码包含九个既有记账入口")
 else:
     warns.append("未找到会员源码，跳过记账入口核对")
+
+# ---------- 多段码单一期 ----------
+order_modules = ("WXOrderEngine", "WXOrderStore", "WXOrderCoordinator", "WXSalesSlipRenderer",
+                 "WXOrderTabView", "WXOrderSheetVCs")
+order_error_start = len(errors)
+for module in order_modules:
+    for suffix in (".h", ".m"):
+        name = module + suffix
+        source_path = os.path.join(MAIN_DIR, name)
+        if not os.path.isfile(source_path):
+            errors.append("一期订单缺少模块: " + name)
+            continue
+        source = strip_comments(read(source_path))
+        forbidden = r"\b(keyWindow|canOpenURL|MSHookMessageEx|class_addMethod|method_exchangeImplementations|NSClassFromString|objc_msgSend)\b"
+        if re.search(forbidden, source):
+            errors.append("一期订单新增了禁用 API 或微信私有类耦合: " + name)
+    if module + ".m" not in mk:
+        errors.append("一期订单未加入 Makefile: " + module)
+
+store_source = read(os.path.join(MAIN_DIR, "WXPointsStore.m"))
+for token in ("WXOrderParamsPreference:[WXOrderStore parameterSchema]",
+              "[WXOrderStore validParameters:prefs[WXOrderParamsPreference]]",
+              "[WXOrderStore validateBackupState:packageOrders]",
+              "writes[[self orderStatePath]]"):
+    if token not in store_source:
+        errors.append("一期订单缺少加密备份、类型白名单或事务接线: " + token)
+
+smoke_file = read(os.path.join(ROOT, "tools", "MemberCenterSmoke.m"))
+order_spec = json.loads(read(os.path.join(ROOT, "tools", "phase1_smoke_spec.json")))["assertions"]
+wired = re.findall(r'code:@"(S\d\d-[a-z-]+)"', smoke_file)
+if len(order_spec) != 18 or len(set(order_spec)) != 18 or wired != order_spec or "[self verifySalesOrders]" not in smoke_file:
+    errors.append("一期 18 条烟测断言没有逐条接入运行入口")
+if len(errors) == order_error_start:
+    oks.append("一期订单 6 个模块、禁用 API、偏好白名单及 18 条烟测接线通过")
 
 # ---------- 输出 ----------
 print("=" * 62)

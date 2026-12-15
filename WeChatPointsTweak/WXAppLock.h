@@ -23,6 +23,11 @@
 
 /// 主动失效当前免密会话
 - (void)invalidateSession;
+@property (nonatomic, readonly) BOOL orderActionAuthorized;
+- (void)verifyOrderAction:(void (^)(BOOL authorized))completion;
+#if WX_SMOKE_TEST
+- (void)verifyOrderActionForSmoke:(NSString *)password completion:(void (^)(BOOL authorized))completion;
+#endif
 
 /// 首次设置密码（同时可绑定密保问题/答案、备用码）。已有密码时请用 changePassword。
 - (void)setPassword:(NSString *)password

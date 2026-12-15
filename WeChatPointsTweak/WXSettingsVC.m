@@ -21,6 +21,7 @@
 #import "WXMemberWorkbenchVC.h"
 #import "WXMemberCustomerVC.h"
 #import "WXSettingsHubVC.h"
+#import "WXOrderSheetVCs.h"
 #import "../Repurchase/WXRepurchaseVC.h"
 
 extern NSString * const kWXSettingsPanelDidClose;
@@ -1635,6 +1636,12 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
 + (UIViewController *)managementPageForCustomers:(BOOL)customersOnly {
     if (!customersOnly) {
         NSArray *primary = @[
+            [WXSettingsHubItem item:@"常用产品库" detail:@"维护常用产品与默认单价" icon:@"shippingbox" open:^{
+                return [WXOrderSheetVCs catalog];
+            }],
+            [WXSettingsHubItem item:@"订单参数设置" detail:@"确认单抬头、印章与展示字段" icon:@"doc.text" open:^{
+                return [WXOrderSheetVCs parameters];
+            }],
             [WXSettingsHubItem item:@"客户通知" detail:@"回填开关、通知模板和展示字段" icon:@"text.bubble" open:^{
                 return [self customerNoticePage];
             }],
@@ -3700,7 +3707,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)showDeleteResult:(NSNumber *)okNum {
     [self simpleAlert:[okNum boolValue]
         ? @"已删除该客户，列表已刷新。删除前已自动备份，需要找回请用「从备份恢复」。"
-        : @"删除失败：客户不存在。"];
+        : @"删除失败：客户不存在，或仍有关联订单。"];
 }
 
 #pragma mark - 数据管理
@@ -3973,7 +3980,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                                               handler:^(UIAlertAction *a) {
             if (!forDelete) {
                 BOOL ok = [[WXPointsStore sharedStore] restoreFromBackup:f];
-                [self simpleAlert:ok ? @"恢复成功" : @"恢复失败"];
+                [self simpleAlert:ok ? @"恢复成功" : @"恢复失败。已有历史订单时，请使用加密全量备份。"];
                 [self reloadLogs];
                 [self reloadCustomers];
                 [self.tableView reloadData];
@@ -4012,7 +4019,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             [self reloadLogs];
             [self reloadCustomers];
             [self.tableView reloadData];
-            [self simpleAlert:cleared ? @"已清空，可从备份恢复" : @"清空失败，原账本已保留"];
+            [self simpleAlert:cleared ? @"已清空，可从备份恢复" : @"清空未执行。原账本已保留，关联历史订单需要随全量备份处理。"];
         }]];
         [self presentViewController:ac animated:YES completion:nil];
     }];

@@ -24,6 +24,7 @@ case "${1:-core}" in
         ;;
     *) printf 'Usage: %s [core|full]\n' "$0" >&2; exit 2 ;;
 esac
+capture_names+=(33-sales-order-drawer)
 mkdir -p "$bundle"
 
 stage() {
@@ -140,7 +141,7 @@ SMOKE_OBJS := $(patsubst %,$(OBJ_DIR)/%.o,$(subst /,__,$(subst ..,UP,$(SMOKE_SRC
 define SMOKE_COMPILE_RULE
 $(OBJ_DIR)/$(subst /,__,$(subst ..,UP,$(1))).o: $(1)
 	xcrun --sdk iphonesimulator clang -target "$(shell uname -m)-apple-ios14.0-simulator" \
-		-isysroot "$(SIMULATOR_SDK)" $(WeChatMemberCenter_CFLAGS) -O0 \
+		-isysroot "$(SIMULATOR_SDK)" $(WeChatMemberCenter_CFLAGS) -DWX_SMOKE_TEST=1 -O0 \
 		-c $$< -o $$@
 endef
 $(foreach src,$(SMOKE_SRCS),$(eval $(call SMOKE_COMPILE_RULE,$(src))))
@@ -237,6 +238,10 @@ done
 publish_progress
 cat "$report"
 [[ "$(cat "$report")" == PASS ]] || exit 1
+if [[ "$(grep -Ec 'Sales orders S[0-9]{2}-[a-z-]+ PASS' "$documents/member-center-progress.txt")" != 18 ]]; then
+    stage "Expected all 18 sales order assertions in the smoke report"
+    exit 1
+fi
 stage "Functional checks passed; collect previews"
 mkdir -p "$previews"
 for name in "${capture_names[@]}"; do
@@ -246,6 +251,6 @@ for name in "${capture_names[@]}"; do
     fi
     cp "$documents/$name.png" "$previews/"
 done
-cp "$report" "$documents/07-audit-results.txt" "$previews/"
+cp "$report" "$documents/07-audit-results.txt" "$documents/34-sales-order-slip.png" "$previews/"
 cat "$documents/07-audit-results.txt"
 stage "Simulator validation finished"

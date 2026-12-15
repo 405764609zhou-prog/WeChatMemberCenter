@@ -119,6 +119,7 @@ static NSString *WXSHA256Hex(NSString *s) {
 @interface WXAppLock ()
 @property (nonatomic, strong) NSMutableDictionary *store;
 @property (nonatomic, assign) NSTimeInterval lastVerifiedAt;
+@property (nonatomic) BOOL verifyingOrderAction;
 - (void)presentForgotFlowWithCompletion:(void (^)(BOOL ok))completion;
 - (void)finishResetAuthorized:(BOOL)authorized completion:(void (^)(BOOL ok))completion;
 - (void)presentResetWithQuestionCompletion:(void (^)(BOOL ok))completion;
@@ -169,7 +170,36 @@ static NSString *WXSHA256Hex(NSString *s) {
 
 - (void)invalidateSession {
     self.lastVerifiedAt = 0;
+    self.verifyingOrderAction = NO;
 }
+
+- (BOOL)orderActionAuthorized {
+    return NSThread.isMainThread && self.isPasswordSet && self.verifyingOrderAction &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+        UIApplication.sharedApplication.protectedDataAvailable;
+}
+
+- (void)verifyOrderAction:(void (^)(BOOL))completion {
+    if (!self.isPasswordSet) { completion(NO); return; }
+    [self verifyWithCompletion:^(BOOL ok) {
+        [self useOrderAuthorization:ok completion:completion];
+    }];
+}
+
+- (void)useOrderAuthorization:(BOOL)verified completion:(void (^)(BOOL))completion {
+    self.verifyingOrderAction = verified;
+    @try {
+        completion(self.orderActionAuthorized);
+    } @finally {
+        self.verifyingOrderAction = NO;
+    }
+}
+
+#if WX_SMOKE_TEST
+- (void)verifyOrderActionForSmoke:(NSString *)password completion:(void (^)(BOOL))completion {
+    [self useOrderAuthorization:[self verifyPassword:password] completion:completion];
+}
+#endif
 
 - (BOOL)isWithinSessionGrace {
     NSInteger mins = self.sessionGraceMinutes;

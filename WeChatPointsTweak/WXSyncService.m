@@ -526,8 +526,9 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
     NSUInteger idx = [queued indexOfObjectPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
         return [e[@"source_wxid"] isEqualToString:source] && [e[@"target_wxid"] isEqualToString:target];
     }];
-    if (idx == NSNotFound) [queued addObject:entry];
-    else if (![queued[idx][@"conflict"] length]) queued[idx] = entry;
+    NSDictionary *identity = @{@"source_wxid":source, @"target_wxid":target};
+    if (idx == NSNotFound) [queued addObject:identity];
+    else if (![queued[idx][@"conflict"] length]) queued[idx] = identity;
     [self saveOutbox_unlocked:outbox];
 }
 
@@ -1662,7 +1663,16 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
                         NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
                         if (status == 409) {
                             dispatch_async(strongSelf.queue, ^{
-                                [strongSelf markMergeConflict_unlocked:entry error:error];
+                                BOOL restored = [WXPointsStore.sharedStore rollbackOrderCustomerMergeFrom:entry[@"source_wxid"]
+                                    to:entry[@"target_wxid"]];
+                                if (restored) [strongSelf removeMerges_unlocked:@[entry]];
+                                else [strongSelf markMergeConflict_unlocked:entry error:error];
+                                NSString *message = restored ? @"商城客户合并冲突，已恢复合并前的订单、积分和运费。"
+                                    : @"商城客户合并冲突，本机数据已保留。请核对后处理。";
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    [NSNotificationCenter.defaultCenter postNotificationName:WXSyncLedgerRejectedNotification
+                                        object:nil userInfo:@{@"message":message}];
+                                });
                             });
                         }
                         mergesOK = NO;

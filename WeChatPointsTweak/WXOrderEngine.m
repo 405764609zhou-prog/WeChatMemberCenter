@@ -1,0 +1,349 @@
+#import "WXOrderEngine.h"
+
+
+NSString * const WXOrderErrorDomain = @"WXOrderErrorDomain";
+NSString * const WXOrderMaxMeterageString = @"100000.00";
+
+@implementation WXOrderParsedYardage
+@end
+
+static NSDecimalNumberHandler *WXOrderRounding2DP(void) {
+    static NSDecimalNumberHandler *h;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        h = [NSDecimalNumberHandler decimalNumberHandlerWithRoundingMode:NSRoundPlain
+                                                                   scale:2
+                                                        raiseOnExactness:NO
+                                                         raiseOnOverflow:NO
+                                                        raiseOnUnderflow:NO
+                                                     raiseOnDivideByZero:NO];
+    });
+    return h;
+}
+
+static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
+    static NSDecimalNumberHandler *h;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        h = [NSDecimalNumberHandler decimalNumberHandlerWithRoundingMode:NSRoundDown
+                                                                   scale:0
+                                                        raiseOnExactness:NO
+                                                         raiseOnOverflow:NO
+                                                        raiseOnUnderflow:NO
+                                                     raiseOnDivideByZero:NO];
+    });
+    return h;
+}
+
+@implementation WXOrderEngine
+
++ (NSDecimalNumber *)decimalFromString:(NSString *)str {
+    if (![str isKindOfClass:[NSString class]]) return [NSDecimalNumber zero];
+    NSString *trimmed = [str stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length) return [NSDecimalNumber zero];
+    NSDecimalNumber *n = [NSDecimalNumber decimalNumberWithString:trimmed locale:@{NSLocaleDecimalSeparator: @"."}];
+    if ([n isEqualToNumber:[NSDecimalNumber notANumber]]) return [NSDecimalNumber zero];
+    return n;
+}
+
++ (NSString *)format2DP:(NSDecimalNumber *)num {
+    if (!num || [num isEqualToNumber:[NSDecimalNumber notANumber]]) return @"0.00";
+    NSDecimalNumber *r = [num decimalNumberByRoundingAccordingToBehavior:WXOrderRounding2DP()];
+    NSDecimalNumber *scaled = [r decimalNumberByMultiplyingByPowerOf10:2 withBehavior:WXOrderRounding2DP()];
+    long long cents = scaled.longLongValue;
+    BOOL neg = cents < 0;
+    unsigned long long absCents = (unsigned long long)(neg ? -cents : cents);
+    return [NSString stringWithFormat:@"%@%llu.%02llu", neg ? @"-" : @"", absCents / 100ULL, absCents % 100ULL];
+}
+
++ (NSInteger)floorIntegerFromDecimalString:(NSString *)str {
+    NSDecimalNumber *d = [self decimalFromString:str];
+    if ([d compare:[NSDecimalNumber zero]] == NSOrderedAscending) return 0;
+    return [d decimalNumberByRoundingAccordingToBehavior:WXOrderFloor0DP()].integerValue;
+}
+
++ (NSInteger)centsFromDecimalString:(NSString *)str {
+    NSDecimalNumber *d = [self decimalFromString:str];
+    NSDecimalNumber *c = [d decimalNumberByMultiplyingByPowerOf10:2 withBehavior:WXOrderRounding2DP()];
+    return c.integerValue;
+}
+
++ (NSString *)decimalStringFromCents:(NSInteger)cents {
+    BOOL neg = cents < 0;
+    long long absCents = llabs((long long)cents);
+    return [NSString stringWithFormat:@"%@%lld.%02lld", neg ? @"-" : @"", absCents / 100LL, absCents % 100LL];
+}
+
++ (WXOrderParsedYardage *)parseYardageInput:(NSString *)rawInput {
+    if (![rawInput isKindOfClass:[NSString class]] || rawInput.length > 320) return nil;
+    NSString *normalized = [rawInput stringByReplacingOccurrencesOfString:@"＋" withString:@"+"];
+    normalized = [normalized stringByReplacingOccurrencesOfString:@"，" withString:@","];
+    normalized = [normalized stringByReplacingOccurrencesOfString:@"、" withString:@","];
+    NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"+, \t\n\r"];
+    NSArray<NSString *> *parts = [normalized componentsSeparatedByCharactersInSet:seps];
+
+    NSMutableArray<NSString *> *segments = [NSMutableArray array];
+    NSDecimalNumber *total = [NSDecimalNumber zero];
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"^[0-9]{1,7}(\\.[0-9]{1,2})?$" options:0 error:nil];
+
+    for (NSString *part in parts) {
+        if (!part.length) continue;
+        if ([re numberOfMatchesInString:part options:0 range:NSMakeRange(0, part.length)] == 0) return nil;
+        NSDecimalNumber *v = [self decimalFromString:part];
+        if ([v compare:[NSDecimalNumber zero]] != NSOrderedDescending) return nil;
+        [segments addObject:[self format2DP:v]];
+        total = [total decimalNumberByAdding:v withBehavior:WXOrderRounding2DP()];
+    }
+    if (!segments.count || segments.count > 32 || [total compare:[self decimalFromString:WXOrderMaxMeterageString]] == NSOrderedDescending) return nil;
+
+    WXOrderParsedYardage *res = [WXOrderParsedYardage new];
+    res.segments = [segments copy];
+    res.pieceCount = (NSInteger)segments.count;
+    res.totalMeterage = [self format2DP:total];
+    return res;
+}
+
++ (NSDictionary *)buildLineItemWithProductID:(NSString *)productID
+                                 productName:(NSString *)name
+                                        spec:(NSString *)spec
+                                  lengthsRaw:(NSString *)lengthsRaw
+                                        unit:(NSString *)unit
+                                   unitPrice:(NSString *)unitPrice
+                                      source:(NSString *)source
+                                       error:(NSError **)error {
+    NSString *cleanName = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!cleanName.length || cleanName.length > 64 || spec.length > 64) {
+        if (error) *error = [NSError errorWithDomain:WXOrderErrorDomain code:WXOrderErrorInvalidInput
+                                            userInfo:@{NSLocalizedDescriptionKey: @"请输入品名。"}];
+        return nil;
+    }
+    WXOrderParsedYardage *parsed = [self parseYardageInput:lengthsRaw];
+    if (!parsed) {
+        if (error) *error = [NSError errorWithDomain:WXOrderErrorDomain code:WXOrderErrorInvalidInput
+                                            userInfo:@{NSLocalizedDescriptionKey: @"米数格式有误，支持 38+42.5+25 或空格分隔。"}];
+        return nil;
+    }
+    NSString *priceStr = [unitPrice stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSDecimalNumber *priceDec = priceStr.length ? [self decimalFromString:priceStr] : [NSDecimalNumber zero];
+    NSString *pricePattern = @"^[0-9]{1,6}(\\.[0-9]{1,2})?$";
+    if (priceStr.length && [priceStr rangeOfString:pricePattern options:NSRegularExpressionSearch].location == NSNotFound) {
+        if (error) *error = [NSError errorWithDomain:WXOrderErrorDomain code:WXOrderErrorInvalidInput
+                                            userInfo:@{NSLocalizedDescriptionKey: @"单价请输入 0 至 999999.99 之间的金额。"}];
+        return nil;
+    }
+    NSDecimalNumber *qtyDec = [self decimalFromString:parsed.totalMeterage];
+    NSDecimalNumber *subDec = [qtyDec decimalNumberByMultiplyingBy:priceDec withBehavior:WXOrderRounding2DP()];
+
+    return @{
+        @"item_id": [NSUUID UUID].UUIDString,
+        @"product_id": productID ?: @"",
+        @"product_name": cleanName,
+        @"spec": [spec stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"",
+        @"lengths": parsed.segments,
+        @"piece_count": @(parsed.pieceCount),
+        @"quantity": parsed.totalMeterage,
+        @"unit": unit.length ? unit : @"米",
+        @"unit_price": [self format2DP:priceDec],
+        @"subtotal": [self format2DP:subDec],
+        @"source": ([source isEqualToString:@"catalog"] ? @"catalog" : @"manual")
+    };
+}
+
++ (NSDictionary *)summarizeItems:(NSArray<NSDictionary *> *)items
+                 shippingSubsidy:(NSString *)shippingSubsidy
+                           error:(NSError **)error {
+    if (!items.count || items.count > 20) {
+        if (error) *error = [NSError errorWithDomain:WXOrderErrorDomain code:WXOrderErrorInvalidInput
+                                            userInfo:@{NSLocalizedDescriptionKey: @"请至少添加一款产品。"}];
+        return nil;
+    }
+    NSInteger totalPieces = 0;
+    NSDecimalNumber *totalMeter = [NSDecimalNumber zero];
+    NSDecimalNumber *goodsAmount = [NSDecimalNumber zero];
+
+    for (NSDictionary *item in items) {
+        totalPieces += [item[@"piece_count"] integerValue];
+        totalMeter = [totalMeter decimalNumberByAdding:[self decimalFromString:item[@"quantity"]] withBehavior:WXOrderRounding2DP()];
+        goodsAmount = [goodsAmount decimalNumberByAdding:[self decimalFromString:item[@"subtotal"]] withBehavior:WXOrderRounding2DP()];
+    }
+    NSDecimalNumber *maxMeter = [self decimalFromString:WXOrderMaxMeterageString];
+    if ([totalMeter compare:maxMeter] == NSOrderedDescending) {
+        if (error) *error = [NSError errorWithDomain:WXOrderErrorDomain code:WXOrderErrorMeterageExceeded
+                                            userInfo:@{NSLocalizedDescriptionKey: @"单笔总米数不能超过 100,000 米。"}];
+        return nil;
+    }
+    NSDecimalNumber *subsidy = [self decimalFromString:shippingSubsidy];
+    if ([subsidy compare:[NSDecimalNumber zero]] == NSOrderedAscending) subsidy = [NSDecimalNumber zero];
+    NSDecimalNumber *payable = [goodsAmount decimalNumberBySubtracting:subsidy withBehavior:WXOrderRounding2DP()];
+    if ([payable compare:[NSDecimalNumber zero]] == NSOrderedAscending) {
+        if (error) *error = [NSError errorWithDomain:WXOrderErrorDomain code:WXOrderErrorInvalidInput
+            userInfo:@{NSLocalizedDescriptionKey:@"运费抵扣不能超过货款。"}];
+        return nil;
+    }
+
+    NSString *totalMeterStr = [self format2DP:totalMeter];
+    NSInteger defaultPoints = [self floorIntegerFromDecimalString:totalMeterStr]; // 1米=1积分，向下取整
+
+    return @{
+        @"total_pieces": @(totalPieces),
+        @"total_meterage": totalMeterStr,
+        @"goods_amount": [self format2DP:goodsAmount],
+        @"shipping_subsidy": [self format2DP:subsidy],
+        @"payable_amount": [self format2DP:payable],
+        @"default_points": @(defaultPoints)
+    };
+}
+
++ (BOOL)isPrice:(NSString *)actualPrice deviatingFromDefault:(NSString *)defaultPrice thresholdPct:(NSInteger)pct {
+    if (pct <= 0) return NO;
+    NSDecimalNumber *def = [self decimalFromString:defaultPrice];
+    if ([def compare:[NSDecimalNumber zero]] != NSOrderedDescending) return NO;
+    NSDecimalNumber *act = [self decimalFromString:actualPrice];
+    NSDecimalNumber *diff = [act decimalNumberBySubtracting:def];
+    if ([diff compare:[NSDecimalNumber zero]] == NSOrderedAscending) {
+        diff = [diff decimalNumberByMultiplyingBy:[NSDecimalNumber decimalNumberWithString:@"-1"]];
+    }
+    NSDecimalNumber *ratioPct = [[diff decimalNumberByDividingBy:def] decimalNumberByMultiplyingByPowerOf10:2];
+    return [ratioPct compare:[NSDecimalNumber decimalNumberWithMantissa:(unsigned long long)pct exponent:0 isNegative:NO]] == NSOrderedDescending;
+}
+
++ (NSString *)generateOrderIDAt:(NSDate *)date {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    f.dateFormat = @"yyyyMMdd_HHmmss";
+    NSString *uuid = NSUUID.UUID.UUIDString;
+    return [NSString stringWithFormat:@"ORD_%@_%@", [f stringFromDate:(date ?: [NSDate date])], uuid];
+}
+
++ (NSString *)rmbUppercaseFromDecimalString:(NSString *)amountStr {
+    NSInteger cents = [self centsFromDecimalString:amountStr];
+    if (cents <= 0) return @"零元整";
+    NSArray<NSString *> *digits = @[@"零", @"壹", @"贰", @"叁", @"肆", @"伍", @"陆", @"柒", @"捌", @"玖"];
+    NSArray<NSString *> *units  = @[@"", @"拾", @"佰", @"仟"];
+    NSArray<NSString *> *bigs   = @[@"", @"万", @"亿"];
+
+    long long integerPart = cents / 100;
+    NSInteger jiao = (cents % 100) / 10;
+    NSInteger fen  = cents % 10;
+
+    NSMutableString *out = [NSMutableString string];
+    if (integerPart == 0) {
+        [out appendString:@"零元"];
+    } else {
+        NSString *intStr = [NSString stringWithFormat:@"%lld", integerPart];
+        NSInteger len = (NSInteger)intStr.length;
+        BOOL zeroPending = NO;
+        BOOL groupHasDigits = NO;
+        for (NSInteger i = 0; i < len; i++) {
+            NSInteger d = [intStr characterAtIndex:i] - '0';
+            NSInteger posFromRight = len - 1 - i;
+            NSInteger unitIdx = posFromRight % 4;
+            NSInteger bigIdx  = posFromRight / 4;
+            if (d == 0) {
+                zeroPending = YES;
+            } else {
+                if (zeroPending) { [out appendString:@"零"]; zeroPending = NO; }
+                groupHasDigits = YES;
+                [out appendString:digits[d]];
+                [out appendString:units[unitIdx]];
+            }
+            if (unitIdx == 0 && bigIdx < (NSInteger)bigs.count) {
+                if (groupHasDigits) [out appendString:bigs[bigIdx]];
+                groupHasDigits = NO;
+            }
+        }
+        [out appendString:@"元"];
+    }
+    if (jiao == 0 && fen == 0) {
+        [out appendString:@"整"];
+    } else {
+        if (jiao > 0) [out appendFormat:@"%@角", digits[jiao]];
+        else [out appendString:@"零"];
+        if (fen > 0) [out appendFormat:@"%@分", digits[fen]];
+    }
+    return [out copy];
+}
+
++ (NSString *)confirmationTextForOrder:(NSDictionary *)order
+                          customerName:(NSString *)customerName
+                                params:(NSDictionary *)params {
+    BOOL showPrice   = params[@"show_unit_price"] ? [params[@"show_unit_price"] boolValue] : YES;
+    BOOL showSubsidy = params[@"show_shipping_subsidy"] ? [params[@"show_shipping_subsidy"] boolValue] : YES;
+    BOOL showPoints  = params[@"show_points"] ? [params[@"show_points"] boolValue] : YES;
+
+    NSMutableString *txt = [NSMutableString stringWithFormat:@"【销货确认单】%@\n", order[@"order_id"] ?: @""];
+    [txt appendFormat:@"客户：%@\n", customerName ?: @""];
+    [txt appendString:@"--------------------\n"];
+    NSArray<NSDictionary *> *items = order[@"items_json"] ?: @[];
+    for (NSUInteger i = 0; i < items.count; i++) {
+        NSDictionary *it = items[i];
+        NSString *spec = [it[@"spec"] length] ? [NSString stringWithFormat:@"（%@）", it[@"spec"]] : @"";
+        NSArray<NSString *> *segs = it[@"lengths"] ?: @[];
+        NSString *segDesc = segs.count > 1 ? [NSString stringWithFormat:@" [%@]", [segs componentsJoinedByString:@"+"]] : @"";
+        if (showPrice) {
+            [txt appendFormat:@"%lu. %@%@｜%@匹 共%@%@%@ × ¥%@ = ¥%@\n",
+             (unsigned long)(i + 1), it[@"product_name"], spec, it[@"piece_count"], it[@"quantity"],
+             it[@"unit"] ?: @"米", segDesc, it[@"unit_price"], it[@"subtotal"]];
+        } else {
+            [txt appendFormat:@"%lu. %@%@｜%@匹 共%@%@%@\n",
+             (unsigned long)(i + 1), it[@"product_name"], spec, it[@"piece_count"], it[@"quantity"],
+             it[@"unit"] ?: @"米", segDesc];
+        }
+    }
+    [txt appendString:@"--------------------\n"];
+    [txt appendFormat:@"合计：%@ 匹｜总米数：%@ 米", order[@"total_pieces"], order[@"total_meterage"]];
+    if (showPrice) [txt appendFormat:@"｜货款 ¥%@", order[@"goods_amount"]];
+    [txt appendString:@"\n"];
+    if (showPrice && showSubsidy && [self centsFromDecimalString:order[@"shipping_subsidy"]] > 0) {
+        [txt appendFormat:@"运费抵扣：-¥%@｜实付：¥%@\n", order[@"shipping_subsidy"], order[@"payable_amount"]];
+    }
+    if (showPoints) {
+        [txt appendFormat:@"确认成单赠送积分：%@ 分\n", order[@"points_awarded"]];
+    }
+    if ([order[@"remark"] length]) {
+        [txt appendFormat:@"备注：%@\n", order[@"remark"]];
+    }
+    [txt appendFormat:@"\n%@", params[@"footer_notice"] ?: @"本单仅作销货明细核对，实际长度以裁剪码单为准；回复确认后即安排发货并计入会员积分。"];
+    return [txt copy];
+}
+
++ (NSString *)warehouseChecklistForOrders:(NSArray<NSDictionary *> *)orders
+                                  dayText:(NSString *)dayText
+                             shippedCount:(NSInteger)shippedCount
+                          customerNameMap:(NSDictionary<NSString *, NSString *> *)nameMap
+                                   params:(NSDictionary *)params
+                                 copiedAt:(NSDate *)copiedAt {
+    NSDateFormatter *tf = [NSDateFormatter new];
+    tf.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    tf.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    tf.dateFormat = @"yyyy-MM-dd HH:mm";
+
+    NSString *header = [params[@"warehouse_tpl_header"] length] ? params[@"warehouse_tpl_header"] : @"【今日发货清单】";
+    NSString *footer = [params[@"warehouse_tpl_footer"] length] ? params[@"warehouse_tpl_footer"] : @"请仓库核对细码发出后回复~";
+
+    NSMutableString *txt = [NSMutableString stringWithFormat:@"%@%@（复制时间 %@）\n",
+                            header, dayText ?: @"", [tf stringFromDate:(copiedAt ?: [NSDate date])]];
+    [txt appendFormat:@"汇总：共 %lu 单待发（已发 %ld 单）\n--------------------\n",
+     (unsigned long)orders.count, (long)shippedCount];
+
+    for (NSUInteger i = 0; i < orders.count; i++) {
+        NSDictionary *o = orders[i];
+        NSString *wxid = o[@"wxid"] ?: @"";
+        NSString *cName = nameMap[wxid] ?: wxid;
+        NSDate *ct = [NSDate dateWithTimeIntervalSince1970:[o[@"created_at"] doubleValue] / 1000.0];
+        [txt appendFormat:@"%lu. %@ | %@下单\n", (unsigned long)(i + 1), cName, [tf stringFromDate:ct]];
+        for (NSDictionary *it in (o[@"items_json"] ?: @[])) {
+            NSString *spec = [it[@"spec"] length] ? [NSString stringWithFormat:@"（%@）", it[@"spec"]] : @"";
+            NSArray *segs = it[@"lengths"] ?: @[];
+            NSString *segText = segs.count > 1 ? [NSString stringWithFormat:@" [%@]", [segs componentsJoinedByString:@" + "]] : @"";
+            [txt appendFormat:@"   · %@%@｜%@匹 共%@%@%@\n",
+             it[@"product_name"], spec, it[@"piece_count"], it[@"quantity"], it[@"unit"] ?: @"米", segText];
+        }
+        [txt appendFormat:@"   备注：%@\n\n", [o[@"remark"] length] ? o[@"remark"] : @"无"];
+    }
+    [txt appendFormat:@"--------------------\n%@", footer];
+    return [txt copy];
+}
+
+@end

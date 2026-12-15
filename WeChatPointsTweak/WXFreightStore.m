@@ -549,6 +549,66 @@ NSString * const WXFreightDidChangeNotification = @"WXFreightDidChangeNotificati
               operation:operation batch:batch at:date notify:YES];
 }
 
+static NSArray *WXRefundableOrderAllocations(NSDictionary *state, NSString *debit, NSString *customer, NSDate *date) {
+    NSDictionary *entry = state[@"operations"][debit];
+    if (![entry[@"kind"] isEqual:@"debit"]) return nil;
+    // 合并后历史流水保留原署名，当前运费账户中的归属才决定谁可以退回抵扣。
+    BOOL belongsToAccount = NO;
+    for (NSDictionary *record in [state[@"accounts"][customer][@"ledger"] reverseObjectEnumerator]) {
+        if ([record[@"id"] isEqual:debit] && [record[@"kind"] isEqual:@"debit"]) {
+            belongsToAccount = YES;
+            break;
+        }
+    }
+    if (!belongsToAccount) return nil;
+    NSArray *allocations = entry[@"allocations"];
+    if (!allocations.count) return nil;
+    NSMutableArray *available = [NSMutableArray array];
+    NSInteger sum = 0;
+    for (NSDictionary *part in allocations) {
+        NSInteger cents = [part[@"cents"] integerValue];
+        NSDate *end = part[@"expiresAt"];
+        if (cents <= 0 || cents > [entry[@"cents"] integerValue] - sum) return nil;
+        sum += cents;
+        if (!end || [end compare:date] == NSOrderedDescending) [available addObject:part];
+    }
+    return sum == [entry[@"cents"] integerValue] ? available : nil;
+}
+
+- (NSInteger)refundableOrderDebit:(NSString *)debit customer:(NSString *)customer at:(NSDate *)date {
+    if (!debit.length) return 0;
+    @synchronized (self) {
+        NSArray *parts = WXRefundableOrderAllocations([self readState], debit, customer, date);
+        if (!parts) return -1;
+        NSInteger cents = 0;
+        for (NSDictionary *part in parts) cents += [part[@"cents"] integerValue];
+        return cents;
+    }
+}
+
+- (BOOL)refundOrderDebit:(NSString *)debit customer:(NSString *)customer at:(NSDate *)date {
+    @synchronized (self) {
+        NSMutableDictionary *state = [self readState];
+        NSArray *parts = WXRefundableOrderAllocations(state, debit, customer, date);
+        if (!parts) return NO;
+        if (!parts.count) return YES;
+        NSMutableDictionary *account = [self accountForCustomer:customer state:state];
+        [self expireForCustomer:customer account:account at:date];
+        NSUInteger index = 0;
+        for (NSDictionary *part in parts) {
+            NSString *operation = [NSString stringWithFormat:@"order-refund:%@:%lu", debit, (unsigned long)index++];
+            if (state[@"operations"][operation]) return NO;
+            NSInteger cents = [part[@"cents"] integerValue];
+            if ([self balance:account] > NSIntegerMax - cents) return NO;
+            NSDictionary *entry = [self recordGrant:@"restore" cents:cents customer:customer account:account
+                expiresAt:part[@"expiresAt"] source:@"sales_order" note:@"订单运费抵扣退回"
+                operation:operation batch:nil at:date];
+            state[@"operations"][operation] = entry;
+        }
+        return [self saveState:state];
+    }
+}
+
 - (NSDictionary *)applyOrderDebitCents:(NSInteger)cents customer:(NSString *)customer
                                   note:(NSString *)note operation:(NSString *)operation at:(NSDate *)date {
     return [self apply:@"debit" cents:cents customer:customer expiresAt:nil source:@"quick_drawer_combo" note:note

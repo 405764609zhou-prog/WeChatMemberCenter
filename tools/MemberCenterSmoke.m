@@ -14,6 +14,10 @@
 #import "../WeChatPointsTweak/WXAppLock.h"
 #import "../WeChatPointsTweak/WXFreightStore.h"
 #import "../WeChatPointsTweak/WXConfig.h"
+#import "../WeChatPointsTweak/WXOrderEngine.h"
+#import "../WeChatPointsTweak/WXOrderCoordinator.h"
+#import "../WeChatPointsTweak/WXOrderStore.h"
+#import "../WeChatPointsTweak/WXSalesSlipRenderer.h"
 #import "../Repurchase/WXRepurchaseCommon.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import "../Repurchase/WXRepurchaseBall.h"
@@ -2146,8 +2150,228 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [data writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:file] atomically:YES];
 }
 
+- (void)checkSalesOrder:(BOOL)ok code:(NSString *)code {
+    [self recordStage:[NSString stringWithFormat:@"Sales orders %@ %@", code, ok ? @"PASS" : @"FAIL"]];
+    [self check:ok message:code];
+}
+
+- (void)verifySalesOrders {
+    WXSettings *settings = WXSettings.shared;
+    BOOL testMode = settings.testMode;
+    settings.testMode = NO;
+    WXPointsStore *store = WXPointsStore.sharedStore;
+    WXFreightStore *freight = WXFreightStore.shared;
+    NSString *customer = @"smoke-sales-customer";
+    NSString *sampleCustomer = @"smoke-sales-sample";
+    NSString *editCustomer = @"smoke-sales-edit";
+    NSString *failureCustomer = @"smoke-sales-failure";
+    NSString *password = @"smoke-package-password";
+    NSString *previousBackup = [store exportFullBackupPackageWithPassword:password error:nil];
+
+    NSDictionary *(^line)(NSString *, NSString *) = ^NSDictionary *(NSString *meters, NSString *price) {
+        return [WXOrderEngine buildLineItemWithProductID:nil productName:@"烟测面料" spec:@"白色"
+            lengthsRaw:meters unit:@"米" unitPrice:price source:@"manual" error:nil];
+    };
+    NSDictionary *(^pending)(NSString *, NSString *, NSString *, NSNumber *) =
+        ^NSDictionary *(NSString *wxid, NSString *meters, NSString *subsidy, NSNumber *points) {
+            NSDictionary *item = line(meters,@"28");
+            if (!item) return nil;
+            return [WXOrderCoordinator createOrderForCustomer:wxid name:@"隔离订单测试客户" items:@[item]
+                freight:subsidy points:points remark:@"" previewOnly:NO error:nil];
+        };
+    NSDictionary *(^confirm)(NSDictionary *) = ^NSDictionary *(NSDictionary *order) {
+        return [WXOrderCoordinator confirmOrder:order currentChat:order[@"wxid"] ?: @"" acknowledged:YES reply:@"确认发货" error:nil];
+    };
+    void (^grant)(NSString *, NSString *) = ^(NSString *wxid, NSString *operation) {
+        [freight apply:@"grant" cents:2500 customer:wxid expiresAt:[NSDate.date dateByAddingTimeInterval:3600]
+            source:@"smoke" note:@"" operation:operation batch:nil at:NSDate.date];
+    };
+    NSInteger (^freightBalance)(NSString *) = ^NSInteger (NSString *wxid) {
+        return [[freight summaryForCustomer:wxid at:NSDate.date][@"balance"] integerValue];
+    };
+
+    WXOrderParsedYardage *parsed = [WXOrderEngine parseYardageInput:@"38+42.5，25"];
+    [self checkSalesOrder:parsed.pieceCount == 3 && [parsed.totalMeterage isEqual:@"105.50"] &&
+        [line(@"38+42.5+25",@"28")[@"subtotal"] isEqual:@"2954.00"] code:@"S01-decimal-yardage"];
+    [self checkSalesOrder:[WXOrderEngine parseYardageInput:@"100000"] &&
+        ![WXOrderEngine parseYardageInput:@"100000.01"] && ![WXOrderEngine parseYardageInput:@"20+-1"] &&
+        ![WXOrderEngine summarizeItems:@[line(@"60000",@"1"),line(@"40000.01",@"1")] shippingSubsidy:@"" error:nil]
+        code:@"S02-yardage-limits"];
+    [self checkSalesOrder:!line(@"1",@"1.005") && !line(@"1",@"garbage") &&
+        ![WXOrderEngine summarizeItems:@[line(@"1",@"1")] shippingSubsidy:@"2" error:nil]
+        code:@"S03-price-and-freight-validation"];
+    [self checkSalesOrder:[[WXOrderEngine rmbUppercaseFromDecimalString:@"100000001.01"] isEqual:@"壹亿零壹元零壹分"] &&
+        [[WXOrderEngine rmbUppercaseFromDecimalString:@"0.00"] isEqual:@"零元整"] code:@"S04-uppercase-rmb"];
+
+    grant(customer,@"sales-smoke-grant");
+    NSDictionary *order = pending(customer,@"38+42.5+25",@"20",nil);
+    [self checkSalesOrder:[order[@"status"] isEqual:@"pending"] && [store pointsForWxid:customer] == 0 &&
+        freightBalance(customer) == 2500 && [WXOrderStore ordersForCustomer:customer status:@"pending"].count == 1
+        code:@"S05-pending-no-accounting"];
+    [self checkSalesOrder:![WXOrderCoordinator confirmOrder:order currentChat:@"smoke-wrong-chat" acknowledged:YES reply:@"确认" error:nil] &&
+        ![WXOrderCoordinator confirmOrder:order currentChat:customer acknowledged:NO reply:@"确认" error:nil] &&
+        ![WXOrderCoordinator confirmOrder:order currentChat:customer acknowledged:YES reply:@"  " error:nil] &&
+        [store pointsForWxid:customer] == 0 code:@"S06-confirm-chat-and-acknowledgement"];
+
+    NSDictionary *confirmed = confirm(order);
+    NSArray *records = [store recordsForWxid:customer limit:5];
+    WXPointsRecord *record = records.firstObject;
+    [self checkSalesOrder:[confirmed[@"status"] isEqual:@"confirmed"] && [record.kind isEqual:@"purchase"] &&
+        [store pointsForWxid:customer] == 105 && [store metersForWxid:customer] == 105 &&
+        freightBalance(customer) == 500 && ![record.recordID isEqual:confirmed[@"order_id"]] &&
+        [[store pendingTransactionSyncOperations][record.recordID][@"kind"] isEqual:@"purchase"]
+        code:@"S07-purchase-event-and-freight"];
+    dispatch_queue_t replayQueue = dispatch_queue_create("smoke.order-replay", DISPATCH_QUEUE_CONCURRENT);
+    dispatch_group_t replay = dispatch_group_create();
+    for (NSUInteger i = 0; i < 2; i++) dispatch_group_async(replay, replayQueue, ^{ (void)confirm(order); });
+    BOOL replayFinished = !dispatch_group_wait(replay,dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC));
+    [self checkSalesOrder:replayFinished && [store metersForWxid:customer] == 105 && freightBalance(customer) == 500 &&
+        [store recordsForWxid:customer limit:10].count == 1 code:@"S08-concurrent-replay"];
+
+    NSString *spendID = NSUUID.UUID.UUIDString;
+    [store applyCloudEvents:@[@{@"record_id":spendID,@"wxid":customer,@"delta":@(-100),@"kind":@"redeem",@"created_at":@1700000000}]];
+    NSDictionary *preview = confirmed ? [WXOrderCoordinator returnPreview:confirmed] : nil;
+    BOOL returned = preview && [WXOrderCoordinator returnOrder:confirmed reason:@"仅本机内部原因" acceptedPreview:preview error:nil];
+    WXPointsRecord *returnedRecord = [store recordsForWxid:customer limit:1].firstObject;
+    [self checkSalesOrder:returned && [preview[@"balance"] integerValue] == 5 && [preview[@"deduct"] integerValue] == 105 &&
+        [preview[@"after"] integerValue] == -100 && [preview[@"debt"] integerValue] == 100 &&
+        [store pointsForWxid:customer] == -100 && [store metersForWxid:customer] == 0 &&
+        [returnedRecord.kind isEqual:@"return"] && ![returnedRecord.note containsString:@"内部"] && freightBalance(customer) == 2500
+        code:@"S09-signed-return-after-redemption"];
+    grant(sampleCustomer,@"sales-smoke-sample-grant");
+    NSDictionary *sample = confirm(pending(sampleCustomer,@"0.50",@"1",@100));
+    [self checkSalesOrder:[sample[@"points_awarded"] isEqual:@0] && [sample[@"status"] isEqual:@"confirmed"] &&
+        ![store recordsForWxid:sampleCustomer limit:2].count && freightBalance(sampleCustomer) == 2400
+        code:@"S10-sub-meter-local-only"];
+
+    grant(failureCustomer,@"sales-smoke-failure-grant");
+    NSDictionary *failure = pending(failureCustomer,@"5",@"1",nil);
+    BOOL rollbacks = failure != nil;
+    NSDictionary *initialQueue = [store pendingTransactionSyncOperations];
+    for (NSInteger step = 1; step <= 4; step++) {
+        [WXPointsStore failOrderWriteAfterStepForSmoke:step];
+        BOOL blocked = !confirm(failure);
+        [WXPointsStore failOrderWriteAfterStepForSmoke:0];
+        rollbacks &= blocked && [store pointsForWxid:failureCustomer] == 0 && freightBalance(failureCustomer) == 2500 &&
+            [WXOrderStore ordersForCustomer:failureCustomer status:@"pending"].count == 1 &&
+            [initialQueue isEqual:[store pendingTransactionSyncOperations]];
+    }
+    [self checkSalesOrder:rollbacks && confirm(failure) != nil && [store pointsForWxid:failureCustomer] == 5
+        code:@"S11-transaction-write-rollback"];
+
+    NSDictionary *editing = confirm(pending(editCustomer,@"100",@"",nil));
+    [WXAppLock.shared setPassword:@"473628" hint:@""];
+    __block NSDictionary *priceEdit = nil;
+    [WXAppLock.shared verifyOrderActionForSmoke:@"473628" completion:^(BOOL allowed) {
+        if (allowed && editing) priceEdit = [WXOrderCoordinator editOrder:editing items:@[line(@"100",@"29")]
+            freight:@"" points:@100 reason:@"调单价" error:nil];
+    }];
+    [self checkSalesOrder:[priceEdit[@"goods_amount"] isEqual:@"2900.00"] &&
+        [store recordsForWxid:editCustomer limit:10].count == 1 && [store pointsForWxid:editCustomer] == 100
+        code:@"S12-price-only-edit"];
+    [store addDelta:-80 meters:0 forWxid:editCustomer note:@"smoke" raw:@"" kind:@"debit" error:nil];
+    __block NSDictionary *latest = nil;
+    [WXAppLock.shared verifyOrderActionForSmoke:@"473628" completion:^(BOOL allowed) {
+        if (allowed && priceEdit) latest = [WXOrderCoordinator editOrder:priceEdit items:@[line(@"60",@"29")]
+            freight:@"" points:@60 reason:@"改单" error:nil];
+    }];
+    [WXAppLock.shared removePassword];
+    [store addDelta:5 meters:0 forWxid:editCustomer note:@"smoke" raw:@"" kind:@"credit" error:nil];
+    NSDictionary *latestPreview = latest ? [WXOrderCoordinator returnPreview:latest] : nil;
+    [self checkSalesOrder:latestPreview && [WXOrderCoordinator returnOrder:latest reason:@"" acceptedPreview:latestPreview error:nil] &&
+        [store pointsForWxid:editCustomer] == -75 && [store metersForWxid:editCustomer] == 0 code:@"S13-repeated-edit-then-return"];
+    [self checkSalesOrder:record.recordID.length && ![store reverseRecord:record.recordID forWxid:customer error:nil] &&
+        ![store addDelta:-1 meters:-1 forWxid:failureCustomer note:@"smoke legacy return" raw:@"" kind:@"return" error:nil]
+        code:@"S14-order-ledger-reversal-guard"];
+
+    NSDictionary *state = [store orderSnapshot];
+    NSDictionary *badParams = @{@"stamp_color":@{@"bad":@1}};
+    BOOL oldRejected = previousBackup.length && ![store importFullBackupPackageFromURL:[NSURL fileURLWithPath:previousBackup]
+        password:password error:nil];
+    [self checkSalesOrder:[WXOrderStore validateBackupState:state] && ![WXOrderStore validateBackupState:@{@"version":@1,@"orders":@[]}] &&
+        ![WXOrderStore validParameters:badParams] && oldRejected && [state isEqual:[store orderSnapshot]]
+        code:@"S15-backup-schema-and-old-restore"];
+    NSString *into = @"smoke-sales-merge-target";
+    [store setAlias:@"隔离合并目标" forWxid:into];
+    BOOL merged = [store mergeWxid:failureCustomer intoWxid:into];
+    BOOL migrated = merged && [store pointsForWxid:into] == 5 && freightBalance(into) == 2400 &&
+        [[WXOrderStore ordersForCustomer:into status:@"confirmed"].firstObject[@"order_id"] isEqual:failure[@"order_id"]];
+    BOOL rolledBack = [store rollbackOrderCustomerMergeFrom:failureCustomer to:into] &&
+        [[store resolvedWxidForWxid:failureCustomer] isEqual:failureCustomer] &&
+        [store pointsForWxid:failureCustomer] == 5 && freightBalance(failureCustomer) == 2400 &&
+        [[WXOrderStore ordersForCustomer:failureCustomer status:@"confirmed"].firstObject[@"order_id"] isEqual:failure[@"order_id"]];
+    BOOL mergedAgain = [store mergeWxid:failureCustomer intoWxid:into];
+    [store addDelta:3 meters:0 forWxid:into note:@"smoke after merge" raw:@"" kind:@"credit" error:nil];
+    BOOL protectedNewData = ![store rollbackOrderCustomerMergeFrom:failureCustomer to:into] &&
+        [store pointsForWxid:into] == 8 && [WXOrderStore ordersForCustomer:into status:@"confirmed"].count == 1;
+    [self checkSalesOrder:migrated && rolledBack && mergedAgain && protectedNewData code:@"S16-customer-merge"];
+
+    NSMutableDictionary *params = [[WXOrderStore defaultParameters] mutableCopy];
+    params[@"show_unit_price"] = @NO;
+    params[@"stamp_color"] = @"wechat_green";
+    WXSalesSlipRenderResult *image = [WXSalesSlipRenderer renderSyncForOrder:order ?: @{} customerName:@"隔离烟测"
+        customerLevel:@"" params:params];
+    NSString *text = [WXOrderEngine confirmationTextForOrder:order ?: @{} customerName:@"隔离烟测" params:params];
+    [self checkSalesOrder:image.pixelWidth == 1125 && !image.clipOverflowCount && [image.stampHex isEqual:@"#07C160"] &&
+        ![image.drawnColumns containsObject:@"unit_price"] && ![text containsString:@"¥"]
+        code:@"S17-slip-width-and-price-privacy"];
+    if (image.image) [UIImagePNGRepresentation(image.image) writeToFile:
+        [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/34-sales-order-slip.png"] atomically:YES];
+    NSString *segments = [@"" stringByPaddingToLength:159 withString:@"1.11+" startingAtIndex:0];
+    NSMutableArray *dense = [NSMutableArray array];
+    for (NSUInteger index = 0; index < 20; index++) {
+        NSDictionary *entry = line(segments,@"1");
+        if (entry) [dense addObject:entry];
+    }
+    NSMutableDictionary *oversized = [order mutableCopy];
+    oversized[@"items_json"] = dense;
+    WXSalesSlipRenderResult *bounded = [WXSalesSlipRenderer renderSyncForOrder:oversized ?: @{} customerName:@"压力测试"
+        customerLevel:@"" params:[WXOrderStore defaultParameters]];
+    [self checkSalesOrder:dense.count == 20 && bounded.clipOverflowCount > 0 && !bounded.image code:@"S18-slip-resource-limit"];
+    settings.testMode = testMode;
+}
+
 - (void)writeReport {
     [self verifyCloudAndFreightTransactions];
+    [self verifySalesOrders];
+    [self captureSalesOrderDrawer];
+}
+
+- (void)captureSalesOrderDrawer {
+    [self recordStage:@"Present the sales order tab in a single chat"];
+    BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
+    chat.contact = [SmokeChatContact new];
+    chat.contact.userName = @"smoke-sales-customer";
+    chat.view.backgroundColor = UIColor.systemBackgroundColor;
+    UIViewController *previous = self.window.rootViewController;
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:chat];
+    UIViewController *drawer = [NSClassFromString(@"WXChatQuickDrawerVC") new];
+    [drawer setValue:chat.contact.userName forKey:@"rawWxid"];
+    [drawer setValue:chat.contact.userName forKey:@"resolvedWxid"];
+    [drawer setValue:@"隔离订单测试客户" forKey:@"customerName"];
+    [drawer setValue:chat forKey:@"chatPresenter"];
+    drawer.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    if (!drawer) {
+        [self check:NO message:@"The actual single-chat drawer could not be loaded"];
+        [self finalizeSalesOrderReport];
+        return;
+    }
+    [chat presentViewController:drawer animated:NO completion:^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIButton *submit = (UIButton *)ViewWithIdentifier(drawer.view, @"sales-order-submit");
+            UILabel *summary = (UILabel *)ViewWithIdentifier(drawer.view, @"sales-order-summary");
+            [self check:[submit.currentTitle isEqual:@"生成确认单（待确认）"] && summary.window != nil
+                message:@"The sales order tab was absent from the actual single-chat drawer"];
+            [self savePreview:@"33-sales-order-drawer"];
+            [drawer dismissViewControllerAnimated:NO completion:^{
+                self.window.rootViewController = previous;
+                [self finalizeSalesOrderReport];
+            }];
+        });
+    }];
+}
+
+- (void)finalizeSalesOrderReport {
     [self recordStage:@"Write the final functional report"];
     NSString *report = self.failures.count ? [self.failures componentsJoinedByString:@"\n"] : @"PASS";
     NSString *reportPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/member-center-smoke.txt"];

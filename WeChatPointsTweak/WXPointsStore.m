@@ -18,6 +18,7 @@
 #import "../Repurchase/WXRepurchaseEngine.h"
 #import <Security/SecRandom.h>
 #import <CommonCrypto/CommonCryptor.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <CommonCrypto/CommonHMAC.h>
 #import <CommonCrypto/CommonKeyDerivation.h>
 #import <UIKit/UIKit.h>
@@ -90,13 +91,31 @@ static NSData *WXStorePlist(id object) {
         format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
 }
 
+static NSData *WXStoreDigest(NSData *bytes) {
+    if (!bytes || bytes.length > UINT32_MAX) return nil;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
+    return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+
+static NSDictionary *WXStoreFileUndo(NSArray<NSString *> *paths) {
+    NSMutableDictionary *snapshot = [NSMutableDictionary dictionary];
+    for (NSString *path in paths) {
+        NSError *error = nil;
+        NSData *data = [NSData dataWithContentsOfFile:path options:0 error:&error];
+        if (!data && !([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError)) return nil;
+        snapshot[path] = data ? @{@"data":data} : @{};
+    }
+    return snapshot;
+}
+
 static NSError *WXStoreError(NSString *message) {
     return [NSError errorWithDomain:@"WXMemberStore" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];
 }
 
 static NSSet<NSString *> *WXBackupPreferenceKeys(void) {
     return [NSSet setWithArray:@[@"WXP_MonthlyMetersGoal", @"WXP_MonthlyFreightBudgetCents",
-        @"WXFreightDefaultExpiration", @"WXFreightDefaultCustomDay", @"WXP_AppLockGraceMinutes"]];
+        @"WXFreightDefaultExpiration", @"WXFreightDefaultCustomDay", @"WXP_AppLockGraceMinutes", WXOrderParamsPreference]];
 }
 
 static const NSUInteger WXBackupMaxBytes = 128 * 1024 * 1024;
@@ -351,7 +370,7 @@ static NSDictionary *WXPortableRepurchaseData(NSDictionary *store) {
 
 static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     if ([name isEqualToString:@"ledger"]) {
-        NSDictionary *record = WXBackupFields(@"id date kind note raw cloudRep", @"delta meters stamp reversed reversedAt fromCloud referralCount referralRate", @"");
+        NSDictionary *record = WXBackupFields(@"id date kind note raw cloudRep order_id", @"delta meters stamp reversed reversedAt fromCloud referralCount referralRate", @"");
         NSMutableDictionary *bucket = [WXBackupFields(@"alias claimCode memberLinkToken", @"points meters redemptionCount referralCount claimCodeExpiresAt claimCodeUsed memberLinkCreatedAt queryAllowed", @"") mutableCopy];
         bucket[@"shipping"] = @{@"*":NSString.class};
         bucket[@"tags"] = @[NSString.class];
@@ -813,6 +832,15 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
             userInfo:@{NSLocalizedDescriptionKey:@"退货米数超过累计采购米数或不符合规则。"}];
         return NO;
     }
+    if ([kind isEqualToString:WXMemberReturnKind]) {
+        NSDictionary *orders = [WXOrderStore readStateAtPath:[self orderStatePath] error:nil];
+        NSInteger protected = [WXOrderStore protectedMetersForCustomer:wxid state:orders];
+        if (!orders || [previous[@"meters"] integerValue] - protected < -meters) {
+            [_lock unlock];
+            if (error) *error = WXOrderFailure(@"关联订单的米数请从历史订单退货。请选择原单后再提交。");
+            return NO;
+        }
+    }
     NSMutableDictionary *b = [self bucketForWxid:wxid create:YES];
     if (!b) { [_lock unlock]; return NO; }
     NSString *existingAlias = [b[@"alias"] isKindOfClass:[NSString class]] ? b[@"alias"] : @"";
@@ -955,6 +983,11 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
         [_lock unlock];
         return NO;
     }
+    if (records[index][@"order_id"]) {
+        [_lock unlock];
+        if (error) *error = WXOrderFailure(@"请在客户档案的历史订单中退货或改单。");
+        return NO;
+    }
     if ([records[index][@"fromCloud"] boolValue]) {
         [_lock unlock];
         if (error) *error = [NSError errorWithDomain:@"WXMemberLedger" code:6
@@ -964,7 +997,9 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     NSMutableDictionary *entry = [records[index] mutableCopy];
     NSInteger delta = [entry[@"delta"] integerValue], meters = [entry[@"meters"] integerValue];
     NSInteger adjustedMeters = [bucket[@"meters"] integerValue] - meters;
-    if (meters > 0 && adjustedMeters < 0) {
+    NSDictionary *orders = meters > 0 ? [WXOrderStore readStateAtPath:[self orderStatePath] error:nil] : nil;
+    NSInteger protected = [WXOrderStore protectedMetersForCustomer:wxid state:orders];
+    if (meters > 0 && (!orders || adjustedMeters < protected)) {
         [_lock unlock];
         if (error) *error = [NSError errorWithDomain:@"WXMemberLedger" code:5
             userInfo:@{NSLocalizedDescriptionKey:@"请先撤销相关退货，再撤销这笔采购。"}];
@@ -1876,12 +1911,183 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     [_lock unlock];
 }
 
+#if WX_SMOKE_TEST
+static NSInteger WXSmokeOrderFailureStep;
++ (void)failOrderWriteAfterStepForSmoke:(NSInteger)step { WXSmokeOrderFailureStep = step; }
+#endif
+
+static BOOL WXOrderWriteMayContinue(NSInteger step) {
+#if WX_SMOKE_TEST
+    return WXSmokeOrderFailureStep != step;
+#else
+    return YES;
+#endif
+}
+
+- (NSString *)orderStatePath {
+    return [WXOrderStore filePathInDirectory:[self dataDirectory]];
+}
+
+- (NSDictionary *)orderSnapshot {
+    [_lock lock];
+    NSDictionary *snapshot = [WXOrderStore readStateAtPath:[self orderStatePath] error:nil];
+    [_lock unlock];
+    return snapshot;
+}
+
+- (BOOL)saveOrderParameters:(NSDictionary *)parameters error:(NSError **)error {
+    if (![WXOrderStore validParameters:parameters]) {
+        if (error) *error = WXOrderFailure(@"订单参数格式有误。");
+        return NO;
+    }
+    [_lock lock];
+    BOOL saved = [self commitFiles_unlocked:@[] preferences:@[WXOrderParamsPreference] apply:^BOOL{
+        [NSUserDefaults.standardUserDefaults setObject:parameters forKey:WXOrderParamsPreference];
+        return [NSUserDefaults.standardUserDefaults synchronize];
+    } error:error];
+    [_lock unlock];
+    return saved;
+}
+
+- (BOOL)commitOrderForCustomer:(NSString *)wxid mutation:(WXOrderMutation)mutation error:(NSError **)error {
+    [_lock lock];
+    WXFreightStore *freight = WXFreightStore.shared;
+    __block NSMutableArray *outgoingEvents = [NSMutableArray array];
+    __block BOOL freightChanged = NO;
+    BOOL saved;
+    @synchronized (freight) {
+        saved = [self commitOrder_unlockedForCustomer:[self resolvedWxidForWxid:wxid]
+            mutation:mutation events:outgoingEvents freightChanged:&freightChanged error:error];
+    }
+    if (saved && outgoingEvents.count) {
+        self.dirty = NO;
+        [self ledgerChanged_unlocked];
+        [self publishLedgerChange_unlocked];
+    }
+    [_lock unlock];
+    if (saved && freightChanged) [freight notifyDidChange];
+    if (saved && outgoingEvents.count) dispatch_async(dispatch_get_main_queue(), ^{
+        NSMutableArray *payload = [NSMutableArray array];
+        for (NSDictionary *event in outgoingEvents) {
+            [payload addObject:[self syncEventDictionaryWithRecordID:event[@"record_id"] wxid:event[@"wxid"]
+                delta:[event[@"delta"] integerValue] meters:[event[@"meters"] integerValue]
+                kind:event[@"kind"] note:event[@"note"] stamp:[event[@"stamp"] doubleValue]]];
+        }
+        [WXSyncService.sharedService pushEvents:payload completion:nil];
+    });
+    return saved;
+}
+
+- (BOOL)commitOrder_unlockedForCustomer:(NSString *)wxid mutation:(WXOrderMutation)mutation
+        events:(NSMutableArray *)outgoing freightChanged:(BOOL *)freightChanged error:(NSError **)error {
+    NSError *failure = nil;
+    if (WXMemberRecoveryBlocked()) {
+        if (error) *error = WXOrderFailure(@"账本尚待恢复，未执行订单操作。");
+        return NO;
+    }
+    NSString *orderPath = [self orderStatePath];
+    NSMutableDictionary *state = [WXOrderStore readStateAtPath:orderPath error:&failure];
+    if (!state) { if (error) *error = failure; return NO; }
+    NSDictionary *plan = mutation(state, wxid ?: @"", [_db[wxid ?: @""][@"points"] integerValue], &failure);
+    if (!plan) { if (error) *error = failure ?: WXOrderFailure(@"订单已变更，请重新打开。"); return NO; }
+    if ([plan[@"unchanged"] boolValue]) return YES;
+
+    NSArray *events = plan[@"events"];
+    NSString *refund = plan[@"refund"], *operation = plan[@"operation"];
+    NSInteger debit = [plan[@"debit"] integerValue];
+    *freightChanged = refund.length || debit > 0;
+    NSMutableDictionary *previous = [_db[wxid ?: @""] mutableCopy];
+    NSMutableDictionary *queued = events.count ? [[self pendingTransactionSyncOperations] mutableCopy] : nil;
+    if ((events.count && (!wxid.length || !queued)) || ![WXOrderStore validateBackupState:state]) {
+        if (error) *error = WXOrderFailure(@"订单数据或待同步队列异常，未执行入账。");
+        return NO;
+    }
+    NSMutableDictionary *bucket = events.count ? [self bucketForWxid:wxid create:YES] : nil;
+    if (bucket) {
+        NSMutableArray *records = [bucket[@"records"] mutableCopy] ?: [NSMutableArray array];
+        NSInteger balance = [bucket[@"points"] integerValue], currentMeters = [bucket[@"meters"] integerValue];
+        NSTimeInterval stamp = [NSDate.date timeIntervalSince1970];
+        for (NSDictionary *event in events) {
+            NSString *recordID = event[@"record_id"];
+            NSInteger delta = [event[@"delta"] integerValue], meters = [event[@"meters"] integerValue];
+            NSInteger updated = 0, updatedMeters = 0;
+            if (__builtin_add_overflow(balance, delta, &updated) ||
+                __builtin_add_overflow(currentMeters, meters, &updatedMeters) || updatedMeters < 0 || queued[recordID]) {
+                if (previous) _db[wxid] = previous; else [_db removeObjectForKey:wxid];
+                if (error) *error = WXOrderFailure(@"累计采购不足、余额超出范围或订单已入账。");
+                return NO;
+            }
+            NSMutableDictionary *pending = [event mutableCopy];
+            pending[@"wxid"] = wxid;
+            pending[@"stamp"] = @(stamp);
+            [pending removeObjectForKey:@"order_id"];
+            queued[recordID] = pending;
+            [outgoing addObject:pending];
+            [records insertObject:@{@"date":[self nowString], @"stamp":@(stamp), @"id":recordID,
+                @"order_id":event[@"order_id"], @"meters":@(meters), @"delta":@(delta), @"kind":event[@"kind"],
+                @"note":event[@"note"], @"raw":@"sales_order"} atIndex:0];
+            balance = updated;
+            currentMeters = updatedMeters;
+        }
+        bucket[@"points"] = @(balance);
+        bucket[@"meters"] = @(currentMeters);
+        bucket[@"records"] = records;
+    }
+
+    WXFreightStore *freight = WXFreightStore.shared;
+    NSData *orderData = WXStorePlist(state);
+    NSString *dbPath = [self plistPath], *syncPath = [self transactionSyncPath];
+    NSData *db = bucket ? WXStorePlist(_db) : nil, *sync = bucket ? WXStorePlist(queued) : nil;
+    NSMutableArray *paths = [NSMutableArray arrayWithObject:orderPath];
+    if (bucket) [paths addObjectsFromArray:@[dbPath,syncPath]];
+    if (*freightChanged) [paths addObject:[freight storeFilePath]];
+    __block NSString *freightError;
+    NSDate *now = NSDate.date;
+    BOOL saved = orderData && (!events.count || (bucket && db && sync)) &&
+        [self commitFiles_unlocked:paths preferences:@[] apply:^BOOL{
+            if (refund.length && ![freight refundOrderDebit:refund customer:wxid at:now]) {
+                freightError = @"无法退回原运费抵扣，订单未变更。";
+                return NO;
+            }
+            if (debit > 0) {
+                NSDictionary *result = [freight applyOrderDebitCents:debit customer:wxid note:@"订单运费抵扣"
+                    operation:operation at:now];
+                freightError = result[@"error"];
+                if (!result[@"entry"] || [result[@"duplicate"] boolValue]) return NO;
+            }
+            return WXOrderWriteMayContinue(1) && [orderData writeToFile:orderPath options:NSDataWritingAtomic error:nil] &&
+                WXOrderWriteMayContinue(2) && (!bucket || ([db writeToFile:dbPath options:NSDataWritingAtomic error:nil] &&
+                WXOrderWriteMayContinue(3) && [sync writeToFile:syncPath options:NSDataWritingAtomic error:nil] &&
+                WXOrderWriteMayContinue(4)));
+        } error:error];
+    if (!saved) {
+        if (bucket) {
+            if (previous) _db[wxid] = previous; else [_db removeObjectForKey:wxid];
+        }
+        if (error && freightError && ![NSFileManager.defaultManager fileExistsAtPath:[self fileTransactionPath]]) {
+            *error = WXOrderFailure(freightError);
+        }
+    }
+    return saved;
+}
+
 - (BOOL)mergeWxid:(NSString *)sourceWxid intoWxid:(NSString *)targetWxid {
     if (sourceWxid.length == 0 || targetWxid.length == 0 ||
         [sourceWxid isEqualToString:targetWxid]) return NO;
     [_lock lock];
     NSMutableDictionary *src = _db[sourceWxid];
     if (!src) { [_lock unlock]; return NO; }
+    NSString *orderPath = [self orderStatePath];
+    NSMutableDictionary *orders = [WXOrderStore readStateAtPath:orderPath error:nil];
+    if (!orders) { [_lock unlock]; return NO; }
+    BOOL movedOrders = NO;
+    for (NSDictionary *order in [orders[@"orders"] allValues]) {
+        if ([order[@"wxid"] isEqual:sourceWxid]) { movedOrders = YES; break; }
+    }
+    NSData *originalLedger = movedOrders ? WXStorePlist(_db) : nil;
+    [WXOrderStore migrateState:orders from:sourceWxid to:targetWxid];
+    NSData *orderData = WXStorePlist(orders);
+    if (!orderData) { [_lock unlock]; return NO; }
     NSMutableDictionary *oldTarget = [_db[targetWxid] mutableCopy];
     BOOL wasDirty = self.dirty;
     if (![self backup_unlocked]) { [_lock unlock]; return NO; }
@@ -1954,19 +2160,36 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     [claims removeObject:sourceWxid];
     NSString *operation = [NSString stringWithFormat:@"merge:%@", sourceWxid];
     NSMutableDictionary *outgoing = [[self pendingTransactionSyncOperations] mutableCopy];
-    outgoing[operation] = @{@"source_wxid":sourceWxid, @"target_wxid":targetWxid};
+    NSMutableDictionary *merge = [@{@"source_wxid":sourceWxid, @"target_wxid":targetWxid} mutableCopy];
+    outgoing[operation] = merge;
     WXFreightStore *freight = WXFreightStore.shared;
-    NSData *dbData = WXStorePlist(_db), *mapData = WXStorePlist(map), *claimData = WXStorePlist(claims), *syncData = WXStorePlist(outgoing);
+    NSData *dbData = WXStorePlist(_db), *mapData = WXStorePlist(map), *claimData = WXStorePlist(claims);
     NSString *dbPath = [self plistPath], *mapPath = [self mergedMapPath], *claimPath = [self pendingClaimPath], *syncPath = [self transactionSyncPath];
+    NSArray *guardedPaths = @[dbPath, mapPath, claimPath, orderPath, freight.storeFilePath];
     BOOL saved;
     @synchronized (freight) {
-        saved = dbData && mapData && claimData && syncData &&
-            [self commitFiles_unlocked:@[dbPath, mapPath, claimPath, syncPath, [freight storeFilePath]] preferences:@[] apply:^BOOL{
-                return [freight mergeCustomer:sourceWxid intoCustomer:targetWxid notify:NO] &&
-                    [mapData writeToFile:mapPath options:NSDataWritingAtomic error:nil] &&
-                    [claimData writeToFile:claimPath options:NSDataWritingAtomic error:nil] &&
-                    [dbData writeToFile:dbPath options:NSDataWritingAtomic error:nil] &&
-                    [syncData writeToFile:syncPath options:NSDataWritingAtomic error:nil];
+        NSMutableDictionary *before = movedOrders ? [WXStoreFileUndo(guardedPaths) mutableCopy] : nil;
+        if (before && originalLedger) before[dbPath] = @{@"data":originalLedger};
+        saved = dbData && mapData && claimData && outgoing && (!movedOrders || (before && originalLedger)) &&
+            [self commitFiles_unlocked:[guardedPaths arrayByAddingObject:syncPath] preferences:@[] apply:^BOOL{
+                if (![freight mergeCustomer:sourceWxid intoCustomer:targetWxid notify:NO] ||
+                    ![orderData writeToFile:orderPath options:NSDataWritingAtomic error:nil] ||
+                    ![mapData writeToFile:mapPath options:NSDataWritingAtomic error:nil] ||
+                    ![claimData writeToFile:claimPath options:NSDataWritingAtomic error:nil] ||
+                    ![dbData writeToFile:dbPath options:NSDataWritingAtomic error:nil]) return NO;
+                if (movedOrders) {
+                    NSDictionary *current = WXStoreFileUndo(guardedPaths);
+                    if (!current) return NO;
+                    NSMutableDictionary *digests = [NSMutableDictionary dictionary];
+                    for (NSString *path in guardedPaths) {
+                        NSData *bytes = current[path][@"data"];
+                        NSData *digest = WXStoreDigest(bytes);
+                        if (bytes && !digest) return NO;
+                        digests[path] = digest ?: [NSData data];
+                    }
+                    merge[@"rollback"] = @{@"before":before, @"after":digests};
+                }
+                return [WXStorePlist(outgoing) writeToFile:syncPath options:NSDataWritingAtomic error:nil];
             } error:nil];
     }
     if (!saved) {
@@ -1986,12 +2209,71 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     [_lock unlock];
     [freight notifyDidChange];
     // 同步（H5）：在释放 _lock 后调用后端合并接口，防止锁重入。
-    [[WXSyncService sharedService] pushMergeFromWxid:sourceWxid toWxid:targetWxid completion:nil];
+    if (movedOrders) {
+        if ([WXSyncService.sharedService hasRepKey]) [WXSyncService.sharedService syncNowWithCompletion:nil];
+    } else {
+        [WXSyncService.sharedService pushMergeFromWxid:sourceWxid toWxid:targetWxid completion:nil];
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:WXMemberCustomerDidMergeNotification
             object:self userInfo:@{sourceWxid: targetWxid}];
     });
     return YES;
+}
+
+- (BOOL)rollbackOrderCustomerMergeFrom:(NSString *)sourceWxid to:(NSString *)targetWxid {
+    [_lock lock];
+    WXFreightStore *freight = WXFreightStore.shared;
+    BOOL restored;
+    @synchronized (freight) {
+        restored = [self rollbackOrderCustomerMerge_unlockedFrom:sourceWxid to:targetWxid];
+    }
+    [_lock unlock];
+    if (restored) [freight notifyDidChange];
+    return restored;
+}
+
+- (BOOL)rollbackOrderCustomerMerge_unlockedFrom:(NSString *)sourceWxid to:(NSString *)targetWxid {
+    NSString *operation = [@"merge:" stringByAppendingString:sourceWxid];
+    NSMutableDictionary *pending = [[self pendingTransactionSyncOperations] mutableCopy];
+    NSDictionary *entry = pending[operation];
+    NSDictionary *rollback = entry[@"rollback"];
+    if (![entry[@"target_wxid"] isEqual:targetWxid] || ![rollback isKindOfClass:NSDictionary.class] ||
+        self.dirty || WXMemberRecoveryBlocked()) return NO;
+
+    NSString *dbPath = [self plistPath], *mapPath = [self mergedMapPath], *syncPath = [self transactionSyncPath];
+    NSArray *paths = @[dbPath,mapPath,[self pendingClaimPath],[self orderStatePath],WXFreightStore.shared.storeFilePath];
+    NSDictionary *before = rollback[@"before"], *after = rollback[@"after"];
+    NSDictionary *disk = WXStoreFileUndo(paths);
+    if (!disk || ![before isKindOfClass:NSDictionary.class] || ![after isKindOfClass:NSDictionary.class] ||
+        before.count != paths.count || after.count != paths.count) return NO;
+    for (NSString *path in paths) {
+        if (![before[path] isKindOfClass:NSDictionary.class] ||
+            ![(WXStoreDigest(disk[path][@"data"]) ?: [NSData data]) isEqual:after[path]]) return NO;
+    }
+    NSData *ledgerData = before[dbPath][@"data"], *mapData = before[mapPath][@"data"];
+    NSDictionary *ledger = ledgerData ? [NSPropertyListSerialization propertyListWithData:ledgerData
+        options:NSPropertyListMutableContainers format:NULL error:nil] : nil;
+    NSDictionary *map = mapData ? [NSPropertyListSerialization propertyListWithData:mapData
+        options:NSPropertyListMutableContainers format:NULL error:nil] : @{};
+    if (![ledger isKindOfClass:NSDictionary.class] || ![map isKindOfClass:NSDictionary.class]) return NO;
+
+    // 已有后续本地操作时保留整笔合并并提示核对，避免将新数据回退到旧快照。
+    [pending removeObjectForKey:operation];
+    NSData *queueData = WXStorePlist(pending);
+    if (!queueData) return NO;
+    NSMutableDictionary *writes = [before mutableCopy];
+    writes[syncPath] = @{@"data":queueData};
+    BOOL saved = [self commitFiles_unlocked:writes.allKeys preferences:@[] apply:^BOOL{
+        return [self applyFileSnapshot:@{@"files":writes, @"prefs":@{}}];
+    } error:nil];
+    if (saved) {
+        [_db setDictionary:ledger];
+        self.mergedMap = [map mutableCopy];
+        [self ledgerChanged_unlocked];
+        [self publishLedgerChange_unlocked];
+    }
+    return saved;
 }
 
 - (NSDictionary<NSString *, NSString *> *)mergedCustomerAliases {
@@ -2026,6 +2308,11 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
 - (BOOL)deleteWxid:(NSString *)wxid {
     if (wxid.length == 0) return NO;
     [_lock lock];
+    NSDictionary *orders = [WXOrderStore readStateAtPath:[self orderStatePath] error:nil];
+    if (!orders) { [_lock unlock]; return NO; }
+    for (NSDictionary *order in [orders[@"orders"] allValues]) {
+        if ([order[@"wxid"] isEqual:wxid]) { [_lock unlock]; return NO; }
+    }
     if (!_db[wxid] || ![self backup_unlocked]) { [_lock unlock]; return NO; }
     NSMutableDictionary *database = [_db mutableCopy];
     [database removeObjectForKey:wxid];
@@ -2224,7 +2511,7 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     NSDictionary *files = snapshot[@"files"];
     NSSet *allowed = [NSSet setWithArray:@[[self plistPath], [self mergedMapPath], [self pendingClaimPath],
         [self cloudSeenPath], [self cloudCheckpointPath], [self transactionSyncPath], [WXSettings defaultSettingsPath],
-        [WXFreightStore.shared storeFilePath], [WXRepCommon followupPath]]];
+        [WXFreightStore.shared storeFilePath], [WXRepCommon followupPath], [self orderStatePath]]];
     NSDictionary *prefs = snapshot[@"prefs"];
     if (![files isKindOfClass:NSDictionary.class] || (prefs && ![prefs isKindOfClass:NSDictionary.class])) return NO;
     for (NSString *key in prefs) {
@@ -2972,7 +3259,9 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     NSString *configuredScope = configured ? WXConfiguredPullScopeKey(sync) : nil;
 
     [_lock lock];
-    if (WXMemberRecoveryBlocked() || [NSFileManager.defaultManager fileExistsAtPath:[self fileTransactionPath]]) {
+    NSDictionary *orders = [WXOrderStore readStateAtPath:[self orderStatePath] error:nil];
+    if (!orders || [orders[@"orders"] count] || WXMemberRecoveryBlocked() ||
+        [NSFileManager.defaultManager fileExistsAtPath:[self fileTransactionPath]]) {
         [_lock unlock];
         return NO;
     }
@@ -3123,6 +3412,9 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
         id value = [NSUserDefaults.standardUserDefaults objectForKey:key];
         if (value) prefs[key] = value;
     }
+    NSDictionary *orders = [WXOrderStore readStateAtPath:[self orderStatePath] error:error];
+    if (!orders) { [_lock unlock]; return nil; }
+    bundle[@"orders_module"] = orders;
     bundle[@"extraPrefs"] = prefs;
     NSData *payload = WXStorePlist(bundle);
     NSUInteger customers = _db.count;
@@ -3177,8 +3469,15 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
     NSDictionary *prefSchema = @{
         @"WXP_MonthlyMetersGoal":NSNumber.class, @"WXP_MonthlyFreightBudgetCents":NSNumber.class,
         @"WXFreightDefaultExpiration":NSString.class, @"WXFreightDefaultCustomDay":NSDate.class,
-        @"WXP_AppLockGraceMinutes":NSNumber.class
+        @"WXP_AppLockGraceMinutes":NSNumber.class, WXOrderParamsPreference:[WXOrderStore parameterSchema]
     };
+    NSDictionary *packageOrders = parsed[@"orders_module"];
+    if ((packageOrders && (!encrypted || ![WXOrderStore validateBackupState:packageOrders])) ||
+        ([prefs isKindOfClass:NSDictionary.class] && prefs[WXOrderParamsPreference] &&
+            (!encrypted || ![WXOrderStore validParameters:prefs[WXOrderParamsPreference]]))) {
+        if (error) *error = WXOrderFailure(@"备份内订单模块或订单参数无效。");
+        return NO;
+    }
     if (!WXValidateBackupModule(@"ledger", ledger) || !WXBackupMatches(aliases, @{@"*":NSString.class}, 0) ||
         !WXBackupMatches(pending, @[NSString.class], 0) || !WXBackupMatches(prefs, prefSchema, 0) ||
         !WXBackupMatches(checkpoints, @{@"*":NSNumber.class}, 0) || !WXBackupMatches(seen, @[NSString.class], 0) ||
@@ -3226,6 +3525,14 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
         if (error) *error = WXStoreError(@"本机还有未完成的恢复，暂不能导入全量备份。");
         return NO;
     }
+    NSDictionary *currentOrders = [WXOrderStore readStateAtPath:[self orderStatePath] error:error];
+    id currentParams = [NSUserDefaults.standardUserDefaults objectForKey:WXOrderParamsPreference];
+    if (!currentOrders || ![WXOrderStore backupState:packageOrders coversCurrentState:currentOrders] ||
+        (currentParams && prefs[WXOrderParamsPreference] && ![currentParams isEqual:prefs[WXOrderParamsPreference]])) {
+        [_lock unlock];
+        if (error) *error = WXOrderFailure(@"订单、常用产品或参数与本机不一致，已拒绝覆盖。");
+        return NO;
+    }
     BOOL checkpointsValid = NO;
     NSDictionary *currentCheckpoints = [self readCloudCheckpoints_unlockedValid:&checkpointsValid];
     NSMutableOrderedSet<NSString *> *currentSeenOrdered = [self readCloudSeenIDs_unlocked];
@@ -3258,6 +3565,7 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
         [self cloudSeenPath]:WXStorePlist(mergedSeen.array ?: @[]) ?: NSNull.null,
         [self cloudCheckpointPath]:WXStorePlist(restoredCheckpoints) ?: NSNull.null
     } mutableCopy];
+    if (packageOrders) writes[[self orderStatePath]] = WXStorePlist(packageOrders) ?: NSNull.null;
     if (parsed[@"freightData"]) writes[[freight storeFilePath]] = parsed[@"freightData"];
     if (parsed[@"settingsData"]) writes[[WXSettings defaultSettingsPath]] = parsed[@"settingsData"];
     NSString *repurchasePath = repurchase ? [WXRepCommon followupPath] : nil;
@@ -3383,6 +3691,8 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
 
 - (BOOL)clearAllData {
     [_lock lock];
+    NSDictionary *orders = [WXOrderStore readStateAtPath:[self orderStatePath] error:nil];
+    if (!orders || [orders[@"orders"] count]) { [_lock unlock]; return NO; }
     NSString *preClearBackup = [self backupWithFileName_unlocked];
     NSData *markerData = preClearBackup.length ? WXStorePlist(@{@"file":preClearBackup}) : nil;
     if (!markerData || ![markerData writeToFile:[self clearBackupMarkerPath] options:NSDataWritingAtomic error:nil]) {

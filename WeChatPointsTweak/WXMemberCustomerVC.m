@@ -1,5 +1,6 @@
 #import "WXMemberUI.h"
 #import "WXMemberCustomerVC.h"
+#import "WXOrderSheetVCs.h"
 #import "WXFreightStore.h"
 #import "WXFreightFormVC.h"
 #import "WXAppLock.h"
@@ -521,14 +522,17 @@ static UIImage *WXCustomerRowIcon(NSString *symbol, UIColor *tint) {
     [super viewWillAppear:animated];
     WXPointsStore *store = WXPointsStore.sharedStore;
     NSString *caption = self.purchases ? @"累计采购" : @"可用积分";
+    NSInteger signedPoints = [store pointsForWxid:self.customer];
     NSString *numStr = self.purchases ? [NSNumberFormatter localizedStringFromNumber:@([store metersForWxid:self.customer]) numberStyle:NSNumberFormatterDecimalStyle]
-        : [NSNumberFormatter localizedStringFromNumber:@([store pointsForWxid:self.customer]) numberStyle:NSNumberFormatterDecimalStyle];
+        : [NSNumberFormatter localizedStringFromNumber:@(MAX(0,signedPoints)) numberStyle:NSNumberFormatterDecimalStyle];
+    UILabel *debt = WXUILabel(WXOrderPointsDebtText(signedPoints), UIFontTextStyleFootnote, WXUIDangerColor());
+    debt.hidden = self.purchases || signedPoints >= 0;
     WXUIBentoMetricView *heroMetric = [[WXUIBentoMetricView alloc] initWithTitle:caption
         symbol:(self.purchases ? @"shippingbox.fill" : @"star.fill") tint:(self.purchases ? WXUIAccent() : WXUIHonor())];
     [heroMetric setValue:numStr unit:(self.purchases ? @"米" : @"分") accentColor:UIColor.labelColor fontSize:30.0];
     WXUISetTableHeader(self.tableView, WXUICardWithContent(WXUIStack(@[
         WXUILabel([store aliasForWxid:self.customer], UIFontTextStyleFootnote, UIColor.secondaryLabelColor),
-        heroMetric
+        heroMetric, debt
     ], UILayoutConstraintAxisVertical, 8), nil, 16));
 
     NSDateFormatter *monthFmt = [NSDateFormatter new];
@@ -1853,7 +1857,7 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
     WXUIBentoMetricView *freightMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"运费余额" symbol:@"truck.box.fill" tint:WXUIBlueColor()];
     NSNumberFormatter *decFmt = [NSNumberFormatter new];
     decFmt.numberStyle = NSNumberFormatterDecimalStyle;
-    [pointsMetric setValue:[decFmt stringFromNumber:@(points)] ?: @"0" unit:@"分" accentColor:UIColor.labelColor fontSize:22.0];
+    [pointsMetric setValue:[decFmt stringFromNumber:@(MAX(0,points))] ?: @"0" unit:@"分" accentColor:UIColor.labelColor fontSize:22.0];
     [metersMetric setValue:[decFmt stringFromNumber:@(meters)] ?: @"0" unit:@"米" accentColor:UIColor.labelColor fontSize:22.0];
     if (freight.count) {
         [freightMetric setValue:[WXFreightStore amountFromCents:[freight[@"balance"] integerValue]]
@@ -1868,7 +1872,10 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
     UILabel *freightExpiry = WXUILabel([@"有效期限：" stringByAppendingString:
         [WXFreightStore expirationSummaryForAccount:freight]], UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
     freightExpiry.accessibilityIdentifier = @"customer-header-freight-expiry";
-    [coreBentoCard setFooterView:freightExpiry];
+    if (points < 0) {
+        UILabel *debt = WXUILabel(WXOrderPointsDebtText(points), UIFontTextStyleCaption1, WXUIDangerColor());
+        [coreBentoCard setFooterView:WXUIStack(@[debt,freightExpiry], UILayoutConstraintAxisVertical, 3)];
+    } else [coreBentoCard setFooterView:freightExpiry];
 
     // 3. 本月与节奏 3 列等权 Bento 卡（短单位保大字对齐，明细放页脚）
     WXUIBentoMetricView *monthMetric = [[WXUIBentoMetricView alloc] initWithTitle:@"本月净采购" symbol:@"calendar" tint:WXUIAccent()];
@@ -2031,7 +2038,8 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
     [ledger addObject:@[@"customer-referrals", @"推荐伙伴",
         [NSString stringWithFormat:@"累计 %lu 人 · 查看推荐流水", (unsigned long)referrals]]];
     [ledger addObject:@[@"customer-purchases", @"采购记录", [NSString stringWithFormat:@"累计 %ld 米", (long)meters]]];
-    [ledger addObject:@[@"customer-points", @"积分账户", [NSString stringWithFormat:@"可用 %ld 分", (long)points]]];
+    [ledger addObject:@[@"customer-points", @"积分账户", points < 0 ? [NSString stringWithFormat:@"可用 0 分 · %@", WXOrderPointsDebtText(points)] :
+        [NSString stringWithFormat:@"可用 %ld 分", (long)points]]];
 
     NSArray<WXPointsRecord *> *records = [store recordsForWxid:self.wxid limit:50];
     self.cachedLedgerRecords = records;
@@ -2106,7 +2114,8 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
         @[@"customer-tags", @"常拿面料 / 偏好标签",
             tags.length ? tags : @"点击记录常拿品名或偏好（自动带入 AI 提示词）"]
     ];
-    self.sections = @[delivery, ledger, history, [self freightRowsForAccount:freight]];
+    self.sections = @[delivery, ledger, history, [self freightRowsForAccount:freight],
+        @[@[@"customer-sales-orders", @"查看历史订单", @""]]];
     [self.tableView reloadData];
     [self refreshCloudMonthRank];
 }
@@ -2114,7 +2123,7 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.sections.count; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.sections[section].count; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return @[@"收货与偏好", @"会员账本与流水", @"跟进历史", @"运费补贴账户"][section];
+    return @[@"收货与偏好", @"会员账本与流水", @"跟进历史", @"运费补贴账户", @"历史订单"][section];
 }
 
 - (NSArray *)freightRowsForAccount:(NSDictionary *)account {
@@ -2369,6 +2378,10 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSString *action = self.sections[indexPath.section][indexPath.row][0];
+    if ([action isEqualToString:@"customer-sales-orders"]) {
+        [self.navigationController pushViewController:[WXOrderSheetVCs historyForCustomer:self.wxid] animated:YES];
+        return;
+    }
     if ([action isEqualToString:@"freight-account"]) {
         [self openFreightAccount];
         return;

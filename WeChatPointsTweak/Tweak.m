@@ -30,6 +30,8 @@
 #import "WXSyncService.h"
 #import "WXContactHelper.h"
 #import "WXMemberCustomerVC.h"
+#import "WXOrderTabView.h"
+#import "WXOrderSheetVCs.h"
 #import "../Repurchase/WXRepurchaseModule.h"
 #import "../Repurchase/WXRepurchaseVC.h"
 
@@ -1490,6 +1492,13 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 @property (nonatomic, copy) NSString *customerName;
 @property (nonatomic, weak) UIViewController *chatPresenter;
 @property (nonatomic, assign) NSInteger availableFreightCents;
+@property (nonatomic, strong) WXOrderTabView *orderTab;
+@property (nonatomic, strong) UIView *legacyForm;
+@property (nonatomic, strong) UIButton *recentReturns;
+@property (nonatomic, strong) WXUIBentoMetricView *orderPointsMetric;
+@property (nonatomic, strong) WXUIBentoMetricView *orderMetersMetric;
+@property (nonatomic, strong) WXUIBentoMetricView *orderFreightMetric;
+@property (nonatomic, strong) UILabel *orderDebtLabel;
 @property (nonatomic, strong) WXUILiquidGlassView *glassSheet;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) NSLayoutConstraint *sheetBottomConstraint;
@@ -1612,8 +1621,14 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     WXUIBentoMetricView *mFreight = [[WXUIBentoMetricView alloc] initWithTitle:@"运费余额" symbol:@"truck.box.fill" tint:WXUIBlueColor()];
     [mMeters setValue:[NSNumberFormatter localizedStringFromNumber:@(meters) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0"
                  unit:@"米" accentColor:UIColor.labelColor fontSize:18.5];
-    [mPoints setValue:[NSNumberFormatter localizedStringFromNumber:@(points) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0"
+    [mPoints setValue:[NSNumberFormatter localizedStringFromNumber:@(MAX(0, points)) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0"
                  unit:@"分" accentColor:UIColor.labelColor fontSize:18.5];
+    self.orderPointsMetric = mPoints;
+    self.orderMetersMetric = mMeters;
+    self.orderFreightMetric = mFreight;
+    self.orderDebtLabel = WXUILabel(@"", UIFontTextStyleCaption1, WXUIDangerColor());
+    self.orderDebtLabel.numberOfLines = 0;
+    [self updateOrderDebt:points];
     [mFreight setValue:[NSString stringWithFormat:@"¥%@", [WXFreightStore amountFromCents:freightCents]]
                   unit:@"" accentColor:(freightCents > 0 ? WXUIAccent() : UIColor.labelColor) fontSize:18.5];
     WXUIBentoGridCard *assetCard = [[WXUIBentoGridCard alloc] initWithMetrics:@[mMeters, mPoints, mFreight] title:nil];
@@ -1696,7 +1711,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     self.noteField.returnKeyType = UIReturnKeyDone;
     self.noteField.inputAccessoryView = [WXMemberUI keyboardDoneToolbarWithTarget:self.view action:@selector(endEditing:)];
 
-    UIView *formCard = WXGlassInnerCard(WXUIStack(@[
+    self.legacyForm = WXGlassInnerCard(WXUIStack(@[
         self.subModeSegment,
         self.inputCaptionLabel,
         self.valueField,
@@ -1741,7 +1756,24 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     self.scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     self.scrollView.alwaysBounceVertical = YES;
     self.scrollView.showsVerticalScrollIndicator = NO;
-    UIStackView *body = WXUIStack(@[assetCard, self.actionSegment, formCard, self.submitBtn, footerBtns],
+    self.orderTab = [[WXOrderTabView alloc] initWithHost:self customer:self.resolvedWxid name:self.customerName];
+    __weak typeof(self) drawer = self;
+    self.orderTab.activeChat = ^NSString *{ return [drawer currentOrderChat]; };
+    self.orderTab.canCreate = ^BOOL{
+        return [drawer.chatPresenter isKindOfClass:WXMemberCustomerVC.class] || [drawer currentOrderChat].length > 0;
+    };
+    self.orderTab.ordersChanged = ^{ [drawer refreshOrderMetrics]; };
+    self.orderTab.notice = ^(NSString *text) {
+        NSString *wxid = [drawer currentOrderChat];
+        if (!wxid.length) return;
+        [drawer dismissViewControllerAnimated:NO completion:^{
+            WXFinishRecordNotice(wxid, nil, text, nil, @"订单到账通知", nil, 2);
+        }];
+    };
+    self.recentReturns = WXUIAction(@"选择近期订单退货（推荐）", @"arrow.uturn.backward", NO);
+    [self.recentReturns addTarget:self action:@selector(showRecentOrderReturns) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *body = WXUIStack(@[assetCard, self.orderDebtLabel, self.actionSegment, self.orderTab,
+        self.recentReturns, self.legacyForm, self.submitBtn, footerBtns],
                                   UILayoutConstraintAxisVertical, 10.0);
     body.translatesAutoresizingMaskIntoConstraints = NO;
     [self.scrollView addSubview:body];
@@ -1928,8 +1960,48 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     }
 }
 
+- (NSString *)currentOrderChat {
+    UIViewController *chat = self.chatPresenter;
+    UIViewController *presenter = self.presentingViewController;
+    if (!self.viewIfLoaded.window || !presenter || (presenter != chat && presenter != chat.navigationController) ||
+        !chat.viewIfLoaded.window ||
+        (chat.navigationController && chat.navigationController.topViewController != chat) ||
+        ![WXContactHelper isChatForWxid:self.rawWxid controller:chat]) return nil;
+    return self.rawWxid;
+}
+
+- (void)updateOrderDebt:(NSInteger)points {
+    self.orderDebtLabel.hidden = points >= 0;
+    if (points < 0) self.orderDebtLabel.text = WXOrderPointsDebtText(points);
+}
+
+- (void)refreshOrderMetrics {
+    WXPointsStore *store = WXPointsStore.sharedStore;
+    NSInteger points = [store pointsForWxid:self.resolvedWxid];
+    NSInteger meters = [store metersForWxid:self.resolvedWxid];
+    self.availableFreightCents = [[WXFreightStore.shared summaryForCustomer:self.resolvedWxid at:NSDate.date][@"balance"] integerValue];
+    [self.orderPointsMetric setValue:[NSNumberFormatter localizedStringFromNumber:@(MAX(0,points)) numberStyle:NSNumberFormatterDecimalStyle]
+        unit:@"分" accentColor:UIColor.labelColor fontSize:18.5];
+    [self.orderMetersMetric setValue:[NSNumberFormatter localizedStringFromNumber:@(meters) numberStyle:NSNumberFormatterDecimalStyle]
+        unit:@"米" accentColor:UIColor.labelColor fontSize:18.5];
+    [self.orderFreightMetric setValue:[NSString stringWithFormat:@"¥%@",[WXFreightStore amountFromCents:self.availableFreightCents]]
+        unit:@"" accentColor:self.availableFreightCents ? WXUIAccent() : UIColor.labelColor fontSize:18.5];
+    [self updateOrderDebt:points];
+}
+
+- (void)showRecentOrderReturns {
+    [self.view endEditing:YES];
+    __weak typeof(self) weakSelf = self;
+    [WXOrderSheetVCs presentReturnsForCustomer:self.resolvedWxid from:self changed:^{ [weakSelf refreshOrderMetrics]; }];
+}
+
 - (void)actionSegmentChanged {
     NSInteger idx = self.actionSegment.selectedSegmentIndex;
+    self.orderTab.hidden = idx != 0;
+    self.legacyForm.hidden = idx == 0;
+    self.submitBtn.hidden = idx == 0;
+    self.recentReturns.hidden = idx != 1;
+    if (idx == 0) [self.orderTab reloadPending];
     self.valueField.text = @"";
     self.dateRow.hidden = (idx != 1);
     self.deductFreightBox.hidden = !(idx == 0 && self.availableFreightCents > 0);

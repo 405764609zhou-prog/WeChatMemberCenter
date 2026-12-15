@@ -1,0 +1,23 @@
+{
+  "suite": "sales-orders-phase-1",
+  "assertions": [
+    "S01-decimal-yardage",
+    "S02-yardage-limits",
+    "S03-price-and-freight-validation",
+    "S04-uppercase-rmb",
+    "S05-pending-no-accounting",
+    "S06-confirm-chat-and-acknowledgement",
+    "S07-purchase-event-and-freight",
+    "S08-concurrent-replay",
+    "S09-signed-return-after-redemption",
+    "S10-sub-meter-local-only",
+    "S11-transaction-write-rollback",
+    "S12-price-only-edit",
+    "S13-repeated-edit-then-return",
+    "S14-order-ledger-reversal-guard",
+    "S15-backup-schema-and-old-restore",
+    "S16-customer-merge",
+    "S17-slip-width-and-price-privacy",
+    "S18-slip-resource-limit"
+  ]
+}

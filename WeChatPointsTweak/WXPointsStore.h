@@ -6,6 +6,7 @@
 //
 
 #import <Foundation/Foundation.h>
+#import "WXOrderStore.h"
 
 FOUNDATION_EXPORT BOOL WXMemberRecoveryBlocked(void);
 
@@ -157,6 +158,13 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 /// 把一个客户的全部数据（积分/米数/流水/备注/标签/权限）合并进另一个客户，删除源客户。
 /// 用于修复"同一人被记成两条（占位客户 + 真实客户）"的问题。返回是否成功。
 - (BOOL)mergeWxid:(NSString *)sourceWxid intoWxid:(NSString *)targetWxid;
+- (BOOL)rollbackOrderCustomerMergeFrom:(NSString *)sourceWxid to:(NSString *)targetWxid;
+- (nullable NSDictionary *)orderSnapshot;
+- (BOOL)commitOrderForCustomer:(nullable NSString *)wxid mutation:(WXOrderMutation)mutation error:(NSError **)error;
+- (BOOL)saveOrderParameters:(NSDictionary *)parameters error:(NSError **)error;
+#if WX_SMOKE_TEST
++ (void)failOrderWriteAfterStepForSmoke:(NSInteger)step;
+#endif
 
 /// 合并后旧 wxid 的解析：客户若还用旧标识发查询，自动映射到合并后的客户，
 /// 保证授权、积分、流水都能读到合并后的数据。没有映射时原样返回。
