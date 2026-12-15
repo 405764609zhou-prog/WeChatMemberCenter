@@ -1108,37 +1108,71 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [navigation popViewControllerAnimated:NO];
 }
 
+- (void)waitUntil:(BOOL (^)(void))condition attempt:(NSUInteger)attempt completion:(void (^)(BOOL settled))completion {
+    [self.window layoutIfNeeded];
+    if (condition && condition()) {
+        completion(YES);
+        return;
+    }
+    if (attempt >= 30) {
+        completion(NO);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self waitUntil:condition attempt:attempt + 1 completion:completion];
+    });
+}
+
 - (void)verifyBallSettingsRoute:(UINavigationController *)navigation {
     [self recordStage:@"Floating menu navigation"];
     [WXRepurchaseRouter install];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center postNotificationName:WXRepBallSettingsNotification object:nil];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        UINavigationController *settings = (UINavigationController *)navigation.presentedViewController;
-        [self check:[settings isKindOfClass:UINavigationController.class] &&
-            [settings.topViewController.title isEqualToString:@"复购设置"] message:@"Ball settings action did not open repurchase settings"];
-        [center postNotificationName:WXRepBallSettingsNotification object:nil];
-        [self check:navigation.presentedViewController == settings && !settings.presentedViewController
-            message:@"Repeated ball settings action opened a duplicate panel"];
-        [settings dismissViewControllerAnimated:NO completion:^{
-            [center postNotificationName:WXRepBallWorkbenchNotification object:nil];
-            [self check:[navigation.topViewController isKindOfClass:WXMemberWorkbenchVC.class]
-                message:@"The ball workspace action did not return to the member workbench"];
-            dispatch_block_t startRegressions = ^{
-                if (navigation.viewControllers.count > 1) {
-                    [navigation popToRootViewControllerAnimated:NO];
-                }
-                [self verifyR1AndR2Regressions:navigation];
-            };
-            id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
-            BOOL waiting = [transition animateAlongsideTransition:nil
-                completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.50 * NSEC_PER_SEC)),
-                                   dispatch_get_main_queue(), startRegressions);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self waitUntil:^BOOL{
+            UINavigationController *modal = (UINavigationController *)navigation.presentedViewController;
+            return [modal isKindOfClass:UINavigationController.class] &&
+                !modal.isBeingPresented &&
+                modal.transitionCoordinator == nil &&
+                navigation.transitionCoordinator == nil &&
+                modal.topViewController.viewIfLoaded.window != nil;
+        } attempt:0 completion:^(BOOL presentedReady) {
+            UINavigationController *settings = (UINavigationController *)navigation.presentedViewController;
+            [self check:[settings isKindOfClass:UINavigationController.class] &&
+                [settings.topViewController.title isEqualToString:@"复购设置"] message:@"Ball settings action did not open repurchase settings"];
+            [center postNotificationName:WXRepBallSettingsNotification object:nil];
+            [self check:navigation.presentedViewController == settings && !settings.presentedViewController
+                message:@"Repeated ball settings action opened a duplicate panel"];
+            dispatch_block_t afterDismiss = ^{
+                [self waitUntil:^BOOL{
+                    return navigation.presentedViewController == nil &&
+                        !navigation.isBeingDismissed &&
+                        navigation.transitionCoordinator == nil &&
+                        navigation.topViewController.viewIfLoaded.window != nil;
+                } attempt:0 completion:^(BOOL dismissSettled) {
+                    [center postNotificationName:WXRepBallWorkbenchNotification object:nil];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        [self waitForNavigation:navigation ready:^BOOL{
+                            return [navigation.topViewController isKindOfClass:WXMemberWorkbenchVC.class] &&
+                                navigation.viewControllers.count == 1;
+                        } attempt:0 completion:^(BOOL returned) {
+                            [self check:[navigation.topViewController isKindOfClass:WXMemberWorkbenchVC.class]
+                                message:@"The ball workspace action did not return to the member workbench"];
+                            if (navigation.viewControllers.count > 1) {
+                                [navigation popToRootViewControllerAnimated:NO];
+                            }
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                [self.window layoutIfNeeded];
+                                [self verifyR1AndR2Regressions:navigation];
+                            });
+                        }];
+                    });
                 }];
-            if (!waiting) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.50 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), startRegressions);
+            };
+            if (settings) {
+                [settings dismissViewControllerAnimated:NO completion:afterDismiss];
+            } else {
+                afterDismiss();
             }
         }];
     });
