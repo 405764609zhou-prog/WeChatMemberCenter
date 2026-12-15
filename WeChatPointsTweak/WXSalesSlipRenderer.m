@@ -119,11 +119,11 @@
     UIFont *monoFont = [UIFont monospacedDigitSystemFontOfSize:9.5 weight:UIFontWeightRegular];
     UIFont *monoBold = [UIFont monospacedDigitSystemFontOfSize:10.0 weight:UIFontWeightSemibold];
 
-    CGFloat colW[7];
+    struct { CGFloat widths[7]; } columns;
     if (showPrice) {
-        colW[0]=20; colW[1]=78; colW[2]=72; colW[3]=24; colW[4]=44; colW[5]=46; colW[6]=innerW-284;
+        columns.widths[0]=20; columns.widths[1]=78; columns.widths[2]=72; columns.widths[3]=24; columns.widths[4]=44; columns.widths[5]=46; columns.widths[6]=innerW-284;
     } else {
-        colW[0]=24; colW[1]=118; colW[2]=105; colW[3]=36; colW[4]=innerW-283; colW[5]=0; colW[6]=0;
+        columns.widths[0]=24; columns.widths[1]=118; columns.widths[2]=105; columns.widths[3]=36; columns.widths[4]=innerW-283; columns.widths[5]=0; columns.widths[6]=0;
     }
 
     NSMutableArray<NSNumber *> *rowHeights = [NSMutableArray arrayWithCapacity:items.count];
@@ -133,10 +133,10 @@
             ? [NSString stringWithFormat:@"%@\n%@", it[@"product_name"], it[@"spec"]]
             : (it[@"product_name"] ?: @"");
         NSString *segStr = [(it[@"lengths"] ?: @[]) componentsJoinedByString:@" + "];
-        CGRect r1 = [pTitle boundingRectWithSize:CGSizeMake(colW[1] - 6, 400)
+        CGRect r1 = [pTitle boundingRectWithSize:CGSizeMake(columns.widths[1] - 6, 400)
                                          options:NSStringDrawingUsesLineFragmentOrigin
                                       attributes:@{NSFontAttributeName: cellFont} context:nil];
-        CGRect r2 = [segStr boundingRectWithSize:CGSizeMake(colW[2] - 6, 400)
+        CGRect r2 = [segStr boundingRectWithSize:CGSizeMake(columns.widths[2] - 6, 400)
                                          options:NSStringDrawingUsesLineFragmentOrigin
                                       attributes:@{NSFontAttributeName: monoFont} context:nil];
         CGFloat h = MAX(28.0, MAX(ceil(r1.size.height), ceil(r2.size.height)) + 10.0);
@@ -241,10 +241,10 @@
         for (NSUInteger c = 0; c < headers.count; c++) {
             NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
             ps.alignment = (c >= 3) ? NSTextAlignmentRight : (c == 0 ? NSTextAlignmentCenter : NSTextAlignmentLeft);
-            [headers[c] drawInRect:CGRectMake(cx + 3, y + 6, colW[c] - 6, 14)
+            [headers[c] drawInRect:CGRectMake(cx + 3, y + 6, columns.widths[c] - 6, 14)
                     withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:9.5 weight:UIFontWeightSemibold],
                                      NSForegroundColorAttributeName: inkDark, NSParagraphStyleAttributeName: ps}];
-            cx += colW[c];
+            cx += columns.widths[c];
         }
         y += tblHeadH;
 
@@ -267,11 +267,11 @@
                 UIFont *f = (c >= 2) ? monoFont : cellFont;
                 if (c >= 3) {
                     CGFloat width = [vals[c] sizeWithAttributes:@{NSFontAttributeName:f}].width;
-                    if (width > colW[c] - 6) f = [f fontWithSize:f.pointSize * (colW[c] - 6) / width];
+                    if (width > columns.widths[c] - 6) f = [f fontWithSize:f.pointSize * (columns.widths[c] - 6) / width];
                 }
-                [vals[c] drawWithRect:CGRectMake(cx + 3, y + 5, colW[c] - 6, rh - 8) options:drawing
+                [vals[c] drawWithRect:CGRectMake(cx + 3, y + 5, columns.widths[c] - 6, rh - 8) options:drawing
                     attributes:@{NSFontAttributeName:f, NSForegroundColorAttributeName:inkDark, NSParagraphStyleAttributeName:ps} context:nil];
-                cx += colW[c];
+                cx += columns.widths[c];
             }
             // 行分割线
             [lineCol setStroke];
@@ -288,7 +288,7 @@
         CGContextStrokeRect(ctx, CGRectMake(pad, tblTop, innerW, y - tblTop));
         cx = pad;
         for (NSUInteger c = 0; c < headers.count - 1; c++) {
-            cx += colW[c];
+            cx += columns.widths[c];
             CGContextSetLineWidth(ctx, 0.5);
             CGContextMoveToPoint(ctx, cx, tblTop);
             CGContextAddLineToPoint(ctx, cx, y);

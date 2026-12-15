@@ -20,7 +20,8 @@ static NSDictionary *WXOrderSummary(NSArray *items, NSString *freight, NSNumber 
         options:NSRegularExpressionSearch].location == NSNotFound) return WXOrderReject(error, @"运费抵扣金额格式有误。");
     NSMutableDictionary *summary = [[WXOrderEngine summarizeItems:items shippingSubsidy:freight error:error] mutableCopy];
     if (!summary) return nil;
-    NSInteger value = (points ?: summary[@"default_points"]).integerValue;
+    NSNumber *pointsToAward = points ?: summary[@"default_points"];
+    NSInteger value = pointsToAward.integerValue;
     if (![summary[@"default_points"] integerValue]) value = 0;
     if (value < 0 || value > 100000) return WXOrderReject(error, @"赠送积分请输入 0 至 100,000 的整数。");
     summary[@"points_awarded"] = @(value);

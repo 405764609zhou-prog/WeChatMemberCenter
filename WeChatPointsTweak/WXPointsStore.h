@@ -159,8 +159,9 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 /// 用于修复"同一人被记成两条（占位客户 + 真实客户）"的问题。返回是否成功。
 - (BOOL)mergeWxid:(NSString *)sourceWxid intoWxid:(NSString *)targetWxid;
 - (BOOL)rollbackOrderCustomerMergeFrom:(NSString *)sourceWxid to:(NSString *)targetWxid;
-- (nullable NSDictionary *)orderSnapshot;
-- (BOOL)commitOrderForCustomer:(nullable NSString *)wxid mutation:(WXOrderMutation)mutation error:(NSError **)error;
+/// orderSnapshot returns nil when the module cannot be read. Global catalog mutations pass nil for wxid.
+- (NSDictionary *)orderSnapshot;
+- (BOOL)commitOrderForCustomer:(NSString *)wxid mutation:(WXOrderMutation)mutation error:(NSError **)error;
 - (BOOL)saveOrderParameters:(NSDictionary *)parameters error:(NSError **)error;
 #if WX_SMOKE_TEST
 + (void)failOrderWriteAfterStepForSmoke:(NSInteger)step;
