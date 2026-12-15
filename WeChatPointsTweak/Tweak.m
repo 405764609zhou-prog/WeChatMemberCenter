@@ -1624,10 +1624,12 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     [mPoints setValue:[NSNumberFormatter localizedStringFromNumber:@(MAX(0, points)) numberStyle:NSNumberFormatterDecimalStyle] ?: @"0"
                  unit:@"分" accentColor:UIColor.labelColor fontSize:18.5];
     self.orderPointsMetric = mPoints;
+    self.orderPointsMetric.accessibilityIdentifier = @"sales-order-available-points";
     self.orderMetersMetric = mMeters;
     self.orderFreightMetric = mFreight;
     self.orderDebtLabel = WXUILabel(@"", UIFontTextStyleCaption1, WXUIDangerColor());
     self.orderDebtLabel.numberOfLines = 0;
+    self.orderDebtLabel.accessibilityIdentifier = @"sales-order-debt";
     [self updateOrderDebt:points];
     [mFreight setValue:[NSString stringWithFormat:@"¥%@", [WXFreightStore amountFromCents:freightCents]]
                   unit:@"" accentColor:(freightCents > 0 ? WXUIAccent() : UIColor.labelColor) fontSize:18.5];

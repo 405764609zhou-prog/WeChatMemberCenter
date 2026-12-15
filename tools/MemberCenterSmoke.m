@@ -1145,6 +1145,11 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
                 [destination loadViewIfNeeded];
                 UITableView *childTable = (UITableView *)FirstViewOfClass(destination.view, UITableView.class);
                 BOOL opened = destination != hub && destination.title.length && childTable.numberOfSections > 0;
+                if ([destination.title isEqualToString:@"订单参数设置"] && destination != hub) {
+                    UIScrollView *protectedForm = (UIScrollView *)ViewWithIdentifier(destination.view, @"sales-order-locked-settings");
+                    opened = [protectedForm isKindOfClass:UIScrollView.class] && protectedForm.hidden &&
+                        [destination.navigationItem.rightBarButtonItem.title isEqualToString:@"验证"];
+                }
                 [self check:opened message:[NSString stringWithFormat:@"Settings route unavailable: %@ %ld/%ld",
                     hub.title, (long)section, (long)row]];
                 [audit appendFormat:@"Settings route %@ / %@: %@\n", hub.title,
@@ -2315,10 +2320,15 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     WXSalesSlipRenderResult *image = [WXSalesSlipRenderer renderSyncForOrder:order ?: @{} customerName:@"隔离烟测"
         customerLevel:@"" params:params];
     NSString *text = [WXOrderEngine confirmationTextForOrder:order ?: @{} customerName:@"隔离烟测" params:params];
+    params[@"show_unit_price"] = @YES;
+    WXSalesSlipRenderResult *pricedImage = [WXSalesSlipRenderer renderSyncForOrder:order ?: @{} customerName:@"隔离烟测"
+        customerLevel:@"" params:params];
     [self checkSalesOrder:image.pixelWidth == 1125 && !image.clipOverflowCount && [image.stampHex isEqual:@"#07C160"] &&
-        ![image.drawnColumns containsObject:@"unit_price"] && ![text containsString:@"¥"]
+        ![image.drawnColumns containsObject:@"unit_price"] && ![text containsString:@"¥"] &&
+        pricedImage.pixelWidth == 1125 && !pricedImage.clipOverflowCount &&
+        [pricedImage.drawnColumns containsObject:@"unit_price"] && [pricedImage.drawnColumns containsObject:@"subtotal"]
         code:@"S17-slip-width-and-price-privacy"];
-    if (image.image) [UIImagePNGRepresentation(image.image) writeToFile:
+    if (pricedImage.image) [UIImagePNGRepresentation(pricedImage.image) writeToFile:
         [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/34-sales-order-slip.png"] atomically:YES];
     NSString *segments = [@"" stringByPaddingToLength:159 withString:@"1.11+" startingAtIndex:0];
     NSMutableArray *dense = [NSMutableArray array];
@@ -2361,10 +2371,30 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     }
     [chat presentViewController:drawer animated:NO completion:^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            NSDictionary *fixture = @{@"sales-order-product":@"烟测面料", @"sales-order-spec":@"白色",
+                @"sales-order-meters":@"38+42.5+25", @"sales-order-price":@"28.00"};
+            for (NSString *identifier in fixture) {
+                UITextField *field = (UITextField *)ViewWithIdentifier(drawer.view, identifier);
+                if ([field isKindOfClass:UITextField.class]) {
+                    field.text = fixture[identifier];
+                    [field sendActionsForControlEvents:UIControlEventEditingChanged];
+                }
+            }
+            [drawer.view layoutIfNeeded];
             UIButton *submit = (UIButton *)ViewWithIdentifier(drawer.view, @"sales-order-submit");
             UILabel *summary = (UILabel *)ViewWithIdentifier(drawer.view, @"sales-order-summary");
             [self check:[submit.currentTitle isEqual:@"生成确认单（待确认）"] && summary.window != nil
                 message:@"The sales order tab was absent from the actual single-chat drawer"];
+
+            WXUIBentoMetricView *available = (WXUIBentoMetricView *)ViewWithIdentifier(drawer.view, @"sales-order-available-points");
+            UILabel *debt = (UILabel *)ViewWithIdentifier(drawer.view, @"sales-order-debt");
+            BOOL signedBalance = [WXPointsStore.sharedStore pointsForWxid:chat.contact.userName] == -100;
+            BOOL split = [available isKindOfClass:WXUIBentoMetricView.class] &&
+                [available.accessibilityLabel isEqualToString:@"可用积分 0 分"] && available.window &&
+                !debt.hidden && [debt.text isEqualToString:@"待冲抵欠分 100 分"] && debt.window;
+            [self check:signedBalance && split message:@"The drawer did not split -100 into zero available points and 100 debt points"];
+            [self recordStage:[NSString stringWithFormat:@"Drawer signed balance -100 (%@, %@) %@",
+                available.accessibilityLabel, debt.text, signedBalance && split ? @"PASS" : @"FAIL"]];
             [self savePreview:@"33-sales-order-drawer"];
             [drawer dismissViewControllerAnimated:NO completion:^{
                 self.window.rootViewController = previous;

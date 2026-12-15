@@ -105,6 +105,7 @@ static UIBarButtonItem *WXOrderCloseItem(id target, SEL action) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"订单参数设置";
+    self.scroll.accessibilityIdentifier = @"sales-order-locked-settings";
     self.scroll.hidden = YES;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"验证"
         style:UIBarButtonItemStylePlain target:self action:@selector(unlock)];

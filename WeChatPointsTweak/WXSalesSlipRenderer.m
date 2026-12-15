@@ -147,16 +147,23 @@
     CGFloat headerH  = 78.0;
     NSString *customerLine = levelName.length ? [NSString stringWithFormat:@"客户：%@（%@）", customerName, levelName]
         : [NSString stringWithFormat:@"客户：%@", customerName ?: @""];
+    NSString *orderNumberLine = [NSString stringWithFormat:@"NO. %@", order[@"order_id"] ?: @""];
+    NSMutableParagraphStyle *orderNumberStyle = [NSMutableParagraphStyle new];
+    orderNumberStyle.lineBreakMode = NSLineBreakByCharWrapping;
     NSString *remarkLine = [NSString stringWithFormat:@"备注：%@", [order[@"remark"] length] ? order[@"remark"] : @"无"];
     NSString *terms = [params[@"footer_notice"] length] ? params[@"footer_notice"]
         : @"本单仅作销货明细核对，实际长度以裁剪码单为准；回复确认后即安排发货并计入会员积分。";
     NSDictionary *metaAttrs = @{NSFontAttributeName:[UIFont systemFontOfSize:10], NSForegroundColorAttributeName:inkDark};
     NSStringDrawingOptions drawing = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
+    NSDictionary *orderNumberAttrs = @{NSFontAttributeName:monoFont, NSForegroundColorAttributeName:inkDark,
+        NSParagraphStyleAttributeName:orderNumberStyle};
+    CGFloat orderNumberHeight = ceil([orderNumberLine boundingRectWithSize:CGSizeMake(innerW, CGFLOAT_MAX)
+        options:drawing attributes:orderNumberAttrs context:nil].size.height) + 4;
     CGFloat customerH = ceil([customerLine boundingRectWithSize:CGSizeMake(innerW, CGFLOAT_MAX) options:drawing attributes:metaAttrs context:nil].size.height) + 4;
     CGFloat remarkH = ceil([remarkLine boundingRectWithSize:CGSizeMake(innerW, CGFLOAT_MAX) options:drawing attributes:metaAttrs context:nil].size.height) + 4;
     NSDictionary *termsAttrs = @{NSFontAttributeName:[UIFont systemFontOfSize:8.5], NSForegroundColorAttributeName:inkMuted};
     CGFloat termsHeight = ceil([terms boundingRectWithSize:CGSizeMake(innerW - 86, CGFLOAT_MAX) options:drawing attributes:termsAttrs context:nil].size.height) + 4;
-    CGFloat metaH = customerH + remarkH + 42;
+    CGFloat metaH = customerH + orderNumberHeight + remarkH + 25;
     CGFloat tblHeadH = 24.0;
     CGFloat sumH     = 26.0 + (showPrice ? 20.0 : 0) + (showUpper && showPrice ? 18.0 : 0)
                      + (showSubsidy ? 18.0 : 0) + (showPoints ? 18.0 : 0);
@@ -222,8 +229,9 @@
         NSDate *ct = [NSDate dateWithTimeIntervalSince1970:[order[@"created_at"] doubleValue] / 1000.0];
         [customerLine drawWithRect:CGRectMake(pad,y,innerW,customerH) options:drawing attributes:metaAttrs context:nil];
         y += customerH;
-        [[NSString stringWithFormat:@"NO. %@", order[@"order_id"]] drawInRect:CGRectMake(pad,y,innerW,16) withAttributes:metaAttrs];
-        y += 17;
+        [orderNumberLine drawWithRect:CGRectMake(pad,y,innerW,orderNumberHeight)
+            options:drawing attributes:orderNumberAttrs context:nil];
+        y += orderNumberHeight;
         [[NSString stringWithFormat:@"日期：%@", [df stringFromDate:ct]]
             drawInRect:CGRectMake(pad,y,innerW,16) withAttributes:metaAttrs];
         y += 17;

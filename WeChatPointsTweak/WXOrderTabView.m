@@ -59,12 +59,16 @@ static UIColor *WXOrderGreen(void) {
     self.price = [self field:@"单价/米" keyboard:UIKeyboardTypeDecimalPad];
     self.remark = [self field:@"备注（选填）" keyboard:UIKeyboardTypeDefault];
     self.remark.accessibilityLabel = @"订单备注";
+    self.product.accessibilityIdentifier = @"sales-order-product";
+    self.spec.accessibilityIdentifier = @"sales-order-spec";
+    self.meters.accessibilityIdentifier = @"sales-order-meters";
+    self.price.accessibilityIdentifier = @"sales-order-price";
     UILabel *dot = WXUILabel(@"·", UIFontTextStyleSubheadline, UIColor.tertiaryLabelColor);
     UIButton *catalog = [self button:@"常用库 ⌄" action:@selector(showCatalog)];
     [catalog setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [self.product.widthAnchor constraintGreaterThanOrEqualToAnchor:self.spec.widthAnchor constant:16].active = YES;
     UIStackView *names = WXUIStack(@[self.product,dot,self.spec,catalog], UILayoutConstraintAxisHorizontal, 5);
     names.alignment = UIStackViewAlignmentCenter;
+    [self.product.widthAnchor constraintGreaterThanOrEqualToAnchor:self.spec.widthAnchor constant:16].active = YES;
 
     self.pieceCount = WXUILabel(@"", UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
     self.pieceCount.adjustsFontSizeToFitWidth = YES;
@@ -73,8 +77,8 @@ static UIColor *WXOrderGreen(void) {
     meterBox.alignment = UIStackViewAlignmentCenter;
     UIView *meterField = [self box:meterBox];
     UIView *priceField = [self box:self.price];
-    [priceField.widthAnchor constraintEqualToAnchor:meterField.widthAnchor multiplier:0.43].active = YES;
     UIStackView *quantities = WXUIStack(@[meterField, priceField], UILayoutConstraintAxisHorizontal, 7);
+    [priceField.widthAnchor constraintEqualToAnchor:meterField.widthAnchor multiplier:0.43].active = YES;
 
     NSMutableArray *chips = [NSMutableArray array];
     for (NSNumber *meters in @[@50,@100,@200,@500]) {
