@@ -128,7 +128,7 @@ else
     simulator_sdk="$(run_bounded 90 xcrun --sdk iphonesimulator --show-sdk-path)"
 fi
 stage "Boot iPhone simulator in parallel with the test build"
-run_bounded 180 xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log" 2>&1 &
+run_bounded 300 xcrun simctl bootstatus "$device" -b > "$work/simulator-boot.log" 2>&1 &
 boot_pid=$!
 
 cd "$repo_root/WeChatPointsTweak"
