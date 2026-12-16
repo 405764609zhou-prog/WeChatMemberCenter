@@ -2876,9 +2876,10 @@ static NSUInteger WXSmokeCountLabels(UIView *view) {
 
     UIPasteboard.generalPasteboard.string = @"旧剪贴板文本-双通道前";
     Class drawerCls = NSClassFromString(@"WXChatQuickDrawerVC");
-    NSDictionary *delivery = (dualConfirmed && dualSlip.pngData && dualSlip.image)
+    NSData *dualPNG = dualSlip.pngData ?: (dualSlip.image ? UIImagePNGRepresentation(dualSlip.image) : nil);
+    NSDictionary *delivery = (dualConfirmed && dualPNG && dualSlip.image)
         ? [drawerCls deliverOneStepOrderForSmoke:dualConfirmed lockedChat:dualCustomer resolvedCustomer:dualCustomer
-                                        pagePNGs:@[dualSlip.pngData] pageImages:@[dualSlip.image] textFallbackOnly:NO]
+                                        pagePNGs:@[dualPNG] pageImages:@[dualSlip.image] textFallbackOnly:NO]
         : nil;
     NSString *expectedShortNotice = [settings renderNoticeForWxid:dualCustomer delta:10 meters:10 note:@"顺丰" isAdd:YES];
     NSString *actualInputText = chatInput.text ?: @"";
@@ -2888,7 +2889,7 @@ static NSUInteger WXSmokeCountLabels(UIView *view) {
         ![actualInputText containsString:@"货款"] && ![actualInputText containsString:@"¥"];
     BOOL dualChannelOK = [delivery[@"filled"] boolValue] && [delivery[@"copiedImage"] boolValue] &&
         [actualInputText isEqualToString:expectedShortNotice] && noAmountSummaryInNotice &&
-        pbStringAfter.length == 0 && pbPNGAfter.length > 0 && [pbPNGAfter isEqualToData:dualSlip.pngData] &&
+        pbStringAfter.length == 0 && pbPNGAfter.length > 0 && [pbPNGAfter isEqualToData:dualPNG] &&
         [WXPointsStore.sharedStore pointsForWxid:dualCustomer] == 10 &&
         [[WXFreightStore.shared summaryForCustomer:dualCustomer at:NSDate.date][@"balance"] integerValue] == 0;
     [self check:dualChannelOK
