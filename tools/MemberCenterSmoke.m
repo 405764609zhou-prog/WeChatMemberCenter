@@ -153,6 +153,12 @@
 
 @interface NSObject (MemberCenterSmokeFreightSettings)
 - (void)editExpirationDay;
++ (NSDictionary *)deliverOneStepOrderForSmoke:(NSDictionary *)order
+                                   lockedChat:(NSString *)chat
+                             resolvedCustomer:(NSString *)customer
+                                     pagePNGs:(NSArray<NSData *> *)pagePNGs
+                                   pageImages:(NSArray<UIImage *> *)pageImages
+                             textFallbackOnly:(BOOL)textFallbackOnly;
 @end
 
 static NSIndexPath *SmokeRowWithTitle(UITableView *table, NSString *title) {
@@ -2386,15 +2392,16 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         return [WXOrderEngine buildLineItemWithProductID:nil productName:@"烟测面料" spec:@"白色"
             lengthsRaw:meters unit:@"米" unitPrice:price source:@"manual" error:nil];
     };
-    NSDictionary *(^pending)(NSString *, NSString *, NSString *, NSNumber *) =
+    NSDictionary *(^makePreview)(NSString *, NSString *, NSString *, NSNumber *) =
         ^NSDictionary *(NSString *wxid, NSString *meters, NSString *subsidy, NSNumber *points) {
             NSDictionary *item = line(meters,@"28");
             if (!item) return nil;
             return [WXOrderCoordinator createOrderForCustomer:wxid name:@"隔离订单测试客户" items:@[item]
-                freight:subsidy points:points remark:@"" previewOnly:NO error:nil];
+                freight:subsidy points:points remark:@"" previewOnly:YES error:nil];
         };
     NSDictionary *(^confirm)(NSDictionary *) = ^NSDictionary *(NSDictionary *order) {
-        return [WXOrderCoordinator confirmOrder:order currentChat:order[@"wxid"] ?: @"" acknowledged:YES reply:@"确认发货" error:nil];
+        return [WXOrderCoordinator submitConfirmedOrderFromPreview:order currentChat:order[@"wxid"] ?: @""
+            requiresLockedChat:YES error:nil];
     };
     void (^grant)(NSString *, NSString *) = ^(NSString *wxid, NSString *operation) {
         [freight apply:@"grant" cents:2500 customer:wxid expiresAt:[NSDate.date dateByAddingTimeInterval:3600]
@@ -2405,41 +2412,60 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     };
 
     WXOrderParsedYardage *parsed = [WXOrderEngine parseYardageInput:@"38+42.5，25"];
+    WXOrderParsedYardage *fullwidthParsed = [WXOrderEngine parseYardageInput:@"38＋42.5 25+"];
     [self checkSalesOrder:parsed.pieceCount == 3 && [parsed.totalMeterage isEqual:@"105.50"] &&
+        fullwidthParsed.pieceCount == 3 && [fullwidthParsed.totalMeterage isEqual:@"105.50"] &&
         [line(@"38+42.5+25",@"28")[@"subtotal"] isEqual:@"2954.00"] code:@"S01-decimal-yardage"];
     [self checkSalesOrder:[WXOrderEngine parseYardageInput:@"100000"] &&
         ![WXOrderEngine parseYardageInput:@"100000.01"] && ![WXOrderEngine parseYardageInput:@"20+-1"] &&
+        [[WXOrderEngine sanitizedDecimalInput:@"28.5.9" maxFractionDigits:2] isEqual:@"28.59"] &&
         ![WXOrderEngine summarizeItems:@[line(@"60000",@"1"),line(@"40000.01",@"1")] shippingSubsidy:@"" error:nil]
         code:@"S02-yardage-limits"];
     [self checkSalesOrder:!line(@"1",@"1.005") && !line(@"1",@"garbage") &&
+        [WXOrderEngine centsFromDouble:10.0] == 1000 &&
         ![WXOrderEngine summarizeItems:@[line(@"1",@"1")] shippingSubsidy:@"2" error:nil]
         code:@"S03-price-and-freight-validation"];
     [self checkSalesOrder:[[WXOrderEngine rmbUppercaseFromDecimalString:@"100000001.01"] isEqual:@"壹亿零壹元零壹分"] &&
         [[WXOrderEngine rmbUppercaseFromDecimalString:@"0.00"] isEqual:@"零元整"] code:@"S04-uppercase-rmb"];
 
     grant(customer,@"sales-smoke-grant");
-    NSDictionary *order = pending(customer,@"38+42.5+25",@"20",nil);
-    [self checkSalesOrder:[order[@"status"] isEqual:@"pending"] && [store pointsForWxid:customer] == 0 &&
-        freightBalance(customer) == 2500 && [WXOrderStore ordersForCustomer:customer status:@"pending"].count == 1
+    NSDictionary *order = makePreview(customer,@"38+42.5+25",@"20",nil);
+    NSString *shortID = [WXOrderEngine displayOrderIDForOrder:order ?: @{}];
+    BOOL shortIDValid = [shortID rangeOfString:@"^DD[0-9]{6}-[0-9]{4}-[A-Z0-9]{4}$" options:NSRegularExpressionSearch].location != NSNotFound;
+    [self checkSalesOrder:[order[@"status"] isEqual:@"preview"] && shortIDValid && [store pointsForWxid:customer] == 0 &&
+        freightBalance(customer) == 2500 && [WXOrderStore ordersForCustomer:customer status:nil].count == 0
         code:@"S05-pending-no-accounting"];
-    [self checkSalesOrder:![WXOrderCoordinator confirmOrder:order currentChat:@"smoke-wrong-chat" acknowledged:YES reply:@"确认" error:nil] &&
-        ![WXOrderCoordinator confirmOrder:order currentChat:customer acknowledged:NO reply:@"确认" error:nil] &&
-        ![WXOrderCoordinator confirmOrder:order currentChat:customer acknowledged:YES reply:@"  " error:nil] &&
-        [store pointsForWxid:customer] == 0 code:@"S06-confirm-chat-and-acknowledgement"];
+    NSDictionary *overFreightPreview = makePreview(customer,@"38+42.5+25",@"30",nil);
+    [self checkSalesOrder:![WXOrderCoordinator submitConfirmedOrderFromPreview:order currentChat:@"smoke-wrong-chat" requiresLockedChat:YES error:nil] &&
+        ![WXOrderCoordinator submitConfirmedOrderFromPreview:overFreightPreview currentChat:customer requiresLockedChat:YES error:nil] &&
+        [store pointsForWxid:customer] == 0 && freightBalance(customer) == 2500
+        code:@"S06-confirm-chat-and-acknowledgement"];
 
     NSDictionary *confirmed = confirm(order);
     NSArray *records = [store recordsForWxid:customer limit:5];
     WXPointsRecord *record = records.firstObject;
+    NSDictionary *dupHit = confirmed ? [WXOrderCoordinator recentDuplicateOrderForCustomer:customer
+        totalMeterage:confirmed[@"total_meterage"]
+         payableCents:[WXOrderEngine centsFromDecimalString:confirmed[@"payable_amount"]]
+               within:60.0] : nil;
     [self checkSalesOrder:[confirmed[@"status"] isEqual:@"confirmed"] && [record.kind isEqual:@"purchase"] &&
         [store pointsForWxid:customer] == 105 && [store metersForWxid:customer] == 105 &&
         freightBalance(customer) == 500 && ![record.recordID isEqual:confirmed[@"order_id"]] &&
+        dupHit != nil && [dupHit[@"order_id"] isEqual:confirmed[@"order_id"]] &&
         [[store pendingTransactionSyncOperations][record.recordID][@"kind"] isEqual:@"purchase"]
         code:@"S07-purchase-event-and-freight"];
     dispatch_queue_t replayQueue = dispatch_queue_create("smoke.order-replay", DISPATCH_QUEUE_CONCURRENT);
     dispatch_group_t replay = dispatch_group_create();
     for (NSUInteger i = 0; i < 2; i++) dispatch_group_async(replay, replayQueue, ^{ (void)confirm(order); });
     BOOL replayFinished = !dispatch_group_wait(replay,dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC));
-    [self checkSalesOrder:replayFinished && [store metersForWxid:customer] == 105 && freightBalance(customer) == 500 &&
+    NSString *exactTenCustomer = @"smoke-sales-exact-ten";
+    [freight apply:@"grant" cents:1000 customer:exactTenCustomer expiresAt:[NSDate.date dateByAddingTimeInterval:3600]
+        source:@"smoke" note:@"" operation:@"sales-smoke-exact10-grant" batch:nil at:NSDate.date];
+    NSDictionary *exactTenPreview = makePreview(exactTenCustomer, @"10", @"10.00", nil);
+    NSDictionary *exactTenConfirmed = confirm(exactTenPreview);
+    BOOL exactTenOK = exactTenConfirmed && [exactTenConfirmed[@"status"] isEqual:@"confirmed"] &&
+        freightBalance(exactTenCustomer) == 0 && [store pointsForWxid:exactTenCustomer] == 10;
+    [self checkSalesOrder:replayFinished && exactTenOK && [store metersForWxid:customer] == 105 && freightBalance(customer) == 500 &&
         [store recordsForWxid:customer limit:10].count == 1 code:@"S08-concurrent-replay"];
 
     NSString *spendID = NSUUID.UUID.UUIDString;
@@ -2453,13 +2479,13 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         [returnedRecord.kind isEqual:@"return"] && ![returnedRecord.note containsString:@"内部"] && freightBalance(customer) == 2500
         code:@"S09-signed-return-after-redemption"];
     grant(sampleCustomer,@"sales-smoke-sample-grant");
-    NSDictionary *sample = confirm(pending(sampleCustomer,@"0.50",@"1",@100));
+    NSDictionary *sample = confirm(makePreview(sampleCustomer,@"0.50",@"1",@100));
     [self checkSalesOrder:[sample[@"points_awarded"] isEqual:@0] && [sample[@"status"] isEqual:@"confirmed"] &&
         ![store recordsForWxid:sampleCustomer limit:2].count && freightBalance(sampleCustomer) == 2400
         code:@"S10-sub-meter-local-only"];
 
     grant(failureCustomer,@"sales-smoke-failure-grant");
-    NSDictionary *failure = pending(failureCustomer,@"5",@"1",nil);
+    NSDictionary *failure = makePreview(failureCustomer,@"5",@"1",nil);
     BOOL rollbacks = failure != nil;
     NSDictionary *initialQueue = [store pendingTransactionSyncOperations];
     for (NSInteger step = 1; step <= 4; step++) {
@@ -2467,13 +2493,13 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         BOOL blocked = !confirm(failure);
         [WXPointsStore failOrderWriteAfterStepForSmoke:0];
         rollbacks &= blocked && [store pointsForWxid:failureCustomer] == 0 && freightBalance(failureCustomer) == 2500 &&
-            [WXOrderStore ordersForCustomer:failureCustomer status:@"pending"].count == 1 &&
+            [WXOrderStore ordersForCustomer:failureCustomer status:nil].count == 0 &&
             [initialQueue isEqual:[store pendingTransactionSyncOperations]];
     }
     [self checkSalesOrder:rollbacks && confirm(failure) != nil && [store pointsForWxid:failureCustomer] == 5
         code:@"S11-transaction-write-rollback"];
 
-    NSDictionary *editing = confirm(pending(editCustomer,@"100",@"",nil));
+    NSDictionary *editing = confirm(makePreview(editCustomer,@"100",@"",nil));
     [WXAppLock.shared setPassword:@"473628" hint:@""];
     __block NSDictionary *priceEdit = nil;
     [WXAppLock.shared verifyOrderActionForSmoke:@"473628" completion:^(BOOL allowed) {
@@ -2534,6 +2560,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         customerLevel:@"" params:params];
     [self checkSalesOrder:image.pixelWidth == 1125 && !image.clipOverflowCount && [image.stampHex isEqual:@"#07C160"] &&
         ![image.drawnColumns containsObject:@"unit_price"] && ![text containsString:@"¥"] &&
+        ![text containsString:@"待确认"] && [text containsString:shortID] &&
         pricedImage.pixelWidth == 1125 && !pricedImage.clipOverflowCount &&
         [pricedImage.drawnColumns containsObject:@"unit_price"] && [pricedImage.drawnColumns containsObject:@"subtotal"]
         code:@"S17-slip-width-and-price-privacy"];
@@ -2590,15 +2617,13 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     NSDictionary *preview = [WXOrderCoordinator createOrderForCustomer:customer name:@"阶段A烟测" items:effective
         freight:@"20" points:nil remark:@"初版" previewOnly:YES error:nil];
     BOOL before = ![WXOrderStore ordersForCustomer:customer status:nil].count;
-    NSDictionary *pending = preview ? [WXOrderCoordinator savePendingPreview:preview replacing:nil error:nil] : nil;
-    NSMutableDictionary *revision = [preview mutableCopy];
-    revision[@"remark"] = @"更正备注";
-    NSDictionary *reissued = pending ? [WXOrderCoordinator savePendingPreview:revision replacing:pending error:nil] : nil;
-    BOOL stale = pending && ![WXOrderCoordinator savePendingPreview:revision replacing:pending error:nil];
-    [self check:before && reissued && [reissued[@"order_id"] isEqual:pending[@"order_id"]] &&
-        [reissued[@"remark"] isEqual:@"更正备注"] && stale &&
-        [WXOrderStore ordersForCustomer:customer status:@"pending"].count == 1 &&
-        [WXPointsStore.sharedStore pointsForWxid:customer] == 0 message:@"Stage A preview or pending reissue changed the ledger or order ID"];
+    NSString *previewShortID = [WXOrderEngine displayOrderIDForOrder:preview ?: @{}];
+    BOOL previewShortIDOK = [previewShortID rangeOfString:@"^DD[0-9]{6}-[0-9]{4}-[A-Z0-9]{4}$" options:NSRegularExpressionSearch].location != NSNotFound;
+    NSString *previewPlainText = [WXOrderEngine confirmationTextForOrder:preview ?: @{} customerName:@"阶段A烟测" params:[WXOrderStore defaultParameters]];
+    [self check:before && preview && previewShortIDOK && [previewPlainText containsString:previewShortID] &&
+        ![previewPlainText containsString:@"待确认"] &&
+        [WXPointsStore.sharedStore pointsForWxid:customer] == 0
+        message:@"Stage A one-step preview wrote ledger/orders, missed short display ID, or leaked pending badge"];
     [self check:[WXOrderCoordinator customer:@"smoke-sales-failure" matchesLockedChat:@"smoke-sales-merge-target"] &&
         ![WXOrderCoordinator customer:customer matchesLockedChat:@"different-chat"] message:@"Stage A canonical chat comparison failed"];
     settings.testMode = testMode;
@@ -2757,6 +2782,157 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self captureSalesOrderDrawer];
 }
 
+static NSUInteger WXSmokeCountLabels(UIView *view) {
+    NSUInteger count = [view isKindOfClass:UILabel.class] ? 1 : 0;
+    for (UIView *sub in view.subviews) count += WXSmokeCountLabels(sub);
+    return count;
+}
+
+- (void)verifyDualChannelAndBallKeyboardAvoidance:(dispatch_block_t)done {
+    [self recordStage:@"Verify one-step dual-channel isolation, 390x844 single-screen drawer, and ball keyboard avoidance"];
+    // 1. 390x844 标准屏单品零滚动 + 常用产品库按钮零重影验收
+    NSString *cleanCustomer = @"smoke-stagea-single-screen";
+    [WXSalesOrderDraft clearDraftForCustomer:cleanCustomer];
+    UIView *host390 = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    host390.backgroundColor = UIColor.systemBackgroundColor;
+    [self.window addSubview:host390];
+    UIViewController *drawer390 = [NSClassFromString(@"WXChatQuickDrawerVC") new];
+    [drawer390 setValue:cleanCustomer forKey:@"rawWxid"];
+    [drawer390 setValue:cleanCustomer forKey:@"lockedChatWxid"];
+    [drawer390 setValue:cleanCustomer forKey:@"resolvedWxid"];
+    [drawer390 setValue:@"标准屏单品客户" forKey:@"customerName"];
+    UIEdgeInsets winSafe = self.window.safeAreaInsets;
+    drawer390.additionalSafeAreaInsets = UIEdgeInsetsMake(MAX(0, 47.0 - winSafe.top), 0, MAX(0, 34.0 - winSafe.bottom), 0);
+    UIViewController *parentVC = self.window.rootViewController;
+    [parentVC addChildViewController:drawer390];
+    drawer390.view.frame = host390.bounds;
+    [host390 addSubview:drawer390.view];
+    [drawer390 didMoveToParentViewController:parentVC];
+    UIView *sheet390 = [drawer390 valueForKey:@"glassSheet"];
+    sheet390.transform = CGAffineTransformIdentity;
+    [host390 setNeedsLayout];
+    [host390 layoutIfNeeded];
+    [drawer390.view setNeedsLayout];
+    [drawer390.view layoutIfNeeded];
+
+    UIScrollView *scroll390 = (UIScrollView *)ViewWithIdentifier(drawer390.view, @"sales-drawer-form-scroll");
+    UIButton *catalog390 = (UIButton *)ViewWithIdentifier(drawer390.view, @"sales-order-catalog");
+    UIView *product390 = ViewWithIdentifier(drawer390.view, @"sales-order-product");
+    BOOL zeroScroll390 = scroll390 && scroll390.bounds.size.height > 100 &&
+        scroll390.contentSize.height <= scroll390.bounds.size.height + 1.0;
+    BOOL allControlsVisible390 = YES;
+    for (NSString *ident in @[@"sales-order-product", @"sales-order-height", @"sales-order-spec",
+                              @"sales-order-meters", @"sales-order-price", @"sales-order-add",
+                              @"sales-order-remark", @"sales-order-submit", @"sales-order-catalog"]) {
+        UIView *ctrl = ViewWithIdentifier(drawer390.view, ident);
+        CGRect f = ctrl ? [ctrl convertRect:ctrl.bounds toView:drawer390.view] : CGRectZero;
+        allControlsVisible390 &= (ctrl && !ctrl.hidden && f.size.width > 10 && f.size.height > 10 &&
+            CGRectContainsRect(drawer390.view.bounds, f));
+    }
+    NSUInteger catalogLabels = catalog390 ? WXSmokeCountLabels(catalog390) : 99;
+    BOOL catalogClean = catalog390 && catalogLabels <= 1 && product390 &&
+        !CGRectIntersectsRect([product390 convertRect:product390.bounds toView:drawer390.view],
+                              [catalog390 convertRect:catalog390.bounds toView:drawer390.view]);
+    [self check:zeroScroll390 && allControlsVisible390
+        message:[NSString stringWithFormat:@"Stage A 390x844 single-screen drawer failed zero-scroll or visibility (contentH=%.1f boundsH=%.1f visible=%d)",
+            scroll390.contentSize.height, scroll390.bounds.size.height, allControlsVisible390]];
+    [self check:catalogClean
+        message:[NSString stringWithFormat:@"Stage A catalog button ghosting or overlap detected (labels=%lu)", (unsigned long)catalogLabels]];
+    [drawer390 willMoveToParentViewController:nil];
+    [drawer390.view removeFromSuperview];
+    [drawer390 removeFromParentViewController];
+    [host390 removeFromSuperview];
+
+    // 2. 双通道物理隔离验收：原版纯文字短通知直填聊天输入框 + 剪贴板仅单据图（无文本覆盖冲突）
+    WXSettings *settings = WXSettings.shared;
+    BOOL savedTestMode = settings.testMode;
+    BOOL savedAutoFill = settings.autoFillNotice;
+    settings.testMode = NO;
+    settings.autoFillNotice = YES;
+    NSString *dualCustomer = @"smoke-dual-channel";
+    [WXFreightStore.shared apply:@"grant" cents:1000 customer:dualCustomer
+        expiresAt:[NSDate.date dateByAddingTimeInterval:3600] source:@"smoke" note:@""
+        operation:@"smoke-dual-grant" batch:nil at:NSDate.date];
+    NSDictionary *dualItem = [WXOrderEngine buildFabricNamed:@"双通道提花" height:@"2.8" color:@"01#米白"
+        lengths:@"10" price:@"20" error:nil];
+    NSDictionary *dualPreview = dualItem ? [WXOrderCoordinator createOrderForCustomer:dualCustomer name:@"双通道客户"
+        items:@[dualItem] freight:@"10.00" points:nil remark:@"顺丰" previewOnly:YES error:nil] : nil;
+    NSDictionary *dualConfirmed = dualPreview ? [WXOrderCoordinator submitConfirmedOrderFromPreview:dualPreview
+        currentChat:dualCustomer requiresLockedChat:YES error:nil] : nil;
+    WXSalesSlipRenderResult *dualSlip = dualConfirmed ? [WXSalesSlipRenderer renderSyncForOrder:dualConfirmed
+        customerName:@"双通道客户" customerLevel:nil params:[WXOrderStore defaultParameters]] : nil;
+
+    BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
+    chat.contact = [SmokeChatContact new];
+    chat.contact.userName = dualCustomer;
+    chat.view.backgroundColor = UIColor.systemBackgroundColor;
+    UITextView *chatInput = [[UITextView alloc] initWithFrame:CGRectMake(12, 360, 320, 44)];
+    chatInput.editable = YES;
+    chatInput.text = @"";
+    [chat.view addSubview:chatInput];
+    UIViewController *previous = self.window.rootViewController;
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:chat];
+    [self.window layoutIfNeeded];
+
+    UIPasteboard.generalPasteboard.string = @"旧剪贴板文本-双通道前";
+    Class drawerCls = NSClassFromString(@"WXChatQuickDrawerVC");
+    NSDictionary *delivery = (dualConfirmed && dualSlip.pngData && dualSlip.image)
+        ? [drawerCls deliverOneStepOrderForSmoke:dualConfirmed lockedChat:dualCustomer resolvedCustomer:dualCustomer
+                                        pagePNGs:@[dualSlip.pngData] pageImages:@[dualSlip.image] textFallbackOnly:NO]
+        : nil;
+    NSString *expectedShortNotice = [settings renderNoticeForWxid:dualCustomer delta:10 meters:10 note:@"顺丰" isAdd:YES];
+    NSString *actualInputText = chatInput.text ?: @"";
+    NSString *pbStringAfter = UIPasteboard.generalPasteboard.string;
+    NSData *pbPNGAfter = [UIPasteboard.generalPasteboard dataForPasteboardType:@"public.png"];
+    BOOL noAmountSummaryInNotice = ![actualInputText containsString:@"实付"] &&
+        ![actualInputText containsString:@"货款"] && ![actualInputText containsString:@"¥"];
+    BOOL dualChannelOK = [delivery[@"filled"] boolValue] && [delivery[@"copiedImage"] boolValue] &&
+        [actualInputText isEqualToString:expectedShortNotice] && noAmountSummaryInNotice &&
+        pbStringAfter.length == 0 && pbPNGAfter.length > 0 && [pbPNGAfter isEqualToData:dualSlip.pngData] &&
+        [WXPointsStore.sharedStore pointsForWxid:dualCustomer] == 10 &&
+        [[WXFreightStore.shared summaryForCustomer:dualCustomer at:NSDate.date][@"balance"] integerValue] == 0;
+    [self check:dualChannelOK
+        message:[NSString stringWithFormat:@"Stage A dual-channel isolation failed (filled=%@ copied=%@ pbText=%@ pngLen=%lu input=%@)",
+            delivery[@"filled"], delivery[@"copiedImage"], pbStringAfter ?: @"<nil>",
+            (unsigned long)pbPNGAfter.length, actualInputText]];
+    [chatInput resignFirstResponder];
+    [self.window endEditing:YES];
+    self.window.rootViewController = previous;
+    settings.testMode = savedTestMode;
+    settings.autoFillNotice = savedAutoFill;
+
+    // 3. 悬浮球键盘动态避让验收（模拟 336pt 键盘 -> maxY <= screenH - 336 - 68；收起 -> 回弹原位）
+    [WXRepurchaseBall start];
+    CGRect screenBounds = [UIScreen mainScreen].bounds;
+    CGFloat screenH = CGRectGetHeight(screenBounds);
+    CGFloat screenW = CGRectGetWidth(screenBounds);
+    NSDictionary *hideInfo = @{
+        UIKeyboardFrameEndUserInfoKey: [NSValue valueWithCGRect:CGRectMake(0, screenH, screenW, 0)],
+        UIKeyboardAnimationDurationUserInfoKey: @0.0,
+        UIKeyboardAnimationCurveUserInfoKey: @(UIViewAnimationCurveEaseInOut)
+    };
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillHideNotification object:nil userInfo:hideInfo];
+    CGRect ballBefore = [WXRepurchaseBall currentBallFrame];
+    CGRect kbRect = CGRectMake(0, screenH - 336.0, screenW, 336.0);
+    NSDictionary *showInfo = @{
+        UIKeyboardFrameEndUserInfoKey: [NSValue valueWithCGRect:kbRect],
+        UIKeyboardAnimationDurationUserInfoKey: @0.0,
+        UIKeyboardAnimationCurveUserInfoKey: @(UIViewAnimationCurveEaseInOut)
+    };
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillChangeFrameNotification object:nil userInfo:showInfo];
+    CGRect ballDuring = [WXRepurchaseBall currentBallFrame];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardWillHideNotification object:nil userInfo:hideInfo];
+    CGRect ballAfter = [WXRepurchaseBall currentBallFrame];
+    CGFloat allowedMaxY = screenH - 336.0 - 68.0;
+    BOOL ballAvoided = !CGRectIsEmpty(ballBefore) &&
+        CGRectGetMaxY(ballDuring) <= allowedMaxY + 0.5 &&
+        fabs(CGRectGetMidY(ballAfter) - CGRectGetMidY(ballBefore)) <= 1.0;
+    [self check:ballAvoided
+        message:[NSString stringWithFormat:@"Stage A ball keyboard avoidance failed (screenH=%.1f before=%@ during=%@ after=%@ limitMaxY=%.1f)",
+            screenH, NSStringFromCGRect(ballBefore), NSStringFromCGRect(ballDuring), NSStringFromCGRect(ballAfter), allowedMaxY]];
+    if (done) done();
+}
+
 - (void)captureSalesOrderDrawer {
     [self recordStage:@"Present the sales order tab in a single chat"];
     BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
@@ -2780,7 +2956,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [chat presentViewController:drawer animated:NO completion:^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             NSDictionary *fixture = @{@"sales-order-product":@"烟测面料", @"sales-order-spec":@"白色", @"sales-order-height":@"2.8",
-                @"sales-order-meters":@"38+42.5+25", @"sales-order-price":@"28.00"};
+                @"sales-order-meters":@"38＋42.5 25+", @"sales-order-price":@"28.00"};
             for (NSString *identifier in fixture) {
                 UITextField *field = (UITextField *)ViewWithIdentifier(drawer.view, identifier);
                 if ([field isKindOfClass:UITextField.class]) {
@@ -2791,8 +2967,10 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             [drawer.view layoutIfNeeded];
             UIButton *submit = (UIButton *)ViewWithIdentifier(drawer.view, @"sales-order-submit");
             UILabel *summary = (UILabel *)ViewWithIdentifier(drawer.view, @"sales-order-summary");
-            [self check:[submit.currentTitle isEqual:@"预览销货确认单（订单预览）"] && summary.window != nil
-                message:@"The sales order tab was absent from the actual single-chat drawer"];
+            UILabel *pieceBadge = (UILabel *)ViewWithIdentifier(drawer.view, @"sales-order-piece-badge");
+            [self check:[submit.currentTitle isEqual:@"订单预览"] && summary.window != nil &&
+                [pieceBadge.text containsString:@"3匹"] && [pieceBadge.text containsString:@"105.5米"]
+                message:@"The sales order tab was absent or failed fullwidth yardage badge in single-chat drawer"];
 
             WXUIBentoMetricView *available = (WXUIBentoMetricView *)ViewWithIdentifier(drawer.view, @"sales-order-available-points");
             UILabel *debt = (UILabel *)ViewWithIdentifier(drawer.view, @"sales-order-debt");
@@ -2806,7 +2984,9 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
             [self savePreview:@"33-sales-order-drawer"];
             [drawer dismissViewControllerAnimated:NO completion:^{
                 self.window.rootViewController = previous;
-                [self captureStageAMultiDrawer];
+                [self verifyDualChannelAndBallKeyboardAvoidance:^{
+                    [self captureStageAMultiDrawer];
+                }];
             }];
         });
     }];
@@ -2843,8 +3023,9 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
             ([name isEqual:@"meters"] ? @"38+42.5+25+15.25+29.01+30.50+10.01" : @"100.10");
         [field sendActionsForControlEvents:UIControlEventEditingChanged];
         [root layoutIfNeeded];
-        UIView *neighbor = [name isEqual:@"meters"] ? ViewWithIdentifier(root,@"sales-order-piece-badge") :
-            ([name isEqual:@"freight"] ? ViewWithIdentifier(root,@"sales-order-freight-fill") : nil);
+        UIView *neighbor = [name isEqual:@"product"] ? ViewWithIdentifier(root,@"sales-order-catalog") :
+            ([name isEqual:@"meters"] ? ViewWithIdentifier(root,@"sales-order-piece-badge") :
+            ([name isEqual:@"freight"] ? ViewWithIdentifier(root,@"sales-order-freight-fill") : nil));
         BOOL exclusive = !neighbor || neighbor.hidden ||
             !CGRectIntersectsRect([field convertRect:field.bounds toView:root],[neighbor convertRect:neighbor.bounds toView:root]);
         BOOL contrast = YES;
@@ -2855,7 +3036,7 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
         }
         UIView *box = field.superview;
         while (box && box != root && box.layer.cornerRadius < 9.5) box = box.superview;
-        BOOL containerOK = (box && box != root && box.bounds.size.height >= 53.5);
+        BOOL containerOK = (box && box != root && box.bounds.size.height >= 35.5 && box.bounds.size.height <= 46.0);
         [self check:field && field.bounds.size.height >= 28 && containerOK && exclusive && contrast && !field.adjustsFontSizeToFitWidth
             message:[@"Stage A input size, contrast or overlap failed for " stringByAppendingString:name]];
         BOOL focused = [field becomeFirstResponder];
@@ -2903,7 +3084,7 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
             UILabel *summary = (UILabel *)ViewWithIdentifier(drawer.view,@"sales-order-summary");
             NSData *freightSnapshotInDrawer = [NSData dataWithContentsOfFile:WXFreightStore.shared.storeFilePath];
             [self check:groups.window && !groups.hidden && [warning.text containsString:@"25 天"] &&
-                [summary.text containsString:@"¥1568.00"] && [summary.text containsString:@"−¥20.00"] &&
+                [summary.text containsString:@"¥1548.00"] && [summary.text containsString:@"抵扣¥20.00"] &&
                 [freightSnapshotBeforeDrawer isEqual:freightSnapshotInDrawer]
                 message:@"Stage A grouped drawer did not preserve freight deduction, warning, or read-only freight file"];
             [self savePreview:@"37-sales-order-multi-drawer"];

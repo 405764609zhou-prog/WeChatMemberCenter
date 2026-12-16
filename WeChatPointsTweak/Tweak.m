@@ -14,6 +14,7 @@
 #import "WXMemberUI.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <Photos/Photos.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "WXConfig.h"
@@ -30,6 +31,8 @@
 #import "WXSyncService.h"
 #import "WXContactHelper.h"
 #import "WXMemberCustomerVC.h"
+#import "WXOrderEngine.h"
+#import "WXOrderStore.h"
 #import "WXOrderTabView.h"
 #import "WXOrderCoordinator.h"
 #import "WXOrderSheetVCs.h"
@@ -1487,11 +1490,145 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     return [fields copy];
 }
 
+static BOOL WXCanSilentlySaveToPhotos(void) {
+    if (@available(iOS 14.0, *)) {
+        PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
+        return status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited;
+    }
+    PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatus];
+    return status == PHAuthorizationStatusAuthorized;
+}
+
+static NSString *WXRenderOneStepShortNotice(NSString *resolvedCustomer, NSDictionary *order, BOOL testMode) {
+    WXSettings *cfg = [WXSettings shared];
+    if (!cfg.autoFillNotice || !resolvedCustomer.length || ![order isKindOfClass:NSDictionary.class]) return nil;
+    NSInteger meters = [order[@"default_points"] integerValue];
+    NSInteger points = [order[@"points_awarded"] integerValue];
+    if (meters <= 0 && points <= 0) return nil;
+    NSString *note = [order[@"remark"] isKindOfClass:NSString.class] ? order[@"remark"] : @"";
+    // 100% 复用原纯文字短通知模板，绝不附带货款/实付金额汇总
+    return testMode
+        ? [cfg previewNoticeForWxid:resolvedCustomer delta:points meters:meters note:note isAdd:YES]
+        : [cfg renderNoticeForWxid:resolvedCustomer delta:points meters:meters note:note isAdd:YES];
+}
+
+static BOOL WXFillOneStepChatInputOnly(NSString *lockedChatWxid, NSString *resolvedCustomer, NSString *notice) {
+    if (!notice.length) return NO;
+    UIViewController *visible = [WXUIHelper topViewController];
+    NSString *activeChat = [WXContactHelper accountForChatController:visible];
+    if (!activeChat.length) return NO;
+    NSString *target = resolvedCustomer.length ? resolvedCustomer : (lockedChatWxid ?: @"");
+    if (!target.length || ![WXOrderCoordinator customer:target matchesLockedChat:activeChat]) return NO;
+    // 仅写入微信聊天输入框，绝不写入 UIPasteboard，避免与单据图剪贴板冲突
+    WXNoticeComposerContext *composer = [WXNoticeComposerContext captureInController:visible command:nil allowEmpty:YES];
+    BOOL filled = [composer replaceWithText:notice inController:visible allowEmpty:YES];
+    if (!filled) {
+        filled = [WXInputHelper fillInputWithText:notice];
+    }
+    return filled;
+}
+
+static NSString *WXOneStepOrderToast(BOOL filled, BOOL copiedImage, BOOL savedToAlbum, BOOL textFallbackOnly, BOOL testMode) {
+    if (testMode) {
+        if (filled && copiedImage) return @"测试预览（未写入）· 通知已填入输入框，单据图已复制";
+        if (copiedImage) return @"测试预览（未写入）· 单据图已复制";
+        if (filled) return @"测试预览（未写入）· 通知已填入输入框";
+        return @"测试预览（未写入）";
+    }
+    if (textFallbackOnly) {
+        return filled ? @"下单成功 · 通知已填入输入框，核对文字已复制" : @"下单成功 · 核对文字已复制";
+    }
+    if (filled && copiedImage && savedToAlbum) return @"下单成功 · 通知已填入输入框，单据图已复制并存相册";
+    if (filled && copiedImage) return @"下单成功 · 通知已填入输入框，单据图已复制";
+    if (copiedImage && savedToAlbum) return @"下单成功 · 单据图已复制并存相册";
+    if (copiedImage) return @"下单成功 · 单据图已复制";
+    if (filled) return @"下单成功 · 通知已填入输入框";
+    return @"下单成功";
+}
+
+static NSDictionary *WXDeliverOneStepOrderChannelsNow(NSString *lockedChatWxid,
+                                                      NSString *resolvedCustomer,
+                                                      NSDictionary *confirmedOrder,
+                                                      NSArray<NSData *> *pagePNGs,
+                                                      NSArray<UIImage *> *pageImages,
+                                                      BOOL textFallbackOnly,
+                                                      BOOL testMode) {
+    BOOL copiedImage = NO;
+    BOOL savedToAlbum = NO;
+    // 通道 2：剪贴板只放单据图片（极长单文字兜底时放核对文字），有权限时静默异步存相册
+    if (textFallbackOnly) {
+        NSString *fallbackText = [WXOrderEngine confirmationTextForOrder:confirmedOrder ?: @{}
+            customerName:confirmedOrder[@"customer_name"] ?: @"" params:[WXOrderStore parameters]];
+        if (fallbackText.length) UIPasteboard.generalPasteboard.string = fallbackText;
+    } else if (pagePNGs.count > 0) {
+        NSMutableArray<NSDictionary<NSString *, id> *> *pbItems = [NSMutableArray arrayWithCapacity:pagePNGs.count];
+        for (NSData *png in pagePNGs) {
+            if ([png isKindOfClass:NSData.class] && png.length > 0) [pbItems addObject:@{@"public.png": png}];
+        }
+        if (pbItems.count > 0) {
+            UIPasteboard.generalPasteboard.items = pbItems;
+            copiedImage = YES;
+        }
+        if (!testMode && pageImages.count > 0 && WXCanSilentlySaveToPhotos()) {
+            NSArray<UIImage *> *imagesToSave = [pageImages copy];
+            savedToAlbum = YES;
+            [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+                for (UIImage *img in imagesToSave) {
+                    if ([img isKindOfClass:UIImage.class]) {
+                        [PHAssetChangeRequest creationRequestForAssetFromImage:img];
+                    }
+                }
+            } completionHandler:^(BOOL success, NSError *error) {
+                if (!success && error) {
+                    NSLog(@"[WeChatPoints] silent photo album save skipped: %@", error.localizedDescription);
+                }
+            }];
+        }
+    }
+
+    // 通道 1：100% 原版纯文字短通知仅直填聊天输入框（绝不写剪贴板）
+    NSString *notice = WXRenderOneStepShortNotice(resolvedCustomer, confirmedOrder, testMode);
+    BOOL filled = WXFillOneStepChatInputOnly(lockedChatWxid, resolvedCustomer, notice);
+    NSString *toast = WXOneStepOrderToast(filled, copiedImage, savedToAlbum, textFallbackOnly, testMode);
+    return @{
+        @"notice": notice ?: @"",
+        @"filled": @(filled),
+        @"copiedImage": @(copiedImage),
+        @"savedToAlbum": @(savedToAlbum),
+        @"toast": toast ?: @"下单成功"
+    };
+}
+
+static void WXDeliverOneStepOrderChannels(NSString *lockedChatWxid,
+                                          NSString *resolvedCustomer,
+                                          NSDictionary *confirmedOrder,
+                                          NSArray<NSData *> *pagePNGs,
+                                          NSArray<UIImage *> *pageImages,
+                                          BOOL textFallbackOnly,
+                                          BOOL testMode,
+                                          NSUInteger inputRetries) {
+    NSDictionary *outcome = WXDeliverOneStepOrderChannelsNow(lockedChatWxid, resolvedCustomer, confirmedOrder,
+        pagePNGs, pageImages, textFallbackOnly, testMode);
+    NSString *notice = outcome[@"notice"];
+    BOOL filled = [outcome[@"filled"] boolValue];
+    BOOL copiedImage = [outcome[@"copiedImage"] boolValue];
+    BOOL savedToAlbum = [outcome[@"savedToAlbum"] boolValue];
+    NSString *toast = outcome[@"toast"];
+    if (notice.length && !filled && inputRetries > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.16 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            BOOL retryFilled = WXFillOneStepChatInputOnly(lockedChatWxid, resolvedCustomer, notice);
+            NSString *finalToast = WXOneStepOrderToast(retryFilled, copiedImage, savedToAlbum, textFallbackOnly, testMode);
+            [WXMemberUI showToast:finalToast];
+        });
+        return;
+    }
+    [WXMemberUI showToast:toast];
+}
+
 @interface WXChatQuickDrawerVC : UIViewController <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *rawWxid;
 @property (nonatomic, copy) NSString *lockedChatWxid;
 @property (nonatomic, assign) BOOL openedFromCustomerManagement;
-@property (nonatomic, copy) NSDictionary *pendingRevision;
 @property (nonatomic, copy) NSString *resolvedWxid;
 @property (nonatomic, copy) NSString *customerName;
 @property (nonatomic, weak) UIViewController *chatPresenter;
@@ -1529,9 +1666,24 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
 @property (nonatomic, strong) UITextField *noteField;
 @property (nonatomic, strong) UIButton *submitBtn;
 @property (nonatomic, assign) BOOL submitting;
++ (NSDictionary *)deliverOneStepOrderForSmoke:(NSDictionary *)order
+                                   lockedChat:(NSString *)chat
+                             resolvedCustomer:(NSString *)customer
+                                     pagePNGs:(NSArray<NSData *> *)pagePNGs
+                                   pageImages:(NSArray<UIImage *> *)pageImages
+                             textFallbackOnly:(BOOL)textFallbackOnly;
 @end
 
 @implementation WXChatQuickDrawerVC
+
++ (NSDictionary *)deliverOneStepOrderForSmoke:(NSDictionary *)order
+                                   lockedChat:(NSString *)chat
+                             resolvedCustomer:(NSString *)customer
+                                     pagePNGs:(NSArray<NSData *> *)pagePNGs
+                                   pageImages:(NSArray<UIImage *> *)pageImages
+                             textFallbackOnly:(BOOL)textFallbackOnly {
+    return WXDeliverOneStepOrderChannelsNow(chat, customer, order, pagePNGs, pageImages, textFallbackOnly, WXSettings.shared.testMode);
+}
 
 - (void)dealloc {
     if (_keyboardObserver) [NSNotificationCenter.defaultCenter removeObserver:_keyboardObserver];
@@ -1765,11 +1917,11 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
         b.titleLabel.minimumScaleFactor = 0.78;
         b.backgroundColor = [WXMemberUI translucentGlassCardBackground];
         b.layer.cornerCurve = kCACornerCurveContinuous;
-        b.layer.cornerRadius = 17.0;
+        b.layer.cornerRadius = 15.0;
         b.layer.borderWidth = 0.6;
         b.layer.borderColor = [WXMemberUI translucentGlassBorderColor].CGColor;
-        b.contentEdgeInsets = UIEdgeInsetsMake(8, 6, 8, 6);
-        [b.heightAnchor constraintGreaterThanOrEqualToConstant:36.0].active = YES;
+        b.contentEdgeInsets = UIEdgeInsetsMake(6, 5, 6, 5);
+        [b.heightAnchor constraintGreaterThanOrEqualToConstant:34.0].active = YES;
         [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
         return b;
     };
@@ -1777,7 +1929,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     UIButton *btnAddr    = makeGlassPillBtn(@"贴地址", @"doc.on.clipboard", @selector(quickPasteShippingAddress));
     UIButton *btnLink    = makeGlassPillBtn(@"专链", @"link", @selector(openMemberLink));
     UIButton *btnFollow  = makeGlassPillBtn(@"跟进", @"calendar.badge.clock", @selector(openFollowUp));
-    UIStackView *footerBtns = WXUIStack(@[btnProfile, btnAddr, btnLink, btnFollow], UILayoutConstraintAxisHorizontal, 7.0);
+    UIStackView *footerBtns = WXUIStack(@[btnProfile, btnAddr, btnLink, btnFollow], UILayoutConstraintAxisHorizontal, 6.0);
     footerBtns.distribution = UIStackViewDistributionFillEqually;
     self.quickFooter = footerBtns;
 
@@ -1790,13 +1942,20 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     __weak typeof(self) drawer = self;
     self.orderTab.lockedChatWxid = self.lockedChatWxid;
     self.orderTab.requiresLockedChat = !self.openedFromCustomerManagement;
-    if (self.pendingRevision) [self.orderTab resumePendingOrder:self.pendingRevision];
     self.orderTab.ordersChanged = ^{ [drawer refreshOrderMetrics]; };
-    self.orderTab.notice = ^(NSString *text) {
-        NSString *wxid = drawer.lockedChatWxid;
-        if (!wxid.length) return;
-        [drawer dismissViewControllerAnimated:NO completion:^{
-            WXFinishRecordNotice(wxid, nil, text, nil, @"订单到账通知", nil, 2);
+    self.orderTab.onOrderConfirmed = ^(NSDictionary *confirmedOrder,
+                                       NSArray<NSData *> *pagePNGs,
+                                       NSArray<UIImage *> *pageImages,
+                                       BOOL textFallbackOnly) {
+        WXChatQuickDrawerVC *strongDrawer = drawer;
+        if (!strongDrawer) return;
+        NSString *chatWxid = [strongDrawer.lockedChatWxid copy];
+        NSString *resolved = [strongDrawer.resolvedWxid copy];
+        BOOL testMode = WXSettings.shared.testMode;
+        [strongDrawer dismissViewControllerAnimated:NO completion:^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                WXDeliverOneStepOrderChannels(chatWxid, resolved, confirmedOrder, pagePNGs, pageImages, textFallbackOnly, testMode, 1);
+            });
         }];
     };
     self.recentReturns = WXUIAction(@"选择近期订单退货（推荐）", @"arrow.uturn.backward", NO);
@@ -1805,19 +1964,19 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     fixedHeader.accessibilityIdentifier = @"sales-drawer-fixed-header";
     fixedHeader.translatesAutoresizingMaskIntoConstraints = NO;
     self.fixedHeaderView = fixedHeader;
-    UIStackView *fixedFooter = WXUIStack(@[self.orderTab.footerView,self.submitBtn,footerBtns], UILayoutConstraintAxisVertical, 5);
+    UIStackView *fixedFooter = WXUIStack(@[self.orderTab.footerView,self.submitBtn,footerBtns], UILayoutConstraintAxisVertical, 4);
     fixedFooter.accessibilityIdentifier = @"sales-drawer-fixed-footer";
     fixedFooter.translatesAutoresizingMaskIntoConstraints = NO;
     self.fixedFooterView = fixedFooter;
     self.scrollView.accessibilityIdentifier = @"sales-drawer-form-scroll";
     [sheetContent addSubview:fixedHeader];
     [sheetContent addSubview:fixedFooter];
-    UIStackView *body = WXUIStack(@[self.orderTab,self.recentReturns,self.legacyForm], UILayoutConstraintAxisVertical, 8);
+    UIStackView *body = WXUIStack(@[self.orderTab,self.recentReturns,self.legacyForm], UILayoutConstraintAxisVertical, 6);
     body.translatesAutoresizingMaskIntoConstraints = NO;
     [self.scrollView addSubview:body];
     [sheetContent addSubview:self.scrollView];
 
-    NSLayoutConstraint *sheetHeight = [self.glassSheet.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.82];
+    NSLayoutConstraint *sheetHeight = [self.glassSheet.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:0.85];
     sheetHeight.priority = UILayoutPriorityDefaultHigh;
     self.sheetBottomConstraint = [self.glassSheet.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-4];
     self.keyboardObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillChangeFrameNotification
@@ -1847,32 +2006,32 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
         [dragHeaderZone.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor],
         [dragHeaderZone.topAnchor constraintEqualToAnchor:sheetContent.topAnchor],
 
-        [handle.topAnchor constraintEqualToAnchor:dragHeaderZone.topAnchor constant:8.0],
+        [handle.topAnchor constraintEqualToAnchor:dragHeaderZone.topAnchor constant:6.0],
         [handle.centerXAnchor constraintEqualToAnchor:dragHeaderZone.centerXAnchor],
         [handle.widthAnchor constraintEqualToConstant:38.0],
         [handle.heightAnchor constraintEqualToConstant:5.0],
 
         [header.leadingAnchor constraintEqualToAnchor:dragHeaderZone.leadingAnchor constant:14.0],
         [header.trailingAnchor constraintEqualToAnchor:dragHeaderZone.trailingAnchor constant:-10.0],
-        [header.topAnchor constraintEqualToAnchor:handle.bottomAnchor constant:8.0],
-        [header.bottomAnchor constraintEqualToAnchor:dragHeaderZone.bottomAnchor constant:-8.0],
+        [header.topAnchor constraintEqualToAnchor:handle.bottomAnchor constant:6.0],
+        [header.bottomAnchor constraintEqualToAnchor:dragHeaderZone.bottomAnchor constant:-6.0],
 
         [self.scrollView.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor],
         [self.scrollView.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor],
-        [fixedHeader.topAnchor constraintEqualToAnchor:dragHeaderZone.bottomAnchor constant:4],
+        [fixedHeader.topAnchor constraintEqualToAnchor:dragHeaderZone.bottomAnchor constant:2],
         [fixedHeader.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor constant:14],
         [fixedHeader.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor constant:-14],
         [fixedFooter.leadingAnchor constraintEqualToAnchor:sheetContent.leadingAnchor constant:14],
         [fixedFooter.trailingAnchor constraintEqualToAnchor:sheetContent.trailingAnchor constant:-14],
-        [fixedFooter.bottomAnchor constraintEqualToAnchor:sheetContent.bottomAnchor constant:-7],
-        [self.scrollView.topAnchor constraintEqualToAnchor:fixedHeader.bottomAnchor constant:4],
-        [self.scrollView.bottomAnchor constraintEqualToAnchor:fixedFooter.topAnchor constant:-4],
+        [fixedFooter.bottomAnchor constraintEqualToAnchor:sheetContent.bottomAnchor constant:-6],
+        [self.scrollView.topAnchor constraintEqualToAnchor:fixedHeader.bottomAnchor constant:3],
+        [self.scrollView.bottomAnchor constraintEqualToAnchor:fixedFooter.topAnchor constant:-3],
         minScrollHeight,
 
         [body.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor constant:14.0],
         [body.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor constant:-14.0],
         [body.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:2.0],
-        [body.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-16.0],
+        [body.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-6.0],
         [body.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-28.0],
     ]];
 
@@ -2074,7 +2233,7 @@ static NSDictionary<NSString *, NSString *> *WXParseClipboardShippingFields(NSSt
     self.legacyForm.hidden = idx == 0;
     self.submitBtn.hidden = idx == 0;
     self.recentReturns.hidden = idx != 1;
-    if (idx == 0) { [self.orderTab reloadPending]; [self.orderTab refreshFreight]; }
+    if (idx == 0) { [self.orderTab refreshFreight]; }
     self.valueField.text = @"";
     self.dateRow.hidden = (idx != 1);
     self.deductFreightBox.hidden = YES;
@@ -2433,7 +2592,6 @@ __attribute__((constructor)) static void WXInit(void) {
             } else {
                 drawer.openedFromCustomerManagement = YES;
             }
-            drawer.pendingRevision = [note.userInfo[@"pendingOrder"] isKindOfClass:NSDictionary.class] ? note.userInfo[@"pendingOrder"] : nil;
             drawer.resolvedWxid = resolved;
             drawer.customerName = name ?: @"客户";
             drawer.chatPresenter = top;

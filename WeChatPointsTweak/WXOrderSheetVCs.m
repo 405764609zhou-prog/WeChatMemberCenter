@@ -94,11 +94,7 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
 @property (nonatomic, copy) NSArray<NSDictionary *> *entries;
 @property (nonatomic) BOOL catalogMode;
 @property (nonatomic, copy) void (^selectProduct)(NSDictionary *);
-@property (nonatomic, copy) NSString *lockedChat;
-@property (nonatomic, copy) void (^revise)(NSDictionary *);
-- (void)showPendingActions:(NSDictionary *)order;
 - (void)showImportProducts;
-@property (nonatomic, copy) void (^notice)(NSString *);
 @property (nonatomic, copy) void (^changed)(void);
 @end
 
@@ -107,9 +103,11 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
 
 @interface WXOrderPreviewVC : WXOrderFormVC
 @property (nonatomic, copy) NSDictionary *order;
-@property (nonatomic, copy) NSDictionary *replacing;
-@property (nonatomic, copy) void (^saved)(void);
-@property (nonatomic) BOOL allowsSave;
+@property (nonatomic, copy) NSString *lockedChat;
+@property (nonatomic) BOOL requiresLockedChat;
+@property (nonatomic, copy) WXOrderConfirmedHandler onConfirmed;
+@property (nonatomic) BOOL allowsConfirm;
+@property (nonatomic) BOOL isSubmitting;
 @property (nonatomic, copy) NSDictionary *base;
 @property (nonatomic, copy) NSDictionary *design;
 @property (nonatomic, strong) UISwitch *hidePrices;
@@ -120,6 +118,7 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
 @property (nonatomic, strong) NSLayoutConstraint *aspect;
 @property (nonatomic, strong) NSData *png;
 @property (nonatomic, copy) NSArray<NSData *> *pagePNGs;
+@property (nonatomic, copy) NSArray<UIImage *> *pageImages;
 @property (nonatomic) BOOL textFallbackOnly;
 @property (nonatomic) NSUInteger renderGeneration;
 @end
@@ -269,11 +268,12 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
             [NSString stringWithFormat:@"%@米 · ",entry[@"height"]] : @"",
             [WXOrderEngine yuan:entry[@"price"]], [entry[@"disabled"] boolValue] ? @" · 已停用" : @""];
     } else {
-        NSDictionary *status = @{@"pending":@"待确认",@"confirmed":@"已成单",@"returned":@"已退货"};
+        NSDictionary *status = @{@"pending":@"历史待确认",@"confirmed":@"已成单",@"returned":@"已退货"};
         NSDictionary *first = [entry[@"items_json"] firstObject];
         cell.textLabel.text = first[@"product_name"];
         cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@米 · %@\n%@",
-            status[entry[@"status"]], entry[@"total_meterage"], [WXOrderEngine yuan:entry[@"payable_amount"]], entry[@"order_id"]];
+            status[entry[@"status"]] ?: @"已成单", entry[@"total_meterage"],
+            [WXOrderEngine yuan:entry[@"payable_amount"]], [WXOrderEngine displayOrderIDForOrder:entry]];
     }
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
@@ -287,8 +287,6 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
         [self dismissViewControllerAnimated:YES completion:^{ self.selectProduct(entry); }];
     } else if (self.catalogMode) {
         [self editProduct:entry];
-    } else if ([self.status isEqual:@"pending"]) {
-        [self showPendingActions:entry];
     } else if ([self.status isEqual:@"confirmed"]) {
         [self beginReturn:entry];
     } else {
@@ -296,22 +294,6 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
     }
 }
 
-- (void)showPendingActions:(NSDictionary *)order {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"待确认订单" message:order[@"order_id"]
-        preferredStyle:UIAlertControllerStyleAlert];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"确认成单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf confirm:order]; });
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"修改重出" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        WXOrderListVC *list = weakSelf;
-        if (!list) return;
-        void (^reviseBlock)(NSDictionary *) = list.revise;
-        [list dismissViewControllerAnimated:YES completion:^{ if (reviseBlock) reviseBlock(order); }];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
 - (void)showImportProducts {
     WXOrderFormVC *form = [WXOrderFormVC new];
     form.title = @"批量导入常用产品";
@@ -405,47 +387,6 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
     });
 }
 
-- (void)confirm:(NSDictionary *)order {
-    if (![WXOrderCoordinator customer:order[@"wxid"] matchesLockedChat:self.lockedChat]) {
-        [WXOrderSheetVCs showError:@"当前聊天与订单客户不匹配。" from:self];
-        return;
-    }
-    WXOrderFormVC *form = [WXOrderFormVC new];
-    form.title = @"确认成单";
-    [form loadViewIfNeeded];
-    [form.stack addArrangedSubview:WXOrderParagraph([WXOrderEngine confirmationTextForOrder:order
-        customerName:order[@"customer_name"] params:[WXOrderStore parameters]])];
-    UISwitch *acknowledge = [UISwitch new], *notify = [UISwitch new];
-    notify.on = WXSettings.shared.autoFillNotice;
-    [form.stack addArrangedSubview:WXOrderToggle(@"已看到客户回复确认", acknowledge)];
-    UITextField *reply = [WXMemberUI styledTextFieldWithPlaceholder:@"客户回复原话摘要（必填）"];
-    [reply.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [form.stack addArrangedSubview:reply];
-    [form.stack addArrangedSubview:WXOrderToggle(@"成单后自动填入到账通知到输入框", notify)];
-    __weak typeof(self) weakSelf = self;
-    __weak WXOrderFormVC *weakForm = form;
-    __block BOOL committed = NO;
-    [form.stack addArrangedSubview:WXOrderAction(@"确认成单", YES, ^{
-        if (committed) return;
-        WXOrderListVC *list = weakSelf;
-        NSString *active = list.lockedChat;
-        NSError *error = nil;
-        NSDictionary *result = [WXOrderCoordinator confirmOrder:order currentChat:active ?: @"" acknowledged:acknowledge.on
-            reply:reply.text error:&error];
-        if (!result) { [WXOrderSheetVCs showError:error.localizedDescription from:weakForm]; return; }
-        committed = YES;
-        [list dismissViewControllerAnimated:YES completion:^{
-            if (list.changed) list.changed();
-            if (notify.on && list.notice && list.lockedChat.length) {
-                NSString *notice = [NSString stringWithFormat:@"订单已确认，采购 %@ 米，本单计入 %@ 分。",
-                    result[@"total_meterage"], result[@"points_awarded"]];
-                list.notice(notice);
-            }
-        }];
-    })];
-    [self.navigationController pushViewController:form animated:YES];
-}
-
 - (void)beginReturn:(NSDictionary *)order {
     NSDictionary *preview = [WXOrderCoordinator returnPreview:order];
     if (!preview) { [WXOrderSheetVCs showError:@"无法核对订单或原运费抵扣，请刷新后再试。" from:self]; return; }
@@ -476,19 +417,11 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
 }
 
 - (void)showActions:(NSDictionary *)order {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"历史订单" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"历史订单" message:[WXOrderEngine displayOrderIDForOrder:order] preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"查看或补发确认单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         dispatch_async(dispatch_get_main_queue(), ^{ [WXOrderSheetVCs presentSlip:order from:weakSelf]; });
     }]];
-    if ([order[@"status"] isEqual:@"pending"]) {
-        [alert addAction:[UIAlertAction actionWithTitle:@"修改重出" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [NSNotificationCenter.defaultCenter postNotificationName:@"WXOpenQuickDrawerForWxidNotification" object:weakSelf
-                    userInfo:@{@"wxid":order[@"wxid"],@"pendingOrder":order}];
-            });
-        }]];
-    }
     if ([order[@"status"] isEqual:@"confirmed"]) {
         [alert addAction:[UIAlertAction actionWithTitle:@"已成单改单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf startEdit:order]; });
@@ -535,10 +468,18 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
     WXOrderPresent(host,preview);
 }
 
-+ (void)presentDraftPreview:(NSDictionary *)draft from:(UIViewController *)host replacing:(NSDictionary *)pending saved:(void (^)(void))saved {
-    WXOrderPreviewVC *preview = [WXOrderPreviewVC new];
-    preview.order = draft; preview.replacing = pending; preview.saved = saved; preview.allowsSave = YES;
-    WXOrderPresent(host,preview);
++ (void)presentDraftPreview:(NSDictionary *)preview
+                       from:(UIViewController *)host
+                 lockedChat:(NSString *)chat
+         requiresLockedChat:(BOOL)requiresLockedChat
+                  confirmed:(WXOrderConfirmedHandler)confirmed {
+    WXOrderPreviewVC *vc = [WXOrderPreviewVC new];
+    vc.order = preview;
+    vc.lockedChat = chat;
+    vc.requiresLockedChat = requiresLockedChat;
+    vc.onConfirmed = confirmed;
+    vc.allowsConfirm = YES;
+    WXOrderPresent(host, vc);
 }
 
 + (WXOrderListVC *)list:(NSString *)title customer:(NSString *)customer status:(NSString *)status {
@@ -547,13 +488,6 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
     list.customer = customer;
     list.status = status;
     return list;
-}
-+ (void)presentPendingForCustomer:(NSString *)customer from:(UIViewController *)host lockedChat:(NSString *)chat
-    notice:(void (^)(NSString *))notice changed:(void (^)(void))changed revise:(void (^)(NSDictionary *))revise {
-    WXOrderListVC *list = [self list:@"待确认订单" customer:customer status:@"pending"];
-    list.lockedChat = chat; list.notice = notice; list.changed = changed; list.revise = revise;
-    list.navigationItem.rightBarButtonItem = WXOrderCloseItem(list,@selector(close));
-    WXOrderPresent(host,list);
 }
 + (void)presentReturnsForCustomer:(NSString *)customer from:(UIViewController *)host changed:(void (^)(void))changed {
     WXOrderListVC *list = [self list:@"选择近期订单退货" customer:customer status:@"confirmed"];
@@ -617,13 +551,15 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
     self.extraPages = WXUIStack(@[], UILayoutConstraintAxisVertical, 10);
     self.extraPages.hidden = YES;
     [self.stack addArrangedSubview:self.extraPages];
-    self.primary = WXOrderAction(self.allowsSave ? @"确定生成（待确认）" : @"复制确认单图片",YES,^{ [weakSelf finish]; });
+    self.primary = WXOrderAction(self.allowsConfirm ? @"确认下单" : @"复制确认单图片",YES,^{ [weakSelf finish]; });
+    self.primary.accessibilityIdentifier = @"sales-order-confirm-submit";
     [self.stack addArrangedSubview:self.primary];
     [self.stack addArrangedSubview:WXOrderAction(@"复制核对文字",NO,^{
         WXOrderPreviewVC *page = weakSelf;
         NSDictionary *params = [page selectedParameters];
         UIPasteboard.generalPasteboard.string = [WXOrderEngine confirmationTextForOrder:page.order
             customerName:page.order[@"customer_name"] ?: @"" params:params];
+        [WXMemberUI showToast:@"已复制核对文字"];
     })];
     [self.stack addArrangedSubview:WXOrderAction(@"复制仓库细码清单",NO,^{
         WXOrderPreviewVC *page = weakSelf;
@@ -631,6 +567,7 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
         UIPasteboard.generalPasteboard.string = [WXOrderEngine warehouseChecklistForOrders:@[page.order]
             dayText:@"" shippedCount:0 customerNameMap:@{page.order[@"wxid"]:customer}
             params:[page selectedParameters] copiedAt:NSDate.date];
+        [WXMemberUI showToast:@"已复制仓库细码清单"];
     })];
     [self render];
 }
@@ -644,12 +581,13 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
     self.primary.enabled = NO;
     self.png = nil;
     self.pagePNGs = nil;
+    self.pageImages = nil;
     self.textFallbackOnly = NO;
     self.slip.hidden = YES;
     for (UIView *v in [self.extraPages.arrangedSubviews copy]) [v removeFromSuperview];
     self.extraPages.hidden = YES;
     self.aspect.active = NO;
-    [self.primary setTitle:(self.allowsSave ? @"确定生成（待确认）" : @"复制确认单图片") forState:UIControlStateNormal];
+    [self.primary setTitle:(self.allowsConfirm ? @"确认下单" : @"复制确认单图片") forState:UIControlStateNormal];
     self.renderStatus.text = [NSString stringWithFormat:@"%@ · 正在生成确认单…",self.design[@"name"]];
     __weak typeof(self) weakSelf = self;
     [WXSalesSlipRenderer renderAsyncForOrder:self.order customerName:self.order[@"customer_name"] ?: @""
@@ -658,11 +596,11 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
         if (!page || generation != page.renderGeneration) return;
         if (!result.image || !result.pngData) {
             page.textFallbackOnly = YES;
-            page.renderStatus.text = page.allowsSave ?
-                @"当前单据过长，已切换核对文字落单；点击下方按钮仍可生成待确认单并复制核对文字。" :
+            page.renderStatus.text = page.allowsConfirm ?
+                @"当前单据过长，已切换文字兜底；点击下方按钮仍可直接确认下单。" :
                 @"当前单据过长或无法完整生成；可复制核对文字。";
-            if (page.allowsSave) {
-                [page.primary setTitle:@"确定生成（待确认 · 复制文字）" forState:UIControlStateNormal];
+            if (page.allowsConfirm && !page.isSubmitting) {
+                [page.primary setTitle:@"确认下单（文字兜底）" forState:UIControlStateNormal];
                 page.primary.enabled = YES;
             }
             return;
@@ -690,35 +628,77 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
         }
         page.png = result.pngData;
         page.pagePNGs = result.pagePNGs ?: @[result.pngData];
-        page.primary.enabled = YES;
+        page.pageImages = result.pages.count ? result.pages : @[result.image];
+        if (!page.isSubmitting) page.primary.enabled = YES;
     }];
 }
 - (void)finish {
-    if (!self.primary.enabled || (!self.png && !self.textFallbackOnly)) return;
-    if (self.allowsSave) {
-        NSError *error = nil;
-        if (![WXOrderCoordinator savePendingPreview:self.order replacing:self.replacing error:&error]) {
-            [WXOrderSheetVCs showError:error.localizedDescription from:self]; return;
+    if (self.isSubmitting || !self.primary.enabled || (!self.png && !self.textFallbackOnly)) return;
+    if (!self.allowsConfirm) {
+        if (self.textFallbackOnly) {
+            UIPasteboard.generalPasteboard.string = [WXOrderEngine confirmationTextForOrder:self.order
+                customerName:self.order[@"customer_name"] ?: @"" params:[self selectedParameters]];
+            [WXMemberUI showToast:@"已复制核对文字"];
+        } else if (self.pagePNGs.count > 1) {
+            NSMutableArray<NSDictionary<NSString *, id> *> *pbItems = [NSMutableArray arrayWithCapacity:self.pagePNGs.count];
+            for (NSData *d in self.pagePNGs) [pbItems addObject:@{@"public.png": d}];
+            UIPasteboard.generalPasteboard.items = pbItems;
+            [WXMemberUI showToast:@"已复制确认单图片"];
+        } else {
+            [UIPasteboard.generalPasteboard setData:self.png forPasteboardType:@"public.png"];
+            [WXMemberUI showToast:@"已复制确认单图片"];
         }
-        self.primary.enabled = NO;
+        return;
     }
-    if (self.textFallbackOnly) {
-        UIPasteboard.generalPasteboard.string = [WXOrderEngine confirmationTextForOrder:self.order
-            customerName:self.order[@"customer_name"] ?: @"" params:[self selectedParameters]];
-    } else if (self.pagePNGs.count > 1) {
-        NSMutableArray<NSDictionary<NSString *, id> *> *pbItems = [NSMutableArray arrayWithCapacity:self.pagePNGs.count];
-        for (NSData *d in self.pagePNGs) [pbItems addObject:@{@"public.png": d}];
-        UIPasteboard.generalPasteboard.items = pbItems;
-    } else {
-        [UIPasteboard.generalPasteboard setData:self.png forPasteboardType:@"public.png"];
+    self.isSubmitting = YES;
+    self.primary.enabled = NO;
+    if (!WXSettings.shared.testMode) {
+        NSInteger payableCents = [WXOrderEngine centsFromDecimalString:self.order[@"payable_amount"] ?: @""];
+        NSDictionary *dup = [WXOrderCoordinator recentDuplicateOrderForCustomer:self.order[@"wxid"] ?: @""
+                                                                  totalMeterage:self.order[@"total_meterage"] ?: @""
+                                                                   payableCents:payableCents
+                                                                         within:60.0];
+        if (dup) {
+            NSString *msg = [NSString stringWithFormat:@"60 秒内已为该客户下过相同米数（%@米）与实付（%@）的订单（%@），是否继续重复下单？",
+                dup[@"total_meterage"], [WXOrderEngine yuan:dup[@"payable_amount"]],
+                [WXOrderEngine displayOrderIDForOrder:dup]];
+            UIAlertController *confirmDup = [UIAlertController alertControllerWithTitle:@"检测到疑似重复订单"
+                message:msg preferredStyle:UIAlertControllerStyleAlert];
+            __weak typeof(self) weakSelf = self;
+            [confirmDup addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+                WXOrderPreviewVC *page = weakSelf;
+                if (!page) return;
+                page.isSubmitting = NO;
+                page.primary.enabled = YES;
+            }]];
+            [confirmDup addAction:[UIAlertAction actionWithTitle:@"仍要下单" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf performConfirmedCommit]; });
+            }]];
+            [self presentViewController:confirmDup animated:YES completion:nil];
+            return;
+        }
     }
-    if (self.allowsSave) {
-        if (self.saved) self.saved();
-        [self dismissViewControllerAnimated:YES completion:nil];
+    [self performConfirmedCommit];
+}
+- (void)performConfirmedCommit {
+    NSError *error = nil;
+    NSDictionary *confirmed = [WXOrderCoordinator submitConfirmedOrderFromPreview:self.order
+                                                                      currentChat:self.lockedChat
+                                                               requiresLockedChat:self.requiresLockedChat
+                                                                            error:&error];
+    if (!confirmed) {
+        self.isSubmitting = NO;
+        self.primary.enabled = YES;
+        [WXOrderSheetVCs showError:error.localizedDescription from:self];
+        return;
     }
-    NSString *msg = self.textFallbackOnly ? @"已生成待确认单并复制核对文字" :
-        (self.allowsSave && !WXSettings.shared.testMode ? @"已生成待确认单并复制图片" : @"已复制确认单图片");
-    [WXMemberUI showToast:msg];
+    WXOrderConfirmedHandler handler = self.onConfirmed;
+    NSArray<NSData *> *pngs = self.pagePNGs ?: (self.png ? @[self.png] : @[]);
+    NSArray<UIImage *> *imgs = self.pageImages ?: @[];
+    BOOL fallback = self.textFallbackOnly;
+    [self dismissViewControllerAnimated:NO completion:^{
+        if (handler) handler(confirmed, pngs, imgs, fallback);
+    }];
 }
 @end
 

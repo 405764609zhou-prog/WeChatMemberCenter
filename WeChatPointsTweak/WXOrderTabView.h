@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "WXOrderSheetVCs.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -7,12 +8,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithHost:(UIViewController *)host customer:(NSString *)customer name:(NSString *)name isolatedDraft:(BOOL)isolated;
 @property (nonatomic, copy, nullable) NSString *lockedChatWxid;
 @property (nonatomic) BOOL requiresLockedChat;
-@property (nonatomic, copy, nullable) void (^notice)(NSString *text);
+@property (nonatomic, copy, nullable) WXOrderConfirmedHandler onOrderConfirmed;
 @property (nonatomic, copy, nullable) void (^ordersChanged)(void);
 @property (nonatomic, strong, readonly) UIView *footerView;
 - (void)editExistingOrder:(NSDictionary *)order;
-- (void)resumePendingOrder:(NSDictionary *)order;
-- (void)reloadPending;
 - (void)refreshFreight;
 - (void)revealFocusedField;
 @end

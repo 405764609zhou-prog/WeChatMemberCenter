@@ -35,6 +35,7 @@ static NSString * const kDockSide   = @"rep.ball.dockSide";   // 0 左 1 右
 static NSString * const kDockY      = @"rep.ball.dockY";
 static NSString * const kDockYRatio = @"rep.ball.dockYRatio";
 static CGFloat    const kBallSize   = 46.0;
+static CGFloat    const kKeyboardSafeMargin = 68.0; // 键盘弹出时与键盘顶边保持 68pt 安全距（避让微信发送键）
 
 // v2.0 灵动胶囊把手：贴边收起为细长圆角胶囊（14×44pt + 白色竖杠），自动收起延时 3 秒。
 // 注意：收起只改 center 与子视图透明度，不碰窗口/穿透/移除视图。
@@ -286,6 +287,10 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 @property (nonatomic, assign) CGPoint panTouchStart;  // v1.1.7 手指起点（真实位移，不受球贴边钳制）
 @property (nonatomic, assign) BOOL panFromCollapsed;  // v1.1.7 本次拖动是否从收起态开始（是则只唤回、不缩边）
 @property (nonatomic, assign) BOOL panFlung;          // v1.1.7 本次拖动已触发缩边，后续不再跟随/贴边
+@property (nonatomic, assign) BOOL keyboardVisible;   // 键盘避让状态
+@property (nonatomic, assign) CGFloat keyboardMinY;   // 键盘顶部在 rootView 中的 Y
+@property (nonatomic, assign) BOOL hasSavedPreKeyboardY;
+@property (nonatomic, assign) CGFloat preKeyboardCenterY;
 - (void)setup;
 - (void)refresh;
 - (void)reattach;
@@ -315,6 +320,10 @@ static UIWindowScene *WXRepFindWindowScene(void) {
                    name:UIApplicationDidBecomeActiveNotification object:nil];
         [nc addObserver:self selector:@selector(onDataChanged)
                    name:WXRepFollowChangedNotification object:nil];
+        [nc addObserver:self selector:@selector(onKeyboardWillChangeFrame:)
+                   name:UIKeyboardWillChangeFrameNotification object:nil];
+        [nc addObserver:self selector:@selector(onKeyboardWillHide:)
+                   name:UIKeyboardWillHideNotification object:nil];
     }
     return self;
 }
@@ -413,6 +422,9 @@ static UIWindowScene *WXRepFindWindowScene(void) {
         self.rootView = nil;
         self.started = NO;
         self.collapsed = NO;
+        self.keyboardVisible = NO;
+        self.keyboardMinY = 0;
+        self.hasSavedPreKeyboardY = NO;
         [self cancelCollapse];
         [WXRepContactName clearCache];
         [WXRepurchaseEngine invalidate];
@@ -442,6 +454,88 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     return CGPointMake(x, y);
 }
 
+- (CGFloat)clampedYForKeyboard:(CGFloat)desiredY {
+    CGRect bounds = (self.rootView && self.rootView.bounds.size.width >= 100 && self.rootView.bounds.size.height >= 100)
+                    ? self.rootView.bounds : [UIScreen mainScreen].bounds;
+    CGFloat minY = kBallSize / 2.0 + 24.0;
+    CGFloat maxY = bounds.size.height - kBallSize / 2.0 - 24.0;
+    if (self.keyboardVisible) {
+        CGFloat kbLimitCenterY = self.keyboardMinY - kKeyboardSafeMargin - kBallSize / 2.0;
+        if (kbLimitCenterY < maxY) {
+            maxY = MAX(minY, kbLimitCenterY);
+        }
+    }
+    return MIN(MAX(desiredY, minY), maxY);
+}
+
+- (void)applyBallCenterY:(CGFloat)targetY duration:(NSTimeInterval)duration options:(UIViewAnimationOptions)options {
+    if (!self.ball) return;
+    if (fabs(self.ball.center.y - targetY) <= 0.25) return;
+    CGPoint target = CGPointMake(self.ball.center.x, targetY);
+    if (duration <= 0.001 || UIAccessibilityIsReduceMotionEnabled()) {
+        self.ball.center = target;
+    } else {
+        [UIView animateWithDuration:duration delay:0 options:options animations:^{
+            self.ball.center = target;
+        } completion:nil];
+    }
+}
+
+- (void)restoreBallFromKeyboardWithDuration:(NSTimeInterval)duration options:(UIViewAnimationOptions)options {
+    self.keyboardVisible = NO;
+    self.keyboardMinY = 0;
+    if (!self.hasSavedPreKeyboardY || !self.ball || !self.rootView || self.dragging) {
+        self.hasSavedPreKeyboardY = NO;
+        return;
+    }
+    CGFloat restoreY = [self clampedYForKeyboard:self.preKeyboardCenterY];
+    self.hasSavedPreKeyboardY = NO;
+    [self applyBallCenterY:restoreY duration:duration options:options];
+}
+
+- (void)onKeyboardWillChangeFrame:(NSNotification *)note {
+    @try {
+        if (!self.started || !self.ball || !self.rootView || !self.window) return;
+        NSDictionary *info = note.userInfo;
+        CGRect screenEnd = [info[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+        CGRect endInRoot = [self.rootView convertRect:screenEnd fromCoordinateSpace:self.window.screen.coordinateSpace];
+        CGFloat rootH = CGRectGetHeight(self.rootView.bounds);
+        NSTimeInterval duration = [info[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+        UIViewAnimationOptions options = ([info[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16) |
+            UIViewAnimationOptionBeginFromCurrentState;
+        BOOL visible = (CGRectGetHeight(endInRoot) > 1.0 && CGRectGetMinY(endInRoot) < rootH - 1.0);
+        if (!visible) {
+            [self restoreBallFromKeyboardWithDuration:duration options:options];
+            return;
+        }
+        if (!self.keyboardVisible) {
+            self.preKeyboardCenterY = self.ball.center.y;
+            self.hasSavedPreKeyboardY = YES;
+        }
+        self.keyboardVisible = YES;
+        self.keyboardMinY = CGRectGetMinY(endInRoot);
+        if (self.dragging) return;
+        CGFloat baseY = self.hasSavedPreKeyboardY ? self.preKeyboardCenterY : self.ball.center.y;
+        CGFloat targetY = [self clampedYForKeyboard:baseY];
+        [self applyBallCenterY:targetY duration:duration options:options];
+    } @catch (NSException *e) {
+        NSLog(@"[Repurchase] keyboard frame exception: %@", e.reason);
+    }
+}
+
+- (void)onKeyboardWillHide:(NSNotification *)note {
+    @try {
+        if (!self.started || !self.ball || !self.rootView) return;
+        NSDictionary *info = note.userInfo;
+        NSTimeInterval duration = [info[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+        UIViewAnimationOptions options = ([info[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16) |
+            UIViewAnimationOptionBeginFromCurrentState;
+        [self restoreBallFromKeyboardWithDuration:duration options:options];
+    } @catch (NSException *e) {
+        NSLog(@"[Repurchase] keyboard hide exception: %@", e.reason);
+    }
+}
+
 - (void)reclampBallForCurrentBounds {
     if (self.dragging || !self.ball || !self.rootView) return;
     CGFloat w = self.rootView.bounds.size.width;
@@ -450,7 +544,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSInteger side = [ud objectForKey:kDockSide] ? [ud integerForKey:kDockSide]
                                                   : ((self.ball.center.x < w / 2.0) ? 0 : 1);
-    CGFloat y = MIN(MAX(self.ball.center.y, kBallSize / 2 + 24), h - kBallSize / 2 - 24);
+    CGFloat y = [self clampedYForKeyboard:self.ball.center.y];
     CGFloat x;
     if (self.collapsed) {
         x = (side == 0) ? (kCollapseReveal - kBallSize / 2.0)
@@ -580,6 +674,10 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     [ud setInteger:side forKey:kDockSide];
     [ud setDouble:y forKey:kDockY];
     if (h > 0) [ud setDouble:(y / h) forKey:kDockYRatio];
+    if (self.keyboardVisible) {
+        self.preKeyboardCenterY = y;
+        self.hasSavedPreKeyboardY = YES;
+    }
     // v1.1.4 贴边后重新开始「不用时缩边」计时
     [self scheduleCollapse];
 }
@@ -676,6 +774,7 @@ static UIWindowScene *WXRepFindWindowScene(void) {
     @try {
         self.collapsed = NO;
         CGPoint target = [self dockedCenter];
+        target.y = [self clampedYForKeyboard:target.y];
         [UIView animateWithDuration:(UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.26) delay:0 usingSpringWithDamping:0.80 initialSpringVelocity:0.3 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.ball.center = target;
             [self.ball applyVisualCollapsed:NO side:self.ball.collapsedSide];
@@ -1035,6 +1134,11 @@ static UIWindowScene *WXRepFindWindowScene(void) {
 + (void)dismissPanel { [[WXRepBallController shared] dismissPanel]; }
 
 + (void)reattach { [[WXRepBallController shared] reattach]; }
+
++ (CGRect)currentBallFrame {
+    WXRepBallController *c = [WXRepBallController shared];
+    return (c.started && c.ball) ? c.ball.frame : CGRectZero;
+}
 
 + (void)refreshNames {
     [WXRepContactName clearCache];

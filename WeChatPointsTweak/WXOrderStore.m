@@ -66,12 +66,14 @@ static BOOL WXOrderAmount(id value) {
     NSDictionary *orders = state[@"orders"], *catalog = state[@"catalog"], *audit = state[@"audit"];
     if (![orders isKindOfClass:NSDictionary.class] || ![catalog isKindOfClass:NSDictionary.class] ||
         ![audit isKindOfClass:NSDictionary.class] || orders.count != audit.count) return NO;
-    NSArray *orderKeys = @[@"order_id",@"wxid",@"status",@"revision",@"created_at",@"updated_at",@"items_json",
+    NSArray *orderKeys = @[@"order_id",@"display_order_id",@"order_uuid",@"wxid",@"status",@"revision",@"created_at",@"updated_at",@"items_json",
         @"total_pieces",@"total_meterage",@"goods_amount",@"shipping_subsidy",@"payable_amount",@"default_points",
         @"points_awarded",@"remark",@"reply",@"freight_operation",@"confirmed_date",@"customer_name",@"created_by"];
     for (NSString *key in orders) {
         NSDictionary *order = orders[key];
         if (!WXOrderText(key, 80) || !WXOrderKeys(order, orderKeys) || ![order[@"order_id"] isEqual:key] ||
+            (order[@"display_order_id"] && !WXOrderText(order[@"display_order_id"], 40)) ||
+            (order[@"order_uuid"] && !WXOrderText(order[@"order_uuid"], 80)) ||
             !WXOrderText(order[@"wxid"], 200) || ![order[@"wxid"] length] ||
             ![@[@"pending",@"confirmed",@"returned"] containsObject:order[@"status"] ?: @0] ||
             !WXOrderNumber(order[@"revision"], 1, NSIntegerMax) || !WXOrderNumber(order[@"created_at"], 1, NSIntegerMax) ||

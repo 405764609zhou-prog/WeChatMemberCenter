@@ -1,5 +1,7 @@
 #import "WXOrderEngine.h"
 #import "WXSalesOrderDraft.h"
+#import <math.h>
+#import <stdlib.h>
 
 
 NSString * const WXOrderErrorDomain = @"WXOrderErrorDomain";
@@ -69,10 +71,39 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
     return c.integerValue;
 }
 
++ (NSInteger)centsFromDouble:(double)amount {
+    if (!isfinite(amount)) return 0;
+    return (NSInteger)llround(amount * 100.0);
+}
+
 + (NSString *)decimalStringFromCents:(NSInteger)cents {
     BOOL neg = cents < 0;
     long long absCents = llabs((long long)cents);
     return [NSString stringWithFormat:@"%@%lld.%02lld", neg ? @"-" : @"", absCents / 100LL, absCents % 100LL];
+}
+
++ (NSString *)sanitizedDecimalInput:(NSString *)raw maxFractionDigits:(NSUInteger)maxFractionDigits {
+    if (![raw isKindOfClass:NSString.class] || !raw.length) return @"";
+    NSMutableString *out = [NSMutableString stringWithCapacity:raw.length];
+    BOOL seenDot = NO;
+    NSUInteger fracCount = 0;
+    for (NSUInteger i = 0; i < raw.length; i++) {
+        unichar ch = [raw characterAtIndex:i];
+        if (ch >= 0xFF10 && ch <= 0xFF19) ch = (unichar)('0' + (ch - 0xFF10));
+        else if (ch == 0xFF0E || ch == 0x3002) ch = '.';
+        if (ch >= '0' && ch <= '9') {
+            if (seenDot) {
+                if (fracCount >= maxFractionDigits) continue;
+                fracCount++;
+            }
+            [out appendFormat:@"%C", ch];
+        } else if (ch == '.' && !seenDot && maxFractionDigits > 0) {
+            seenDot = YES;
+            if (!out.length) [out appendString:@"0"];
+            [out appendString:@"."];
+        }
+    }
+    return [out copy];
 }
 
 + (NSString *)yuan:(NSString *)amount {
@@ -108,9 +139,16 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
 
 + (WXOrderParsedYardage *)parseYardageInput:(NSString *)rawInput {
     if (![rawInput isKindOfClass:[NSString class]] || rawInput.length > 320) return nil;
-    NSString *normalized = [rawInput stringByReplacingOccurrencesOfString:@"＋" withString:@"+"];
-    normalized = [normalized stringByReplacingOccurrencesOfString:@"，" withString:@","];
-    normalized = [normalized stringByReplacingOccurrencesOfString:@"、" withString:@","];
+    NSMutableString *normalized = [NSMutableString stringWithCapacity:rawInput.length];
+    for (NSUInteger i = 0; i < rawInput.length; i++) {
+        unichar ch = [rawInput characterAtIndex:i];
+        if (ch >= 0xFF10 && ch <= 0xFF19) ch = (unichar)('0' + (ch - 0xFF10));
+        else if (ch == 0xFF0B) ch = '+';       // 全角＋
+        else if (ch == 0xFF0C || ch == 0x3001) ch = ','; // 全角，、顿号、
+        else if (ch == 0xFF0E) ch = '.';       // 全角．
+        else if (ch == 0x3000) ch = ' ';       // 全角空格
+        [normalized appendFormat:@"%C", ch];
+    }
     NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"+, \t\n\r"];
     NSArray<NSString *> *parts = [normalized componentsSeparatedByCharactersInSet:seps];
 
@@ -204,14 +242,15 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
                                             userInfo:@{NSLocalizedDescriptionKey: @"单笔总米数不能超过 100,000 米。"}];
         return nil;
     }
-    NSDecimalNumber *subsidy = [self decimalFromString:shippingSubsidy];
-    if ([subsidy compare:[NSDecimalNumber zero]] == NSOrderedAscending) subsidy = [NSDecimalNumber zero];
-    NSDecimalNumber *payable = [goodsAmount decimalNumberBySubtracting:subsidy withBehavior:WXOrderRounding2DP()];
-    if ([payable compare:[NSDecimalNumber zero]] == NSOrderedAscending) {
+    NSInteger goodsCents = [self centsFromDecimalString:[self format2DP:goodsAmount]];
+    NSInteger subsidyCents = [self centsFromDecimalString:shippingSubsidy];
+    if (subsidyCents < 0) subsidyCents = 0;
+    if (subsidyCents > goodsCents) {
         if (error) *error = [NSError errorWithDomain:WXOrderErrorDomain code:WXOrderErrorInvalidInput
             userInfo:@{NSLocalizedDescriptionKey:@"运费抵扣不能超过货款。"}];
         return nil;
     }
+    NSInteger payableCents = goodsCents - subsidyCents;
 
     NSString *totalMeterStr = [self format2DP:totalMeter];
     NSInteger defaultPoints = [self floorIntegerFromDecimalString:totalMeterStr]; // 1米=1积分，向下取整
@@ -219,9 +258,9 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
     return @{
         @"total_pieces": @(totalPieces),
         @"total_meterage": totalMeterStr,
-        @"goods_amount": [self format2DP:goodsAmount],
-        @"shipping_subsidy": [self format2DP:subsidy],
-        @"payable_amount": [self format2DP:payable],
+        @"goods_amount": [self decimalStringFromCents:goodsCents],
+        @"shipping_subsidy": [self decimalStringFromCents:subsidyCents],
+        @"payable_amount": [self decimalStringFromCents:payableCents],
         @"default_points": @(defaultPoints)
     };
 }
@@ -246,6 +285,22 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
     f.dateFormat = @"yyyyMMdd_HHmmss";
     NSString *uuid = NSUUID.UUID.UUIDString;
     return [NSString stringWithFormat:@"ORD_%@_%@", [f stringFromDate:(date ?: [NSDate date])], uuid];
+}
+
++ (NSString *)generateDisplayOrderIDAt:(NSDate *)date {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    f.dateFormat = @"yyMMdd-HHmm";
+    uint32_t suffix = arc4random_uniform(10000);
+    return [NSString stringWithFormat:@"DD%@-%04u", [f stringFromDate:(date ?: [NSDate date])], suffix];
+}
+
++ (NSString *)displayOrderIDForOrder:(NSDictionary *)order {
+    NSString *display = [order[@"display_order_id"] isKindOfClass:NSString.class] ? order[@"display_order_id"] : @"";
+    if (display.length) return display;
+    NSString *oid = [order[@"order_id"] isKindOfClass:NSString.class] ? order[@"order_id"] : @"";
+    return oid;
 }
 
 + (NSString *)rmbUppercaseFromDecimalString:(NSString *)amountStr {
@@ -304,7 +359,7 @@ static NSDecimalNumberHandler *WXOrderFloor0DP(void) {
     BOOL showSubsidy = params[@"show_shipping_subsidy"] ? [params[@"show_shipping_subsidy"] boolValue] : YES;
     BOOL showPoints  = params[@"show_points"] ? [params[@"show_points"] boolValue] : YES;
 
-    NSMutableString *txt = [NSMutableString stringWithFormat:@"【销货确认单】%@\n", order[@"order_id"] ?: @""];
+    NSMutableString *txt = [NSMutableString stringWithFormat:@"【销货确认单】%@\n", [self displayOrderIDForOrder:order]];
     [txt appendFormat:@"客户：%@\n", customerName ?: @""];
     [txt appendString:@"--------------------\n"];
     NSDictionary *visible = params[@"layout_template"][@"visibleFields"];

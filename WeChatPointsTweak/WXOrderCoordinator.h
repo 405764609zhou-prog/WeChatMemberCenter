@@ -7,9 +7,14 @@ NS_ASSUME_NONNULL_BEGIN
     items:(NSArray<NSDictionary *> *)items freight:(NSString *)freight points:(nullable NSNumber *)points
     remark:(NSString *)remark previewOnly:(BOOL)previewOnly error:(NSError **)error;
 + (BOOL)customer:(NSString *)customer matchesLockedChat:(NSString *)chat;
-+ (nullable NSDictionary *)savePendingPreview:(NSDictionary *)preview replacing:(nullable NSDictionary *)original error:(NSError **)error;
-+ (nullable NSDictionary *)confirmOrder:(NSDictionary *)order currentChat:(NSString *)currentChat
-    acknowledged:(BOOL)acknowledged reply:(NSString *)reply error:(NSError **)error;
++ (nullable NSDictionary *)recentDuplicateOrderForCustomer:(NSString *)customer
+                                             totalMeterage:(NSString *)totalMeterage
+                                              payableCents:(NSInteger)payableCents
+                                                    within:(NSTimeInterval)seconds;
++ (nullable NSDictionary *)submitConfirmedOrderFromPreview:(NSDictionary *)preview
+                                               currentChat:(nullable NSString *)currentChat
+                                        requiresLockedChat:(BOOL)requiresLockedChat
+                                                     error:(NSError **)error;
 + (nullable NSDictionary *)returnPreview:(NSDictionary *)order;
 + (BOOL)returnOrder:(NSDictionary *)order reason:(NSString *)reason
     acceptedPreview:(NSDictionary *)preview error:(NSError **)error;

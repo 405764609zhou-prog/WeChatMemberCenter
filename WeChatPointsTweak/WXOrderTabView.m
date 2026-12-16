@@ -16,11 +16,23 @@ static NSString *WXOrderDecimal(NSString *value) { return [WXOrderEngine decimal
 static void WXOrderAttachYuanLeftView(UITextField *field) {
     UILabel *prefix = [UILabel new];
     prefix.text = @" ¥ ";
-    prefix.font = field.font ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    prefix.font = field.font ?: [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     prefix.textColor = UIColor.labelColor;
     [prefix sizeToFit];
     field.leftView = prefix;
     field.leftViewMode = UITextFieldViewModeAlways;
+}
+
+static NSString *WXOrderNormalizeDecimalTyping(NSString *raw) {
+    if (!raw.length) return @"";
+    NSMutableString *out = [NSMutableString stringWithCapacity:raw.length];
+    for (NSUInteger i = 0; i < raw.length; i++) {
+        unichar ch = [raw characterAtIndex:i];
+        if (ch >= 0xFF10 && ch <= 0xFF19) ch = (unichar)('0' + (ch - 0xFF10));
+        else if (ch == 0xFF0E || ch == 0x3002) ch = '.';
+        [out appendFormat:@"%C", ch];
+    }
+    return out;
 }
 
 @interface WXOrderTabView () <UITextFieldDelegate>
@@ -35,11 +47,9 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
 @property (nonatomic, weak) UITextField *focusedField;
 @property (nonatomic, strong) UILabel *pieceBadge;
 @property (nonatomic, strong) UILabel *summary;
-@property (nonatomic, strong) UILabel *payable;
 @property (nonatomic, strong) UILabel *freightBalance;
 @property (nonatomic, strong) UILabel *warningText;
 @property (nonatomic, strong) UIButton *warningDebit;
-@property (nonatomic, strong) UIButton *pending;
 @property (nonatomic, strong) UIButton *submit;
 @property (nonatomic, strong) UIView *footerView;
 @property (nonatomic, strong) UIView *freightCard;
@@ -74,22 +84,22 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     [self build];
     [self loadFreightState];
     [self populateFields];
-    [self reloadPending];
     return self;
 }
 
-- (UIButton *)button:(NSString *)title solid:(BOOL)solid target:(SEL)action {
+- (UIButton *)button:(NSString *)title solid:(BOOL)solid minHeight:(CGFloat)minHeight target:(SEL)action {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:solid ? UIColor.whiteColor : WXOrderGreen() forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    b.titleLabel.adjustsFontForContentSizeCategory = YES;
-    b.titleLabel.adjustsFontSizeToFitWidth = YES;
-    b.titleLabel.minimumScaleFactor = 0.78;
+    b.titleLabel.font = WXUIFont(solid ? 13.5 : 13.0, UIFontWeightSemibold);
+    b.titleLabel.numberOfLines = 1;
+    b.titleLabel.adjustsFontSizeToFitWidth = NO;
     b.backgroundColor = solid ? WXOrderGreen() : UIColor.clearColor;
-    b.layer.cornerRadius = 10;
-    NSLayoutConstraint *touch = [b.heightAnchor constraintGreaterThanOrEqualToConstant:44];
-    touch.priority = 999; touch.active = YES;
+    b.layer.cornerRadius = 9.0;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    NSLayoutConstraint *touch = [b.heightAnchor constraintGreaterThanOrEqualToConstant:minHeight];
+    touch.priority = 999;
+    touch.active = YES;
     if (action) [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
@@ -98,7 +108,7 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     UITextField *f = [UITextField new];
     f.accessibilityIdentifier = [@"sales-order-" stringByAppendingString:identifier];
     f.accessibilityLabel = placeholder;
-    f.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    f.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     f.adjustsFontForContentSizeCategory = YES;
     f.adjustsFontSizeToFitWidth = NO;
     f.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
@@ -118,15 +128,25 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     return f;
 }
 
-- (UIView *)inputBox:(NSString *)title controls:(NSArray<UIView *> *)controls {
-    UIStackView *line = WXUIStack(controls, UILayoutConstraintAxisHorizontal, 8);
+- (UIView *)singleLineBox:(NSArray<UIView *> *)controls height:(CGFloat)height {
+    UIStackView *line = WXUIStack(controls, UILayoutConstraintAxisHorizontal, 6.0);
     line.alignment = UIStackViewAlignmentCenter;
-    UILabel *caption = WXUILabel(title, UIFontTextStyleCaption2, UIColor.secondaryLabelColor);
-    caption.numberOfLines = 0;
-    UIStackView *content = title.length ? WXUIStack(@[caption,line], UILayoutConstraintAxisVertical, 1) : line;
-    UIView *box = WXUICardWithContent(content, WXUISecondarySurface(), 10);
-    box.layer.cornerRadius = 10;
-    [box.heightAnchor constraintGreaterThanOrEqualToConstant:54].active = YES;
+    line.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *box = [UIView new];
+    box.backgroundColor = WXUISecondarySurface();
+    box.layer.cornerRadius = 10.0;
+    box.layer.cornerCurve = kCACornerCurveContinuous;
+    box.layer.borderWidth = 0.5;
+    box.layer.borderColor = WXUISeparator().CGColor;
+    box.clipsToBounds = YES;
+    [box addSubview:line];
+    [NSLayoutConstraint activateConstraints:@[
+        [line.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:10.0],
+        [line.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-10.0],
+        [line.topAnchor constraintEqualToAnchor:box.topAnchor constant:3.0],
+        [line.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-3.0],
+        [box.heightAnchor constraintGreaterThanOrEqualToConstant:height],
+    ]];
     return box;
 }
 
@@ -146,61 +166,118 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
 
 - (UIView *)fabricCard {
     self.inputs = @{
-        @"product":[self field:@"product" placeholder:@"搜索或输入品名" keyboard:UIKeyboardTypeDefault],
-        @"height":[self field:@"height" placeholder:@"如 2.8 米" keyboard:UIKeyboardTypeDecimalPad],
-        @"color":[self field:@"spec" placeholder:@"如 03# 米白" keyboard:UIKeyboardTypeDefault],
-        @"meters":[self field:@"meters" placeholder:@"如 38 + 42.5" keyboard:UIKeyboardTypeNumbersAndPunctuation],
-        @"price":[self field:@"price" placeholder:@"0.00" keyboard:UIKeyboardTypeDecimalPad]
+        @"product":[self field:@"product" placeholder:@"品名（搜索或输入）" keyboard:UIKeyboardTypeDefault],
+        @"height":[self field:@"height" placeholder:@"高度（如 2.8）" keyboard:UIKeyboardTypeDecimalPad],
+        @"color":[self field:@"spec" placeholder:@"色号（如 03#米白）" keyboard:UIKeyboardTypeDefault],
+        @"meters":[self field:@"meters" placeholder:@"米数（如 38+42.5）" keyboard:UIKeyboardTypeNumbersAndPunctuation],
+        @"price":[self field:@"price" placeholder:@"单价" keyboard:UIKeyboardTypeDecimalPad]
     };
-    UIImageView *search = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
+
+    // Row 1: 品名单行输入框 + 右侧原生绿色胶囊「常用产品库」
+    UIImageView *search = [[UIImageView alloc] initWithImage:WXUISymbol(@"magnifyingglass", 13.5, UIImageSymbolWeightMedium)];
     search.tintColor = UIColor.secondaryLabelColor;
-    [search.widthAnchor constraintEqualToConstant:16].active = YES;
-    self.suggestions = WXUIStack(@[], UILayoutConstraintAxisVertical, 1);
+    search.contentMode = UIViewContentModeScaleAspectFit;
+    [search.widthAnchor constraintEqualToConstant:15.0].active = YES;
+    [search setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [search setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIView *productBox = [self singleLineBox:@[search, self.inputs[@"product"]] height:38.0];
+    [productBox setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [productBox setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIButton *catalog = [UIButton buttonWithType:UIButtonTypeSystem];
+    catalog.accessibilityIdentifier = @"sales-order-catalog";
+    catalog.accessibilityLabel = @"常用产品库";
+    [catalog setTitle:@"常用产品库 ▾" forState:UIControlStateNormal];
+    [catalog setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    catalog.titleLabel.font = WXUIFont(13.0, UIFontWeightSemibold);
+    catalog.titleLabel.numberOfLines = 1;
+    catalog.titleLabel.adjustsFontSizeToFitWidth = NO;
+    catalog.backgroundColor = WXOrderGreen();
+    catalog.layer.cornerRadius = 10.0;
+    catalog.layer.cornerCurve = kCACornerCurveContinuous;
+    catalog.clipsToBounds = YES;
+    catalog.contentEdgeInsets = UIEdgeInsetsMake(0, 10, 0, 10);
+    [catalog.heightAnchor constraintEqualToConstant:38.0].active = YES;
+    [catalog setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [catalog setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [catalog addTarget:self action:@selector(showCatalog) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *row1 = WXUIStack(@[productBox, catalog], UILayoutConstraintAxisHorizontal, 6.0);
+    row1.alignment = UIStackViewAlignmentFill;
+
+    self.suggestions = WXUIStack(@[], UILayoutConstraintAxisVertical, 1.0);
     self.suggestions.hidden = YES;
-    self.pieceBadge = WXUILabel(@"", UIFontTextStyleCaption2, UIColor.secondaryLabelColor);
+
+    // Row 2: 高度（如 2.8） + 色号（如 03#米白）
+    UIStackView *row2 = WXUIStack(@[
+        [self singleLineBox:@[self.inputs[@"height"]] height:36.0],
+        [self singleLineBox:@[self.inputs[@"color"]] height:36.0]
+    ], UILayoutConstraintAxisHorizontal, 6.0);
+    row2.distribution = UIStackViewDistributionFillEqually;
+
+    // Row 3: 米数（带右侧互斥角标） + 单价
+    self.pieceBadge = WXUILabel(@"", UIFontTextStyleCaption2, WXOrderGreen());
+    self.pieceBadge.font = WXUIFont(11.5, UIFontWeightSemibold);
     self.pieceBadge.accessibilityIdentifier = @"sales-order-piece-badge";
     self.pieceBadge.backgroundColor = WXUIAccentSurface();
+    self.pieceBadge.layer.cornerRadius = 6.0;
+    self.pieceBadge.clipsToBounds = YES;
+    self.pieceBadge.textAlignment = NSTextAlignmentCenter;
+    self.pieceBadge.hidden = YES;
     [self.pieceBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [self.pieceBadge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIView *name = [self inputBox:@"品名" controls:@[search,self.inputs[@"product"]]];
-    UIStackView *spec = WXUIStack(@[[self inputBox:@"高度（门幅）" controls:@[self.inputs[@"height"]]],
-        [self inputBox:@"色号" controls:@[self.inputs[@"color"]]]], UILayoutConstraintAxisHorizontal, 8);
-    spec.distribution = UIStackViewDistributionFillEqually;
-    UIView *meters = [self inputBox:@"码单细码（匹段米数）" controls:@[self.inputs[@"meters"],self.pieceBadge]];
-    UIView *price = [self inputBox:@"单价 / 米" controls:@[WXUILabel(@"¥",UIFontTextStyleBody,UIColor.labelColor),self.inputs[@"price"]]];
-    UIStackView *numbers = WXUIStack(@[meters,price], UILayoutConstraintAxisHorizontal, 8);
-    [price.widthAnchor constraintEqualToAnchor:meters.widthAnchor multiplier:0.50].active = YES;
-    UIButton *catalog = [self button:@"常用产品库 ⌄" solid:YES target:@selector(showCatalog)];
-    [catalog.widthAnchor constraintGreaterThanOrEqualToConstant:112].active = YES;
-    UIStackView *head = WXUIStack(@[WXUILabel(@"▤ 面料录入",UIFontTextStyleHeadline,UIColor.labelColor),catalog],
-        UILayoutConstraintAxisHorizontal, 8);
-    head.alignment = UIStackViewAlignmentCenter;
-    UIButton *add = [self button:@"+ 新增商品" solid:YES target:@selector(addProduct)];
-    add.accessibilityIdentifier = @"sales-order-add";
-    [add.widthAnchor constraintGreaterThanOrEqualToConstant:82].active = YES;
-    NSMutableArray *chips = [NSMutableArray arrayWithObject:WXUILabel(@"快捷高度",UIFontTextStyleCaption2,UIColor.secondaryLabelColor)];
-    for (NSString *value in @[@"2.8",@"3.2",@"3.4",@"3.6"]) {
-        UIButton *chip = [self button:value solid:NO target:@selector(useHeight:)];
+
+    UIView *metersBox = [self singleLineBox:@[self.inputs[@"meters"], self.pieceBadge] height:36.0];
+    UILabel *yen = WXUILabel(@"¥", UIFontTextStyleSubheadline, UIColor.secondaryLabelColor);
+    [yen setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [yen setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIView *priceBox = [self singleLineBox:@[yen, self.inputs[@"price"]] height:36.0];
+
+    UIStackView *row3 = WXUIStack(@[metersBox, priceBox], UILayoutConstraintAxisHorizontal, 6.0);
+    NSLayoutConstraint *priceRatio = [priceBox.widthAnchor constraintEqualToAnchor:metersBox.widthAnchor multiplier:0.48];
+    priceRatio.priority = 999;
+    priceRatio.active = YES;
+    [priceBox.widthAnchor constraintGreaterThanOrEqualToConstant:104.0].active = YES;
+
+    // Row 4: 2.8 / 3.2 / 3.4 / 3.6 快捷胶囊 + 唯一绿色「+ 新增」按钮
+    NSMutableArray<UIView *> *chips = [NSMutableArray array];
+    for (NSString *value in @[@"2.8", @"3.2", @"3.4", @"3.6"]) {
+        UIButton *chip = [self button:value solid:NO minHeight:32.0 target:@selector(useHeight:)];
         chip.backgroundColor = WXUISecondarySurface();
+        chip.layer.cornerRadius = 8.0;
+        chip.layer.borderWidth = 0.5;
+        chip.layer.borderColor = WXUISeparator().CGColor;
         [chips addObject:chip];
     }
-    [chips addObject:add];
-    UIStackView *quick = WXUIStack(chips, UILayoutConstraintAxisHorizontal, 5);
-    quick.alignment = UIStackViewAlignmentCenter;
-    return WXUICardWithContent(WXUIStack(@[head,name,self.suggestions,spec,numbers,quick],
-        UILayoutConstraintAxisVertical, 6), nil, 9);
+    UIStackView *chipRow = WXUIStack(chips, UILayoutConstraintAxisHorizontal, 5.0);
+    chipRow.distribution = UIStackViewDistributionFillEqually;
+
+    UIButton *add = [self button:@"+ 新增" solid:YES minHeight:34.0 target:@selector(addProduct)];
+    add.accessibilityIdentifier = @"sales-order-add";
+    add.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+    [add.widthAnchor constraintGreaterThanOrEqualToConstant:76.0].active = YES;
+    [add setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [add setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIStackView *row4 = WXUIStack(@[chipRow, add], UILayoutConstraintAxisHorizontal, 6.0);
+    row4.alignment = UIStackViewAlignmentCenter;
+
+    return WXUICardWithContent(WXUIStack(@[row1, self.suggestions, row2, row3, row4],
+        UILayoutConstraintAxisVertical, 6.0), nil, 8.0);
 }
 
 - (void)build {
     UIView *fabric = [self fabricCard];
     self.remark = [self field:@"remark" placeholder:@"备注（选填，如：顺丰到付）" keyboard:UIKeyboardTypeDefault];
     self.freight = [self field:@"freight" placeholder:@"0.00" keyboard:UIKeyboardTypeDecimalPad];
-    self.pending = [self button:@"" solid:NO target:@selector(showPending)];
-    self.pending.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    self.pending.backgroundColor = WXUIAccentSurface();
-    self.groupTitle = [self button:@"" solid:NO target:@selector(toggleGroups)];
+
+    // 已添商品折叠卡（多品时展示，单品隐藏）
+    self.groupTitle = [self button:@"" solid:NO minHeight:32.0 target:@selector(toggleGroups)];
     self.groupTitle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    self.fold = [self button:@"收起 ⌃" solid:NO target:@selector(toggleGroups)];
+    self.fold = [self button:@"收起 ⌃" solid:NO minHeight:32.0 target:@selector(toggleGroups)];
+    [self.fold setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.fold setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     self.groupRows = WXUIStack(@[], UILayoutConstraintAxisVertical, 0);
     self.groupScroll = [UIScrollView new];
     self.groupScroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -214,54 +291,106 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
         [self.groupRows.topAnchor constraintEqualToAnchor:self.groupScroll.contentLayoutGuide.topAnchor],
         [self.groupRows.bottomAnchor constraintEqualToAnchor:self.groupScroll.contentLayoutGuide.bottomAnchor],
         [self.groupRows.widthAnchor constraintEqualToAnchor:self.groupScroll.frameLayoutGuide.widthAnchor]]];
-    UIStackView *groupHead = WXUIStack(@[self.groupTitle,self.fold], UILayoutConstraintAxisHorizontal, 8);
-    self.groupCard = [self collapsible:WXUICardWithContent(WXUIStack(@[groupHead,self.groupScroll], UILayoutConstraintAxisVertical, 1), nil, 9)];
+    UIStackView *groupHead = WXUIStack(@[self.groupTitle, self.fold], UILayoutConstraintAxisHorizontal, 6.0);
+    self.groupCard = [self collapsible:WXUICardWithContent(WXUIStack(@[groupHead, self.groupScroll], UILayoutConstraintAxisVertical, 2.0), nil, 8.0)];
     self.groupCard.accessibilityIdentifier = @"sales-order-added-products";
 
-    self.freightBalance = WXUILabel(@"", UIFontTextStyleCaption1, WXOrderGreen());
-    UIButton *all = [self button:@"全额抵扣" solid:NO target:@selector(fillFreight)];
-    all.accessibilityIdentifier = @"sales-order-freight-fill";
-    [all setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIView *freightInput = [self inputBox:@"" controls:@[WXUILabel(@"¥",UIFontTextStyleBody,UIColor.labelColor),self.freight,all]];
-    self.freightCard = [self collapsible:WXUICardWithContent(WXUIStack(@[
-        WXUIStack(@[WXUILabel(@"运费补贴抵扣",UIFontTextStyleSubheadline,UIColor.labelColor),self.freightBalance],
-          UILayoutConstraintAxisHorizontal, 8),freightInput], UILayoutConstraintAxisVertical, 3), nil, 9)];
-    self.warningText = WXUILabel(@"", UIFontTextStyleFootnote, UIColor.labelColor);
-    self.warningText.numberOfLines = 0;
-    self.warningText.accessibilityIdentifier = @"sales-order-freight-warning";
-    self.warningDebit = [self button:@"人工扣除" solid:NO target:@selector(openManualDebit)];
-    UIButton *copy = [self button:@"复制催单提醒" solid:NO target:@selector(copyReminder)];
-    self.warningCard = [self collapsible:WXUICardWithContent(WXUIStack(@[self.warningText,
-        WXUIStack(@[copy,self.warningDebit],UILayoutConstraintAxisHorizontal,10)],UILayoutConstraintAxisVertical,0),
-        [UIColor.systemOrangeColor colorWithAlphaComponent:0.12],9)];
+    // Row 5: 单行紧凑备注框
+    UIView *remarkBox = [self singleLineBox:@[self.remark] height:36.0];
 
-    UIStackView *body = WXUIStack(@[self.pending,self.groupCard,fabric,[self inputBox:@"" controls:@[self.remark]],
-        self.warningCard,self.freightCard], UILayoutConstraintAxisVertical, 8);
+    // Row 6a: 条件预警条（余额 > 0 且处于 25/30/55/60/85/90 天节点才显示）
+    self.warningText = WXUILabel(@"", UIFontTextStyleCaption1, UIColor.labelColor);
+    self.warningText.font = WXUIFont(12.0, UIFontWeightMedium);
+    self.warningText.numberOfLines = 1;
+    self.warningText.adjustsFontSizeToFitWidth = YES;
+    self.warningText.minimumScaleFactor = 0.72;
+    self.warningText.accessibilityIdentifier = @"sales-order-freight-warning";
+    [self.warningText setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [self.warningText setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIButton *copy = [self button:@"复制" solid:NO minHeight:24.0 target:@selector(copyReminder)];
+    copy.titleLabel.font = WXUIFont(11.5, UIFontWeightSemibold);
+    copy.contentEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 6);
+    [copy setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [copy setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    self.warningDebit = [self button:@"扣除" solid:NO minHeight:24.0 target:@selector(openManualDebit)];
+    [self.warningDebit setTitleColor:WXUIDangerColor() forState:UIControlStateNormal];
+    self.warningDebit.titleLabel.font = WXUIFont(11.5, UIFontWeightSemibold);
+    self.warningDebit.contentEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 6);
+    [self.warningDebit setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.warningDebit setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIStackView *warnLine = WXUIStack(@[self.warningText, copy, self.warningDebit], UILayoutConstraintAxisHorizontal, 6.0);
+    warnLine.alignment = UIStackViewAlignmentCenter;
+    UIView *warnBox = WXUICardWithContent(warnLine, [UIColor.systemOrangeColor colorWithAlphaComponent:0.12], 6.0);
+    warnBox.layer.cornerRadius = 9.0;
+    [warnBox.heightAnchor constraintGreaterThanOrEqualToConstant:32.0].active = YES;
+    self.warningCard = [self collapsible:warnBox];
+
+    // Row 6b: 条件单行运费抵扣条（余额 > 0 才显示）
+    self.freightBalance = WXUILabel(@"", UIFontTextStyleCaption1, WXOrderGreen());
+    self.freightBalance.font = WXUIFont(12.0, UIFontWeightSemibold);
+    [self.freightBalance setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.freightBalance setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UILabel *fYen = WXUILabel(@"¥", UIFontTextStyleSubheadline, UIColor.secondaryLabelColor);
+    [fYen setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [fYen setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIButton *all = [self button:@"全抵" solid:NO minHeight:26.0 target:@selector(fillFreight)];
+    all.accessibilityIdentifier = @"sales-order-freight-fill";
+    all.titleLabel.font = WXUIFont(12.0, UIFontWeightSemibold);
+    all.backgroundColor = WXUIAccentSurface();
+    all.layer.cornerRadius = 7.0;
+    all.contentEdgeInsets = UIEdgeInsetsMake(0, 8, 0, 8);
+    [all setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [all setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIView *freightInput = [self singleLineBox:@[self.freightBalance, fYen, self.freight, all] height:36.0];
+    self.freightCard = [self collapsible:freightInput];
+
+    UIStackView *body = WXUIStack(@[self.groupCard, fabric, remarkBox, self.warningCard, self.freightCard],
+        UILayoutConstraintAxisVertical, 6.0);
     body.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:body];
     NSLayoutConstraint *bottom = [body.bottomAnchor constraintEqualToAnchor:self.bottomAnchor];
     bottom.priority = 999;
     self.clipsToBounds = YES;
     [NSLayoutConstraint activateConstraints:@[
-        [body.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],[body.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-        [body.topAnchor constraintEqualToAnchor:self.topAnchor],bottom]];
-    self.summary = WXUILabel(@"",UIFontTextStyleFootnote,UIColor.labelColor);
+        [body.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [body.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [body.topAnchor constraintEqualToAnchor:self.topAnchor],
+        bottom
+    ]];
+
+    // 底部紧凑固定汇总栏（单行汇总 + 改价/改分 ✎ + 44pt 绿色「订单预览」）
+    self.summary = WXUILabel(@"", UIFontTextStyleFootnote, UIColor.labelColor);
+    self.summary.font = WXUIFont(13.5, UIFontWeightSemibold);
+    self.summary.numberOfLines = 1;
     self.summary.adjustsFontSizeToFitWidth = YES;
-    self.summary.minimumScaleFactor = 0.75;
+    self.summary.minimumScaleFactor = 0.72;
     self.summary.accessibilityIdentifier = @"sales-order-summary";
-    self.payable = WXUILabel(@"",UIFontTextStyleHeadline,UIColor.labelColor);
-    UIButton *override = [self button:@"改价 / 改分 ✎" solid:NO target:@selector(showOverride)];
+    [self.summary setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [self.summary setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIButton *override = [self button:@"改价/改分 ✎" solid:NO minHeight:28.0 target:@selector(showOverride)];
+    override.titleLabel.font = WXUIFont(12.5, UIFontWeightSemibold);
+    [override setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [override setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *total = WXUIStack(@[self.payable,override], UILayoutConstraintAxisHorizontal, 8);
-    total.alignment = UIStackViewAlignmentCenter;
-    NSLayoutConstraint *compact = [override.heightAnchor constraintEqualToConstant:44];
-    compact.priority = 998; compact.active = YES;
-    self.submit = [self button:@"预览销货确认单（订单预览）" solid:YES target:@selector(save)];
+
+    UIStackView *summaryRow = WXUIStack(@[self.summary, override], UILayoutConstraintAxisHorizontal, 6.0);
+    summaryRow.alignment = UIStackViewAlignmentCenter;
+
+    self.submit = [self button:@"订单预览" solid:YES minHeight:44.0 target:@selector(save)];
     self.submit.accessibilityIdentifier = @"sales-order-submit";
-    self.submit.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-    self.footerView = WXUIStack(@[self.summary,total,self.submit], UILayoutConstraintAxisVertical, 2);
+    self.submit.titleLabel.font = WXUIFont(16.0, UIFontWeightSemibold);
+    self.submit.layer.cornerRadius = 11.0;
+
+    self.footerView = WXUIStack(@[summaryRow, self.submit], UILayoutConstraintAxisVertical, 4.0);
     self.footerView.accessibilityIdentifier = @"sales-order-fixed-footer";
 }
+
 - (void)populateFields {
     for (NSString *name in self.inputs) self.inputs[name].text = self.draft.fields[name] ?: @"";
     self.remark.text = self.draft.remark;
@@ -269,6 +398,7 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     [self reloadGroups];
     [self updateTotals];
 }
+
 - (void)captureFields {
     NSMutableDictionary *values = [NSMutableDictionary dictionary];
     for (NSString *name in self.inputs) values[name] = self.inputs[name].text ?: @"";
@@ -276,17 +406,20 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     self.draft.remark = self.remark.text ?: @"";
     self.draft.freight = self.freight.text ?: @"";
 }
+
 - (NSInteger)freightLimitForItems:(NSArray<NSDictionary *> *)items {
     NSDictionary *summary = [WXOrderEngine summarizeItems:items ?: @[] shippingSubsidy:@"" error:nil];
     return MIN(self.availableCents, [WXOrderEngine centsFromDecimalString:summary[@"goods_amount"] ?: @""]);
 }
+
 - (NSInteger)freightLimit {
     return [self freightLimitForItems:[self.draft evaluatedDraft][@"items"]];
 }
+
 - (void)updateTotals {
     WXOrderParsedYardage *meters = [WXOrderEngine parseYardageInput:self.inputs[@"meters"].text ?: @""];
     self.pieceBadge.hidden = meters == nil;
-    self.pieceBadge.text = meters ? [NSString stringWithFormat:@"%ld匹 · %@米",(long)meters.pieceCount,WXOrderDecimal(meters.totalMeterage)] : @"";
+    self.pieceBadge.text = meters ? [NSString stringWithFormat:@" %ld匹 · %@米 ", (long)meters.pieceCount, WXOrderDecimal(meters.totalMeterage)] : @"";
     NSDictionary *eval = [self.draft evaluatedDraft];
     NSArray<NSDictionary *> *effectiveItems = eval[@"items"];
     BOOL activeValid = [eval[@"activeValid"] boolValue];
@@ -305,28 +438,55 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     NSDictionary *summary = [WXOrderEngine summarizeItems:effectiveItems ?: @[]
         shippingSubsidy:displayFreight error:nil];
     NSNumber *points = [summary[@"default_points"] integerValue] ? (self.draft.points ?: summary[@"default_points"]) : @0;
-    NSString *goods = [WXOrderEngine yuan:summary[@"goods_amount"]];
-    self.summary.text = [WXOrderEngine centsFromDecimalString:summary[@"shipping_subsidy"] ?: @""] > 0 ?
-        [NSString stringWithFormat:@"货款 %@ · 运费抵扣 −%@ · 赠 %@分",goods,[WXOrderEngine yuan:summary[@"shipping_subsidy"]],points] :
-        [NSString stringWithFormat:@"货款 %@ · 赠 %@分",goods,points];
-    self.payable.text = [@"实付 " stringByAppendingString:[WXOrderEngine yuan:summary[@"payable_amount"]]];
+    NSString *payableYuan = [WXOrderEngine yuan:summary[@"payable_amount"]];
+    NSInteger subsidyCents = [WXOrderEngine centsFromDecimalString:summary[@"shipping_subsidy"] ?: @""];
+    if (subsidyCents > 0) {
+        self.summary.text = [NSString stringWithFormat:@"实付 %@（抵扣%@）· 送 %@分",
+            payableYuan, [WXOrderEngine yuan:summary[@"shipping_subsidy"]], points];
+    } else {
+        self.summary.text = [NSString stringWithFormat:@"实付 %@ · 送 %@分", payableYuan, points];
+    }
 }
+
+- (BOOL)isDecimalField:(UITextField *)field {
+    return field == self.inputs[@"price"] || field == self.inputs[@"height"] || field == self.freight;
+}
+
+- (BOOL)textField:(UITextField *)field shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
+    if (!string.length || field.markedTextRange || ![self isDecimalField:field]) return YES;
+    NSString *normalized = WXOrderNormalizeDecimalTyping(string);
+    NSString *current = field.text ?: @"";
+    if (range.location > current.length || NSMaxRange(range) > current.length) return YES;
+    NSString *candidate = [current stringByReplacingCharactersInRange:range withString:normalized];
+    if (!candidate.length) return YES;
+    return [candidate rangeOfString:@"^[0-9]{0,7}(\\.[0-9]{0,2})?$" options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
 - (void)fieldChanged:(UITextField *)field {
-    [self captureFields]; [self updateTotals];
+    if (!field.markedTextRange && [self isDecimalField:field]) {
+        NSString *sanitized = [WXOrderEngine sanitizedDecimalInput:field.text maxFractionDigits:2];
+        if (![sanitized isEqualToString:field.text ?: @""]) field.text = sanitized;
+    }
+    [self captureFields];
+    [self updateTotals];
     if (field == self.inputs[@"product"]) [self reloadSuggestions];
     [self revealFocusedField];
 }
+
 - (void)doneTyping { [self endEditing:YES]; }
 - (BOOL)textFieldShouldReturn:(UITextField *)field { [field resignFirstResponder]; return YES; }
+
 - (void)textFieldDidBeginEditing:(UITextField *)field {
     self.focusedField = field;
     if (field == self.inputs[@"product"]) [self reloadSuggestions];
     [self revealFocusedField];
 }
+
 - (void)textFieldDidEndEditing:(UITextField *)field {
     if (self.focusedField == field) self.focusedField = nil;
     if (field == self.inputs[@"product"]) self.suggestions.hidden = YES;
 }
+
 - (void)revealFocusedField {
     UITextField *field = self.focusedField;
     if (!field.isFirstResponder) return;
@@ -335,7 +495,7 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     UIScrollView *scroll = (UIScrollView *)ancestor;
     if (!scroll.window) return;
     [scroll layoutIfNeeded];
-    [scroll scrollRectToVisible:CGRectInset([field convertRect:field.bounds toView:scroll],0,-16) animated:NO];
+    [scroll scrollRectToVisible:CGRectInset([field convertRect:field.bounds toView:scroll], 0, -16) animated:NO];
 }
 
 - (void)reloadSuggestions {
@@ -346,34 +506,40 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     if (!query.length && last) [results addObject:@{@"name":last[@"product_name"],@"height":last[@"height"] ?: @"",
         @"price":last[@"unit_price"],@"continue":@YES}];
     if (query.length) [results addObjectsFromArray:[WXOrderStore variantsMatching:query]];
-    self.matches = [results subarrayWithRange:NSMakeRange(0,MIN(5,results.count))];
+    self.matches = [results subarrayWithRange:NSMakeRange(0, MIN(5, results.count))];
     [self.matches enumerateObjectsUsingBlock:^(NSDictionary *product, NSUInteger index, BOOL *stop) {
         UIButton *match = [self button:[NSString stringWithFormat:@"%@%@ · %@ · %@",
-            product[@"continue"] ? @"续录同款：":@"",product[@"name"],product[@"height"],
-            [WXOrderEngine yuan:product[@"price"]]] solid:NO target:@selector(selectMatch:)];
+            product[@"continue"] ? @"续录同款：" : @"", product[@"name"], product[@"height"],
+            [WXOrderEngine yuan:product[@"price"]]] solid:NO minHeight:34.0 target:@selector(selectMatch:)];
         match.tag = index;
         match.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         [self.suggestions addArrangedSubview:match];
     }];
     self.suggestions.hidden = !self.matches.count || self.focusedField != self.inputs[@"product"];
 }
+
 - (void)selectMatch:(UIButton *)sender { if (sender.tag < self.matches.count) [self choose:self.matches[sender.tag]]; }
+
 - (void)choose:(NSDictionary *)product {
     self.inputs[@"product"].text = product[@"name"];
     self.inputs[@"height"].text = product[@"height"] ?: @"";
     self.inputs[@"price"].text = product[@"price"];
     self.suggestions.hidden = YES;
     [self.inputs[@"color"] becomeFirstResponder];
-    [self captureFields]; [self updateTotals];
+    [self captureFields];
+    [self updateTotals];
 }
+
 - (void)showCatalog {
     [self endEditing:YES];
     __weak typeof(self) weakSelf = self;
     [WXOrderSheetVCs presentProductPickerFrom:self.host selected:^(NSDictionary *product) { [weakSelf choose:product]; }];
 }
+
 - (void)useHeight:(UIButton *)sender {
     self.inputs[@"height"].text = sender.currentTitle;
-    [self captureFields]; [self updateTotals];
+    [self captureFields];
+    [self updateTotals];
 }
 
 - (void)reloadGroups {
@@ -381,49 +547,55 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     NSArray *groups = [WXSalesOrderDraft groupsForItems:self.draft.savedItems];
     self.groupCard.hidden = groups.count == 0;
     self.groupScroll.hidden = self.collapsed;
-    self.groupsHeight.constant = self.collapsed ? 0 : 68 * MIN(3,groups.count);
+    self.groupsHeight.constant = self.collapsed ? 0 : 62 * MIN(3, groups.count);
     NSDictionary *sum = [WXOrderEngine summarizeItems:self.draft.savedItems shippingSubsidy:@"" error:nil];
-    [self.groupTitle setTitle:[NSString stringWithFormat:@"已添商品（%lu组 · 共%@米）",(unsigned long)groups.count,
+    [self.groupTitle setTitle:[NSString stringWithFormat:@"已添商品（%lu组 · 共%@米）", (unsigned long)groups.count,
         WXOrderDecimal(sum[@"total_meterage"] ?: @"0")] forState:UIControlStateNormal];
     [self.fold setTitle:self.collapsed ? @"展开 ⌄" : @"收起 ⌃" forState:UIControlStateNormal];
-    [groups enumerateObjectsUsingBlock:^(NSDictionary *group,NSUInteger index,BOOL *stop) {
-        NSString *title = [NSString stringWithFormat:@"%@%@",group[@"product_name"],
-            [group[@"height"] length] ? [NSString stringWithFormat:@" · %@米",group[@"height"]] : @""];
+    [groups enumerateObjectsUsingBlock:^(NSDictionary *group, NSUInteger index, BOOL *stop) {
+        NSString *title = [NSString stringWithFormat:@"%@%@", group[@"product_name"],
+            [group[@"height"] length] ? [NSString stringWithFormat:@" · %@米", group[@"height"]] : @""];
         UILabel *left = WXUILabel(title, UIFontTextStyleSubheadline, UIColor.labelColor);
         left.numberOfLines = 1;
         UILabel *unit = WXUILabel([[WXOrderEngine yuan:group[@"unit_price"]] stringByAppendingString:@"/米"],
-            UIFontTextStyleCaption2,UIColor.labelColor);
+            UIFontTextStyleCaption2, UIColor.labelColor);
         unit.backgroundColor = WXUISecondarySurface();
         unit.layer.cornerRadius = 5;
         unit.clipsToBounds = YES;
         [unit setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
-        UILabel *amount = WXUILabel([NSString stringWithFormat:@"%@米 · %@",WXOrderDecimal(group[@"quantity"]),
-            [WXOrderEngine yuan:group[@"subtotal"]]],UIFontTextStyleSubheadline,UIColor.labelColor);
+        UILabel *amount = WXUILabel([NSString stringWithFormat:@"%@米 · %@", WXOrderDecimal(group[@"quantity"]),
+            [WXOrderEngine yuan:group[@"subtotal"]]], UIFontTextStyleSubheadline, UIColor.labelColor);
         [amount setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        UILabel *colors = WXUILabel([group[@"details"] componentsJoinedByString:@" · "],UIFontTextStyleCaption1,UIColor.secondaryLabelColor);
-        UIButton *edit = [self button:@"编辑 ›" solid:NO target:@selector(editGroup:)];
+        UILabel *colors = WXUILabel([group[@"details"] componentsJoinedByString:@" · "], UIFontTextStyleCaption1, UIColor.secondaryLabelColor);
+        UIButton *edit = [self button:@"编辑 ›" solid:NO minHeight:28.0 target:@selector(editGroup:)];
         edit.tag = index;
-        [edit.widthAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
-        UIStackView *groupFirst = WXUIStack(@[left,unit,amount],UILayoutConstraintAxisHorizontal,6);
+        [edit.widthAnchor constraintGreaterThanOrEqualToConstant:46].active = YES;
+        UIStackView *groupFirst = WXUIStack(@[left, unit, amount], UILayoutConstraintAxisHorizontal, 6);
         groupFirst.alignment = UIStackViewAlignmentCenter;
         UIStackView *row = WXUIStack(@[groupFirst,
-            WXUIStack(@[colors,edit],UILayoutConstraintAxisHorizontal,6)],UILayoutConstraintAxisVertical,0);
+            WXUIStack(@[colors, edit], UILayoutConstraintAxisHorizontal, 6)], UILayoutConstraintAxisVertical, 0);
         [self.groupRows addArrangedSubview:row];
     }];
 }
+
 - (void)toggleGroups { self.collapsed = !self.collapsed; [self reloadGroups]; }
+
 - (void)addProduct {
     [self captureFields];
     NSError *error = nil;
     NSDictionary *line = [self.draft inputLine:&error];
     NSArray *items = line ? [self.draft.savedItems arrayByAddingObject:line] : nil;
     if (!items || ![WXOrderEngine summarizeItems:items shippingSubsidy:@"" error:&error]) {
-        [WXOrderSheetVCs showError:error.localizedDescription from:self.host]; return;
+        [WXOrderSheetVCs showError:error.localizedDescription from:self.host];
+        return;
     }
-    self.draft.savedItems = items; self.draft.fields = @{}; self.collapsed = NO;
+    self.draft.savedItems = items;
+    self.draft.fields = @{};
+    self.collapsed = NO;
     [self populateFields];
     [self.inputs[@"product"] becomeFirstResponder];
 }
+
 - (void)editGroup:(UIButton *)sender {
     [self endEditing:YES];
     NSArray *groups = [WXSalesOrderDraft groupsForItems:self.draft.savedItems];
@@ -433,7 +605,7 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
         preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
     for (NSDictionary *line in group[@"items"]) {
-        NSString *label = [NSString stringWithFormat:@"%@ · %@米",line[@"color"] ?: line[@"spec"] ?: @"未填色号",line[@"quantity"]];
+        NSString *label = [NSString stringWithFormat:@"%@ · %@米", line[@"color"] ?: line[@"spec"] ?: @"未填色号", line[@"quantity"]];
         [alert addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf editLine:line]; });
         }]];
@@ -441,6 +613,7 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
     [self.host presentViewController:alert animated:YES completion:nil];
 }
+
 - (void)editLine:(NSDictionary *)line {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑色号明细" message:line[@"product_name"]
         preferredStyle:UIAlertControllerStyleAlert];
@@ -493,7 +666,8 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     self.availableCents = self.confirmedEdit ? NSIntegerMax : [account[@"balance"] integerValue];
     self.freightLoaded = YES;
     NSInteger displayCents = [account[@"balance"] integerValue];
-    self.freightBalance.text = [@"可用余额 " stringByAppendingString:[WXOrderEngine yuan:[WXOrderEngine decimalStringFromCents:displayCents]]];
+    self.freightBalance.text = [NSString stringWithFormat:@"运费抵扣(可用%@)",
+        [WXOrderEngine yuan:[WXOrderEngine decimalStringFromCents:displayCents]]];
     self.freightCard.hidden = displayCents <= 0 && !self.confirmedEdit;
     NSDate *latest = nil;
     for (NSDictionary *order in [WXOrderStore ordersForCustomer:self.customer status:@"confirmed"]) {
@@ -507,9 +681,9 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     NSInteger remaining = [self.warning[@"remaining"] integerValue];
     self.warningDebit.hidden = remaining > 0 || [self.warning[@"cents"] integerValue] <= 0;
     if (self.warning) {
-        NSString *when = remaining > 0 ? [NSString stringWithFormat:@"%ld天后建议扣减",(long)remaining] : @"已到节点，建议人工扣减";
-        self.warningText.text = [NSString stringWithFormat:@"运费补贴预警：已 %@ 天未拿货 · %@ %@%%（%@）",
-            self.warning[@"days"],when,self.warning[@"rate"],
+        NSString *when = remaining > 0 ? [NSString stringWithFormat:@"%ld天后扣", (long)remaining] : @"建议扣";
+        self.warningText.text = [NSString stringWithFormat:@"已 %@ 天未拿货 · %@%@%%(%@)",
+            self.warning[@"days"], when, self.warning[@"rate"],
             [WXOrderEngine yuan:[WXOrderEngine decimalStringFromCents:[self.warning[@"cents"] integerValue]]]];
     }
 }
@@ -518,27 +692,30 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     [self loadFreightState];
     [self updateTotals];
 }
+
 - (void)fillFreight {
     self.freight.text = [WXOrderEngine decimalStringFromCents:[self freightLimit]];
     [self fieldChanged:self.freight];
 }
+
 - (void)copyReminder {
-    UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"您好，距离上次拿货或补贴发放已有 %@ 天。近期如有补货计划，欢迎联系，我们可以帮您核对库存与运费补贴。",self.warning[@"days"]];
+    UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"您好，距离上次拿货或补贴发放已有 %@ 天。近期如有补货计划，欢迎联系，我们可以帮您核对库存与运费补贴。", self.warning[@"days"]];
     [WXMemberUI showToast:@"催单提醒已复制"];
 }
+
 - (void)openManualDebit {
     if (WXSettings.shared.testMode || !self.warning || [self.warning[@"remaining"] integerValue] > 0) return;
     WXFreightFormVC *form = [WXFreightFormVC new];
     form.title = @"人工扣除运费补贴"; form.scopeText = self.customerName;
     form.balanceText = self.freightBalance.text; form.actionTitle = @"确认扣除";
     form.initialAmount = [WXOrderEngine decimalStringFromCents:[self.warning[@"cents"] integerValue]];
-    form.initialNote = [NSString stringWithFormat:@"已 %@ 天未拿货，运费补贴人工调整",self.warning[@"days"]];
+    form.initialNote = [NSString stringWithFormat:@"已 %@ 天未拿货，运费补贴人工调整", self.warning[@"days"]];
     __weak typeof(self) weakSelf = self;
     form.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithPrimaryAction:
         [UIAction actionWithTitle:@"取消" image:nil identifier:nil handler:^(UIAction *action) {
             [weakSelf.host dismissViewControllerAnimated:YES completion:nil];
         }]];
-    form.submit = ^(WXFreightFormVC *page,NSInteger cents,NSString *note) {
+    form.submit = ^(WXFreightFormVC *page, NSInteger cents, NSString *note) {
         WXOrderTabView *tab = weakSelf;
         if (!tab || WXSettings.shared.testMode) return;
         NSDictionary *result = [WXFreightStore.shared apply:@"debit" cents:cents customer:tab.customer expiresAt:nil
@@ -550,18 +727,6 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     [self.host presentViewController:[[UINavigationController alloc] initWithRootViewController:form] animated:YES completion:nil];
 }
 
-- (void)reloadPending {
-    NSUInteger count = self.lockedChatWxid.length && !self.confirmedEdit ?
-        [WXOrderStore ordersForCustomer:self.customer status:@"pending"].count : 0;
-    self.pending.hidden = !count;
-    [self.pending setTitle:[NSString stringWithFormat:@"● 有 %lu 笔待确认订单 · 去确认 ›",(unsigned long)count] forState:UIControlStateNormal];
-}
-- (void)showPending {
-    __weak typeof(self) weakSelf = self;
-    [WXOrderSheetVCs presentPendingForCustomer:self.customer from:self.host lockedChat:self.lockedChatWxid
-        notice:self.notice changed:^{ [weakSelf reloadPending]; [weakSelf refreshFreight]; if (weakSelf.ordersChanged) weakSelf.ordersChanged(); }
-        revise:^(NSDictionary *order) { [weakSelf resumePendingOrder:order]; }];
-}
 - (void)showOverride {
     [self endEditing:YES];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"改价 / 改分"
@@ -601,19 +766,16 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     }]];
     [self.host presentViewController:alert animated:YES completion:nil];
 }
+
 - (void)loadOrder:(NSDictionary *)order {
     self.draft.fields = @{};
     self.draft.savedItems = order[@"items_json"];
     self.draft.remark = order[@"remark"];
     self.draft.freight = order[@"shipping_subsidy"];
     self.draft.points = [order[@"points_awarded"] isEqual:order[@"default_points"]] ? nil : order[@"points_awarded"];
-    [self populateFields]; [self reloadPending];
+    [self populateFields];
 }
-- (void)resumePendingOrder:(NSDictionary *)order {
-    if (![WXOrderCoordinator customer:self.customer matchesLockedChat:order[@"wxid"]]) return;
-    self.draft.pendingOrder = order;
-    [self loadOrder:order];
-}
+
 - (void)editExistingOrder:(NSDictionary *)order {
     self.confirmedEdit = order;
     self.requiresLockedChat = NO;
@@ -626,11 +788,16 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     [self.submit setTitle:@"保存改单" forState:UIControlStateNormal];
     [self captureFields]; [self refreshFreight];
 }
+
 - (void)save {
-    [self endEditing:YES]; [self captureFields];
+    [self endEditing:YES];
+    [self captureFields];
     NSError *error = nil;
     NSArray *items = [self.draft effectiveDraftItems:&error];
-    if (!items.count) { [WXOrderSheetVCs showError:error.localizedDescription ?: @"请录入至少一项商品。" from:self.host]; return; }
+    if (!items.count) {
+        [WXOrderSheetVCs showError:error.localizedDescription ?: @"请录入至少一项商品。" from:self.host];
+        return;
+    }
     if (self.confirmedEdit) {
         [WXAppLock.shared verifyOrderAction:^(BOOL authorized) {
             if (!authorized) return;
@@ -644,23 +811,35 @@ static void WXOrderAttachYuanLeftView(UITextField *field) {
     }
     if ((self.requiresLockedChat || self.lockedChatWxid.length) &&
         ![WXOrderCoordinator customer:self.customer matchesLockedChat:self.lockedChatWxid]) {
-        [WXOrderSheetVCs showError:@"当前聊天与订单客户不匹配。" from:self.host]; return;
+        [WXOrderSheetVCs showError:@"当前聊天与订单客户不匹配。" from:self.host];
+        return;
     }
     [self refreshFreight];
-    NSDictionary *pending = self.draft.pendingOrder;
-    NSMutableDictionary *preview = [[WXOrderCoordinator createOrderForCustomer:self.customer name:self.customerName items:items
-        freight:self.draft.freight points:self.draft.points remark:self.draft.remark previewOnly:YES error:&error] mutableCopy];
-    if (!preview) { [WXOrderSheetVCs showError:error.localizedDescription from:self.host]; return; }
-    if (pending) {
-        preview[@"order_id"] = pending[@"order_id"]; preview[@"created_at"] = pending[@"created_at"];
+    NSDictionary *preview = [WXOrderCoordinator createOrderForCustomer:self.customer name:self.customerName items:items
+        freight:self.draft.freight points:self.draft.points remark:self.draft.remark previewOnly:YES error:&error];
+    if (!preview) {
+        [WXOrderSheetVCs showError:error.localizedDescription from:self.host];
+        return;
     }
     __weak typeof(self) weakSelf = self;
-    [WXOrderSheetVCs presentDraftPreview:preview from:self.host replacing:pending saved:^{
+    [WXOrderSheetVCs presentDraftPreview:preview from:self.host lockedChat:self.lockedChatWxid
+                      requiresLockedChat:self.requiresLockedChat
+                               confirmed:^(NSDictionary *confirmedOrder,
+                                           NSArray<NSData *> *pagePNGs,
+                                           NSArray<UIImage *> *pageImages,
+                                           BOOL textFallbackOnly) {
         WXOrderTabView *tab = weakSelf;
-        if (!tab || WXSettings.shared.testMode) return;
-        [WXSalesOrderDraft clearDraftForCustomer:tab.customer];
-        tab.draft = [WXSalesOrderDraft draftForCustomer:tab.customer];
-        [tab populateFields]; [tab reloadPending];
+        if (!tab) return;
+        if (!WXSettings.shared.testMode) {
+            [WXSalesOrderDraft clearDraftForCustomer:tab.customer];
+            tab.draft = [WXSalesOrderDraft draftForCustomer:tab.customer];
+            [tab populateFields];
+            [tab refreshFreight];
+            if (tab.ordersChanged) tab.ordersChanged();
+        }
+        if (tab.onOrderConfirmed) {
+            tab.onOrderConfirmed(confirmedOrder, pagePNGs, pageImages, textFallbackOnly);
+        }
     }];
 }
 @end

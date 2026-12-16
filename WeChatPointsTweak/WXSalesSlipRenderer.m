@@ -175,31 +175,32 @@ static CGFloat WXSlipTableLine(CGContextRef c, NSArray<NSString *> *values, NSAr
     UIFont *hero = [UIFont systemFontOfSize:17 * fontScale weight:UIFontWeightBold];
     NSString *company = [design[@"header"][@"title"] length] ? design[@"header"][@"title"] : params[@"company_name"];
     NSString *subtitle = [design[@"header"][@"subtitle"] length] ? design[@"header"][@"subtitle"] : @"销货确认单";
-    NSString *status = [order[@"status"] isEqual:@"pending"] ? @"待确认" : ([order[@"status"] isEqual:@"returned"] ? @"已退货" : @"已确认");
+    NSString *status = [order[@"status"] isEqual:@"returned"] ? @"已退货" : @"";
     NSString *align = design[@"header"][@"alignment"];
     NSTextAlignment alignment = [align isEqual:@"center"] ? NSTextAlignmentCenter : ([align isEqual:@"right"] ? NSTextAlignmentRight : NSTextAlignmentLeft);
     CGFloat y = 16;
-    CGFloat titleWidth = erp ? w - 84 : w;
+    CGFloat titleWidth = (erp && status.length) ? w - 84 : w;
     NSString *heading = company.length ? company : subtitle;
     CGFloat titleH = WXSlipText(NULL,heading,0,0,titleWidth,hero,ink,alignment);
     CGFloat subtitleH = company.length ? WXSlipText(NULL,subtitle,0,0,titleWidth,bold,ink,alignment) + 3 : 0;
     if (!erp) {
-        WXSlipFill(c,CGRectMake(0,0,375,titleH+subtitleH+52),top);
-        WXSlipText(c,status,x,y+titleH+subtitleH+4,w,small,WXSlipContrast(top),NSTextAlignmentRight);
-    } else {
+        WXSlipFill(c,CGRectMake(0,0,375,titleH+subtitleH+(status.length ? 52 : 34)),top);
+        if (status.length) WXSlipText(c,status,x,y+titleH+subtitleH+4,w,small,WXSlipContrast(top),NSTextAlignmentRight);
+    } else if (status.length) {
         WXSlipFill(c,CGRectMake(x+w-66,y,66,22),light);
         WXSlipText(c,status,x+w-66,y+4,66,bold,top,NSTextAlignmentCenter);
     }
     UIColor *headerInk = erp ? top : WXSlipContrast(top);
     WXSlipText(c,heading,x,y,titleWidth,hero,headerInk,alignment);
     if (subtitleH) WXSlipText(c,subtitle,x,y+titleH+3,titleWidth,bold,headerInk,alignment);
-    y += titleH + subtitleH + (erp ? 12 : 36);
+    y += titleH + subtitleH + (erp ? 12 : (status.length ? 36 : 22));
     WXSlipFill(c,CGRectMake(x,y,w,1.2),brand ? accent : top); y += 8;
     NSDateFormatter *date = [NSDateFormatter new];
     date.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"]; date.dateFormat = @"yyyy-MM-dd HH:mm";
+    NSString *displayOrderNo = [WXOrderEngine displayOrderIDForOrder:order];
     NSString *orderNoMeta = pageCount > 1 ?
-        [NSString stringWithFormat:@"单号：%@（第 %lu/%lu 页）", order[@"order_id"] ?: @"", (unsigned long)(pageIndex + 1), (unsigned long)pageCount] :
-        [NSString stringWithFormat:@"单号：%@", order[@"order_id"] ?: @""];
+        [NSString stringWithFormat:@"单号：%@（第 %lu/%lu 页）", displayOrderNo, (unsigned long)(pageIndex + 1), (unsigned long)pageCount] :
+        [NSString stringWithFormat:@"单号：%@", displayOrderNo];
     NSArray *meta = @[orderNoMeta,
         [NSString stringWithFormat:@"客户：%@%@",name ?: @"",level.length ? [NSString stringWithFormat:@"（%@）",level] : @""],
         [NSString stringWithFormat:@"日期：%@",[date stringFromDate:[NSDate dateWithTimeIntervalSince1970:[order[@"created_at"] doubleValue]/1000]]]];

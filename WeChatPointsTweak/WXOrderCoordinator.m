@@ -77,78 +77,122 @@ static NSDictionary *WXOrderReturnFigures(NSDictionary *order, NSInteger balance
     if (!summary) return nil;
     if (!customer.length || customer.length > 200 || WXOrderTrim(remark).length > 160)
         return WXOrderReject(error, @"请检查客户与备注（最多 160 字）。");
+    NSDate *now = NSDate.date;
+    NSString *orderUUID = NSUUID.UUID.UUIDString;
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    f.dateFormat = @"yyyyMMdd_HHmmss";
+    NSString *orderID = [NSString stringWithFormat:@"ORD_%@_%@", [f stringFromDate:now], orderUUID];
+    NSString *displayID = [WXOrderEngine generateDisplayOrderIDAt:now];
     NSMutableDictionary *record = [summary mutableCopy];
-    NSString *orderID = [WXOrderEngine generateOrderIDAt:NSDate.date];
-    [record addEntriesFromDictionary:@{@"order_id":orderID, @"wxid":customer, @"status":@"pending",
-        @"created_at":@((long long)(NSDate.date.timeIntervalSince1970 * 1000)), @"items_json":[items copy],
-        @"customer_name":name.length > 200 ? [name substringToIndex:200] : (name ?: @""), @"remark":WXOrderTrim(remark)}];
+    [record addEntriesFromDictionary:@{
+        @"order_id":orderID,
+        @"display_order_id":displayID,
+        @"order_uuid":orderUUID,
+        @"wxid":customer,
+        @"status":@"preview",
+        @"created_at":@((long long)(now.timeIntervalSince1970 * 1000)),
+        @"items_json":[items copy],
+        @"customer_name":name.length > 200 ? [name substringToIndex:200] : (name ?: @""),
+        @"remark":WXOrderTrim(remark)
+    }];
     if (previewOnly || WXSettings.shared.testMode) return record;
-    return [self savePendingPreview:record replacing:nil error:error];
+    return [self submitConfirmedOrderFromPreview:record currentChat:customer requiresLockedChat:NO error:error];
 }
 
-+ (NSDictionary *)savePendingPreview:(NSDictionary *)preview replacing:(NSDictionary *)original error:(NSError **)error {
-    if (WXSettings.shared.testMode) return preview;
-    NSString *customer = preview[@"wxid"];
-    if (!customer.length || ![preview[@"status"] isEqual:@"pending"] ||
-        (original && ![self customer:original[@"wxid"] matchesLockedChat:customer])) {
-        return WXOrderReject(error, @"待确认单的客户不匹配，请重新打开。");
++ (NSDictionary *)recentDuplicateOrderForCustomer:(NSString *)customer
+                                    totalMeterage:(NSString *)totalMeterage
+                                     payableCents:(NSInteger)payableCents
+                                           within:(NSTimeInterval)seconds {
+    if (!customer.length || !totalMeterage.length || seconds <= 0) return nil;
+    NSDate *now = NSDate.date;
+    for (NSDictionary *order in [WXOrderStore ordersForCustomer:customer status:@"confirmed"]) {
+        NSDate *confirmedAt = order[@"confirmed_date"];
+        if (![confirmedAt isKindOfClass:NSDate.class]) continue;
+        NSTimeInterval age = [now timeIntervalSinceDate:confirmedAt];
+        if (age < -5.0 || age > seconds) continue;
+        if ([order[@"total_meterage"] isEqualToString:totalMeterage] &&
+            [WXOrderEngine centsFromDecimalString:order[@"payable_amount"]] == payableCents) {
+            return order;
+        }
     }
-    NSMutableDictionary *record = [preview mutableCopy];
-    BOOL saved = [WXPointsStore.sharedStore commitOrderForCustomer:customer mutation:^NSDictionary *(NSMutableDictionary *state,
-        NSString *resolved, NSInteger balance, NSError **failure) {
-        NSString *key = original ? original[@"order_id"] : preview[@"order_id"];
-        NSDictionary *current = state[@"orders"][key];
-        if (original) {
-            if (![current[@"wxid"] isEqual:resolved] || ![current[@"status"] isEqual:@"pending"] ||
-                ![current[@"revision"] isEqual:original[@"revision"]])
-                return WXOrderReject(failure, @"待确认单已变化，请重新打开。");
-            record[@"order_id"] = current[@"order_id"];
-            record[@"created_at"] = current[@"created_at"];
-        } else if (current) return WXOrderReject(failure, @"此待确认单已经生成。");
-        record[@"wxid"] = resolved;
-        WXOrderAudit(state, record, original ? @"revise_pending" : @"create", @"");
-        [WXOrderStore rememberProducts:record[@"items_json"] inState:state];
-        return @{};
-    } error:error];
-    return saved ? record : nil;
+    return nil;
 }
 
-+ (NSDictionary *)confirmOrder:(NSDictionary *)request currentChat:(NSString *)currentChat
-    acknowledged:(BOOL)acknowledged reply:(NSString *)reply error:(NSError **)error {
-    NSString *summary = WXOrderTrim(reply);
-    if (![self customer:request[@"wxid"] matchesLockedChat:currentChat])
++ (NSDictionary *)submitConfirmedOrderFromPreview:(NSDictionary *)preview
+                                      currentChat:(NSString *)currentChat
+                               requiresLockedChat:(BOOL)requiresLockedChat
+                                            error:(NSError **)error {
+    if (![preview isKindOfClass:NSDictionary.class]) return WXOrderReject(error, @"订单预览数据无效。");
+    NSString *customerReq = preview[@"wxid"];
+    if (!customerReq.length) return WXOrderReject(error, @"缺少客户信息，请重新打开。");
+    if ((requiresLockedChat || currentChat.length) &&
+        ![self customer:customerReq matchesLockedChat:currentChat ?: @""]) {
         return WXOrderReject(error, @"当前聊天与订单客户不匹配。");
-    if (!acknowledged || !summary.length || summary.length > 160 || !currentChat.length || WXSettings.shared.testMode)
-        return WXOrderReject(error, @"请在对应客户单聊中勾选已看到回复并填写原话摘要（最多 160 字）。");
+    }
+    NSDictionary *summary = WXOrderSummary(preview[@"items_json"], preview[@"shipping_subsidy"] ?: @"", preview[@"points_awarded"], error);
+    if (!summary) return nil;
+    if (WXSettings.shared.testMode) {
+        NSMutableDictionary *sim = [preview mutableCopy];
+        [sim addEntriesFromDictionary:summary];
+        sim[@"status"] = @"confirmed";
+        sim[@"confirmed_date"] = NSDate.date;
+        sim[@"reply"] = @"测试预览";
+        return sim;
+    }
+    NSString *orderID = [preview[@"order_id"] isKindOfClass:NSString.class] && [preview[@"order_id"] length]
+        ? preview[@"order_id"] : [WXOrderEngine generateOrderIDAt:NSDate.date];
+    NSString *displayID = [preview[@"display_order_id"] isKindOfClass:NSString.class] && [preview[@"display_order_id"] length]
+        ? preview[@"display_order_id"] : [WXOrderEngine generateDisplayOrderIDAt:NSDate.date];
+    NSString *orderUUID = [preview[@"order_uuid"] isKindOfClass:NSString.class] && [preview[@"order_uuid"] length]
+        ? preview[@"order_uuid"] : NSUUID.UUID.UUIDString;
     __block NSDictionary *result = nil;
-    BOOL saved = [WXPointsStore.sharedStore commitOrderForCustomer:currentChat mutation:^NSDictionary *(NSMutableDictionary *state,
+    BOOL saved = [WXPointsStore.sharedStore commitOrderForCustomer:customerReq mutation:^NSDictionary *(NSMutableDictionary *state,
         NSString *customer, NSInteger balance, NSError **failure) {
-        NSDictionary *current = WXOrderFind(state, request, customer);
-        if ([current[@"status"] isEqual:@"confirmed"] && [current[@"revision"] integerValue] == [request[@"revision"] integerValue] + 1 &&
-            [state[@"audit"][current[@"order_id"]] lastObject] && [[state[@"audit"][current[@"order_id"]] lastObject][@"action"] isEqual:@"confirm"]) {
-            result = current;
-            return @{@"unchanged":@YES};
+        NSDictionary *existing = state[@"orders"][orderID];
+        if (existing) {
+            if ([existing[@"wxid"] isEqual:customer] && [existing[@"status"] isEqual:@"confirmed"]) {
+                result = existing;
+                return @{@"unchanged":@YES};
+            }
+            return WXOrderReject(failure, @"该订单已存在，请刷新后重试。");
         }
-        if (![current[@"status"] isEqual:@"pending"] || ![current[@"revision"] isEqual:request[@"revision"]])
-            return WXOrderReject(failure, @"客户不符或订单已变化，请刷新待确认列表。");
-        NSInteger debit = [WXOrderEngine centsFromDecimalString:current[@"shipping_subsidy"]];
-        if (debit > 0) {
+        NSInteger debitCents = [WXOrderEngine centsFromDecimalString:summary[@"shipping_subsidy"]];
+        if (debitCents > 0) {
             NSDictionary *freight = [WXFreightStore.shared readOnlyOrderFreightForCustomer:customer at:NSDate.date];
-            if (debit > [freight[@"balance"] integerValue])
-                return WXOrderReject(failure, @"运费余额已变化，请通过「修改重出」按最新余额调整后再确认。");
+            NSInteger liveBalanceCents = [freight[@"balance"] integerValue];
+            if (debitCents > liveBalanceCents) {
+                return WXOrderReject(failure, [NSString stringWithFormat:@"当前可用运费余额为 %@，不足以抵扣 %@，请按最新余额重算后再确认。",
+                    [WXOrderEngine yuan:[WXOrderEngine decimalStringFromCents:liveBalanceCents]],
+                    [WXOrderEngine yuan:[WXOrderEngine decimalStringFromCents:debitCents]]]);
+            }
         }
-        NSMutableDictionary *order = [current mutableCopy];
+        NSMutableDictionary *order = [preview mutableCopy];
+        [order addEntriesFromDictionary:summary];
+        order[@"order_id"] = orderID;
+        order[@"display_order_id"] = displayID;
+        order[@"order_uuid"] = orderUUID;
+        order[@"wxid"] = customer;
         order[@"status"] = @"confirmed";
         order[@"confirmed_date"] = NSDate.date;
-        order[@"reply"] = summary;
-        NSString *operation = WXOrderAudit(state, order, @"confirm", summary);
-        NSString *debitOperation = [@"SHIP_SUB:" stringByAppendingString:order[@"order_id"]];
-        if (debit > 0) order[@"freight_operation"] = debitOperation;
+        order[@"reply"] = @"一键确认成单";
+        if (![order[@"created_at"] isKindOfClass:NSNumber.class] || [order[@"created_at"] longLongValue] <= 0) {
+            order[@"created_at"] = @((long long)(NSDate.date.timeIntervalSince1970 * 1000));
+        }
+        order[@"remark"] = WXOrderTrim(order[@"remark"] ?: @"");
+        NSString *cName = [order[@"customer_name"] isKindOfClass:NSString.class] ? order[@"customer_name"] : @"";
+        order[@"customer_name"] = cName.length > 200 ? [cName substringToIndex:200] : cName;
+        NSString *operation = WXOrderAudit(state, order, @"confirm", @"一键确认成单");
+        NSString *debitOperation = [@"SHIP_SUB:" stringByAppendingString:orderID];
+        if (debitCents > 0) order[@"freight_operation"] = debitOperation;
+        else [order removeObjectForKey:@"freight_operation"];
         NSMutableArray *events = [NSMutableArray array];
-        WXOrderAddEvent(events, order[@"order_id"], operation, [order[@"default_points"] integerValue],
+        WXOrderAddEvent(events, orderID, operation, [order[@"default_points"] integerValue],
             [order[@"points_awarded"] integerValue], @"purchase", @"销货确认成单");
-        result = order;
-        return @{@"events":events, @"operation":debitOperation, @"debit":@(debit)};
+        [WXOrderStore rememberProducts:order[@"items_json"] inState:state];
+        result = [order copy];
+        return @{@"events":events, @"operation":debitOperation, @"debit":@(debitCents)};
     } error:error];
     return saved ? result : nil;
 }

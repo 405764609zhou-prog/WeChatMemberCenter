@@ -29,7 +29,9 @@ typedef NS_ENUM(NSInteger, WXOrderErrorCode) {
 + (NSString *)format2DP:(NSDecimalNumber *)num;
 + (NSInteger)floorIntegerFromDecimalString:(NSString *)str;
 + (NSInteger)centsFromDecimalString:(NSString *)str;
++ (NSInteger)centsFromDouble:(double)amount;
 + (NSString *)decimalStringFromCents:(NSInteger)cents;
++ (NSString *)sanitizedDecimalInput:(nullable NSString *)raw maxFractionDigits:(NSUInteger)maxFractionDigits;
 + (NSString *)yuan:(nullable NSString *)amount;
 + (nullable NSString *)normalizedHeight:(NSString *)height;
 + (nullable NSDictionary *)buildFabricNamed:(NSString *)name height:(NSString *)height color:(NSString *)color
@@ -56,8 +58,14 @@ typedef NS_ENUM(NSInteger, WXOrderErrorCode) {
 /// 判断单价偏离默认价百分比是否超过阈值（默认 30%）
 + (BOOL)isPrice:(NSString *)actualPrice deviatingFromDefault:(NSString *)defaultPrice thresholdPct:(NSInteger)pct;
 
-/// 生成全局唯一订单号 ORD_YYYYMMDD_HHMMSS_XXXX
+/// 生成内部唯一存储/幂等单号 ORD_YYYYMMDD_HHMMSS_UUID
 + (NSString *)generateOrderIDAt:(NSDate *)date;
+
+/// 生成单据展示用简短单号 DDYYMMDD-HHMM-XXXX
++ (NSString *)generateDisplayOrderIDAt:(NSDate *)date;
+
+/// 获取订单展示单号（优先简短单号，兼容历史旧单）
++ (NSString *)displayOrderIDForOrder:(NSDictionary *)order;
 
 /// 人民币大写金额（精确到分）
 + (NSString *)rmbUppercaseFromDecimalString:(NSString *)amountStr;

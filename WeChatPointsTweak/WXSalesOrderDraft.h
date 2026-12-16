@@ -8,7 +8,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *remark;
 @property (nonatomic, copy) NSString *freight;
 @property (nonatomic, strong, nullable) NSNumber *points;
-@property (nonatomic, copy, nullable) NSDictionary *pendingOrder;
 + (instancetype)draftForCustomer:(NSString *)customer;
 + (void)clearDraftForCustomer:(NSString *)customer;
 /// 统一评估草稿状态：@{@"items":NSArray, @"hasActiveInput":@(BOOL), @"activeValid":@(BOOL), @"error"?:NSError}

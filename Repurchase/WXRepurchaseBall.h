@@ -26,6 +26,7 @@ extern NSString * const WXRepFollowChangedNotification;   // 跟进标记变化 
 
 /// 诊断与维护（设置页用）：状态文本 / 强制重新挂载 / 刷新客户名
 + (NSString *)debugStatus;
++ (CGRect)currentBallFrame;
 + (void)reattach;
 + (void)refreshNames;
 
