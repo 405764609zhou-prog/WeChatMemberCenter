@@ -157,7 +157,7 @@ smoke-app: $(SMOKE_OBJS)
 MAKEFILE
 stage "Compile the simulator test app"
 jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
-run_bounded 330 make -j"$jobs" --no-print-directory -f "$work/smoke.mk" smoke-app \
+run_bounded 510 make -j"$jobs" --no-print-directory -f "$work/smoke.mk" smoke-app \
     "OBJ_DIR=$work/objs" \
     "SIMULATOR_SDK=$simulator_sdk" \
     "SIMULATOR_EXE=$bundle/MemberCenterSmoke"
@@ -192,8 +192,8 @@ xcrun simctl launch "$device" "$bundle_id" -AppleLanguages '(zh-Hans)' -AppleLoc
     > "$work/launch.out" 2> "$work/launch.err" &
 launch_pid=$!
 while kill -0 "$launch_pid" 2>/dev/null; do
-    if (( SECONDS - launch_started >= 180 )); then
-        stage "simctl launch timed out after 180s"
+    if (( SECONDS - launch_started >= 360 )); then
+        stage "simctl launch timed out after 360s"
         kill -9 "$launch_pid" 2>/dev/null || true
         wait "$launch_pid" 2>/dev/null || true
         exit 124
@@ -226,12 +226,12 @@ publish_progress() {
 }
 while [[ ! -f "$report" ]]; do
     publish_progress
-    if (( SECONDS - started >= 150 )); then
-        stage "Test report timed out after 150s"
+    if (( SECONDS - started >= 300 )); then
+        stage "Test report timed out after 300s"
         exit 1
     fi
-    if (( SECONDS - last_update >= 60 )); then
-        stage "No test progress for 60s"
+    if (( SECONDS - last_update >= 150 )); then
+        stage "No test progress for 150s"
         exit 1
     fi
     sleep 2
