@@ -95,10 +95,6 @@ static NSString * const kWXSyncLastArchivePathDefaultsKey = @"WXSyncLastArchiveP
     removeAcceptedFromOutbox:(BOOL)removeFromOutbox
               completion:(void (^)(NSUInteger accepted, NSUInteger failed, NSUInteger overLimitDropped, NSError *firstError))completion;
 - (NSArray<NSArray<NSDictionary *> *> *)batchesOfEvents:(NSArray<NSDictionary *> *)events;
-- (NSString *)memberLinkURLForToken:(NSString *)token;
-- (void)pushMemberLinkForWxid:(NSString *)wxid
-                      attempt:(NSInteger)attempt
-                   completion:(void (^)(NSDictionary *result, NSError *error))completion;
 - (void)requestMethod:(NSString *)method
                  path:(NSString *)path
                  body:(NSDictionary *)body
@@ -754,17 +750,11 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
 }
 
 - (void)resetPullCursor {
-    NSString *key = [self repKey];
+    [WXPointsStore.sharedStore resetCloudCheckpointsForSourceRebind:nil];
     dispatch_async(self.queue, ^{
         NSMutableDictionary *state = [self loadState_unlocked];
-        if (key.length > 0) {
-            NSMutableDictionary *cursors = [state[@"pullCursors"] isKindOfClass:[NSDictionary class]]
-                ? [state[@"pullCursors"] mutableCopy] : [NSMutableDictionary dictionary];
-            [cursors removeObjectForKey:[self pullCursorScopeKeyWithRepKey:key]];
-            state[@"pullCursors"] = cursors;
-        } else {
-            [state removeObjectForKey:@"pullCursors"];
-        }
+        [state removeObjectForKey:@"pullCursors"];
+        [state removeObjectForKey:@"lastPullAt"];
         [self saveState_unlocked:state];
     });
 }
@@ -1273,7 +1263,7 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
     if (![codeHash isKindOfClass:[NSString class]] || codeHash.length == 0 ||
         ![wxid isKindOfClass:[NSString class]] || wxid.length == 0) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-            completion(nil, [self errorWithCode:7 message:@"认领码哈希或客户标识无效"]);
+            completion(nil, [self errorWithCode:7 message:@"旧同步记录或客户标识无效"]);
         });
         return;
     }
@@ -1306,13 +1296,6 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
 
 #pragma mark - 专链（#会员）
 
-- (NSString *)memberLinkURLForToken:(NSString *)token {
-    if (token.length == 0) return nil;
-    NSString *mall = [[self class] currentMallURL] ?: @"";
-    while (mall.length > 0 && [mall hasSuffix:@"/"]) mall = [mall substringToIndex:mall.length - 1];
-    return [NSString stringWithFormat:@"%@/?t=%@", mall, token];
-}
-
 - (void)fetchMemberLinkForWxid:(NSString *)wxid
                     completion:(void (^)(NSString *, NSError *))completion {
     void (^reply)(NSString *, NSError *) = ^(NSString *link, NSError *error) {
@@ -1325,87 +1308,17 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
         return;
     }
     NSString *customer = [[WXPointsStore sharedStore] resolvedWxidForWxid:wxid] ?: wxid;
-    NSString *token = [[WXPointsStore sharedStore] memberLinkTokenForWxid:customer];
-    NSString *localLink = [self memberLinkURLForToken:token];
-    if (localLink) { reply(localLink, nil); return; }
     [self postToPath:@"/sync/link" body:@{ @"wxid": customer } attempt:0
         completion:^(NSDictionary *result, NSError *error) {
         if (error) { reply(nil, error); return; }
-        NSString *newToken = result[@"token"];
-        NSString *link = nil;
-        if ([newToken isKindOfClass:[NSString class]] && newToken.length > 0) {
-            [[WXPointsStore sharedStore] setMemberLinkToken:newToken forWxid:customer createdAt:[NSDate date]];
-            link = [self memberLinkURLForToken:newToken];
-        } else if ([result[@"link"] isKindOfClass:[NSString class]]) {
-            link = result[@"link"];
+        NSString *link = result[@"link"];
+        if ([link isKindOfClass:NSString.class] &&
+            [link rangeOfString:@"^https://zyibo\\.cn/[A-Za-z0-9]{3}\\z" options:NSRegularExpressionSearch].location == 0) {
+            reply(link, nil);
+        } else {
+            reply(nil, [self errorWithCode:9 message:@"商城未返回有效的三位专链，请检查同步地址"]);
         }
-        if ([link isKindOfClass:[NSString class]] && link.length > 0) reply(link, nil);
-        else reply(nil, [self errorWithCode:9 message:@"后端未返回专链"]);
     }];
-}
-
-- (void)pushMemberLinkForWxid:(NSString *)wxid
-                   completion:(void (^)(NSDictionary *, NSError *))completion {
-    if (![wxid isKindOfClass:[NSString class]] || wxid.length == 0) {
-        if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-            completion(nil, [self errorWithCode:7 message:@"客户标识无效"]);
-        });
-        return;
-    }
-    NSString *customer = [[WXPointsStore sharedStore] resolvedWxidForWxid:wxid] ?: wxid;
-    [self pushMemberLinkForWxid:customer attempt:0 completion:completion];
-}
-
-- (void)pushMemberLinkForWxid:(NSString *)wxid
-                      attempt:(NSInteger)attempt
-                   completion:(void (^)(NSDictionary *, NSError *))completion {
-    WXPointsStore *store = [WXPointsStore sharedStore];
-    NSString *token = [store memberLinkTokenForWxid:wxid];
-    if (token.length == 0) token = [store generateMemberLinkTokenForWxid:wxid];
-    if (token.length == 0) {
-        if (completion) dispatch_async(dispatch_get_main_queue(), ^{
-            completion(nil, [self errorWithCode:7 message:@"专链 token 生成失败"]);
-        });
-        return;
-    }
-    NSString *tokenHash = [[self class] sha256HexString:token];
-    NSDate *createdAt = [store memberLinkCreatedAtForWxid:wxid] ?: [NSDate date];
-    NSDictionary *entry = @{
-        @"wxid": wxid,
-        @"token_hash": tokenHash ?: @"",
-        @"created_at": @((long long)[createdAt timeIntervalSince1970])
-    };
-    dispatch_async(self.queue, ^{
-        NSString *repID = [self repID_unlocked];
-        NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
-        [body addEntriesFromDictionary:entry];
-        __weak typeof(self) weakSelf = self;
-        [self postToPath:@"/sync/link" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) {
-                if (completion) completion(nil, [self errorWithCode:4 message:@"同步服务已释放"]);
-                return;
-            }
-            if (error) {
-                NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
-                if (status == 409 && attempt == 0) {
-                    NSLog(@"[WeChatPoints] member link 409, regenerating token and retrying once");
-                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                        [[WXPointsStore sharedStore] generateMemberLinkTokenForWxid:wxid];
-                        [self pushMemberLinkForWxid:wxid attempt:1 completion:completion];
-                    });
-                    return;
-                }
-                NSLog(@"[WeChatPoints] member link sync failed, queued for next sync: %@", error.localizedDescription);
-                dispatch_async(self.queue, ^{ [self enqueueLink_unlocked:entry]; });
-            } else {
-                dispatch_async(self.queue, ^{
-                    [self removeLinksForWxids_unlocked:[NSSet setWithObject:wxid]];
-                });
-            }
-            if (completion) completion(result, error);
-        }];
-    });
 }
 
 #pragma mark - 合并（H5）
@@ -1571,8 +1484,8 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
             if (!self || links.count == 0) { finish(); return; }
             __block NSUInteger linksRemaining = links.count;
             for (NSDictionary *entry in links) {
-                NSMutableDictionary *body = [@{ @"rep_id": repID ?: @"unknown" } mutableCopy];
-                [body addEntriesFromDictionary:entry];
+                // 旧队列只取回当前短链，不上传旧 token 哈希，避免撤销已发出的短链。
+                NSDictionary *body = @{ @"wxid": entry[@"wxid"] ?: @"" };
                 [self postToPath:@"/sync/link" body:body attempt:0 completion:^(NSDictionary *result, NSError *error) {
                     __strong typeof(weakSelf) strongSelf = weakSelf;
                     if (!error) {
@@ -1580,21 +1493,6 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
                             [strongSelf removeLinksForWxids_unlocked:[NSSet setWithObject:entry[@"wxid"]]];
                         });
                     } else {
-                        NSInteger status = [error.userInfo[WXSyncHTTPStatusUserInfoKey] integerValue];
-                        if (status == 409) {
-                            dispatch_async(strongSelf.queue, ^{
-                                [strongSelf removeLinksForWxids_unlocked:[NSSet setWithObject:entry[@"wxid"]]];
-                                NSString *newToken = [[WXPointsStore sharedStore] generateMemberLinkTokenForWxid:entry[@"wxid"]];
-                                NSString *newHash = [[strongSelf class] sha256HexString:newToken] ?: @"";
-                                if (newHash.length > 0) {
-                                    [strongSelf enqueueLink_unlocked:@{
-                                        @"wxid": entry[@"wxid"],
-                                        @"token_hash": newHash,
-                                        @"created_at": @((long long)[[NSDate date] timeIntervalSince1970])
-                                    }];
-                                }
-                            });
-                        }
                         linksFailed++;
                     }
                     if (--linksRemaining == 0) finish();

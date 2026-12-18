@@ -714,6 +714,16 @@ for name in ("verifyStageA", "verifyDrawerGeometry", "captureStageAMultiDrawer")
     if smoke_file.count(name) < 2:
         errors.append("阶段 A 烟测未接入: " + name)
 
+# 阶段 A 和域名迁移必须同时存在于发布基线。
+service = read(os.path.join(MAIN_DIR, "WXSyncService.m"))
+popup = read(os.path.join(MAIN_DIR, "WXUIHelper.m"))
+if "resetCloudCheckpointsForSourceRebind" not in service or "Domain migration pull cursor rebind" not in smoke_file:
+    errors.append("缺少商城域名迁移重绑或去重烟测")
+if 'result[@"link"]' not in service or '/sync/link' not in service or '?t=' in service or 'memberLinkTokenForWxid:' in service:
+    errors.append("会员专链必须从商城取得，不能回退到本机长链")
+if '商城统一密码' not in popup or '认领码' in popup or '?code=' in popup:
+    errors.append("会员专链发送文案未适配统一密码")
+
 # ---------- 输出 ----------
 print("=" * 62)
 print(" WeChatRepurchase 静态自检")

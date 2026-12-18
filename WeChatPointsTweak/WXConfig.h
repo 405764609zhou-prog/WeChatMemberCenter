@@ -239,7 +239,7 @@ static NSString * const kWXDefaultUpgradeBenefitTemplate  = @"升级后可享：
 #pragma mark - 9. v0.5 新增：版本号 / hook 点 / 密码保护动作
 
 // 插件版本号（后台首页显示，方便一眼确认注入的是不是最新版）
-static NSString * const kWXPluginVersion = @"0.21.4";
+static NSString * const kWXPluginVersion = @"0.21.6";
 
 // 配置结构版本号：升级时若低于此值，执行一次性迁移（如替换旧通知模板、初始化文案块/板块顺序）
 static NSInteger const kWXSettingsSchemaVersion = 8;
@@ -283,13 +283,13 @@ static BOOL const kWXDefaultInputReactive = NO;
 
 // 会员商城客户页地址。新客户入会弹窗里展示给老板复制发给客户；认领码页支持 ?code= 自动填入。
 // 上线后若换域名只改这里。
-static NSString * const kWXMemberMallURL = @"https://member-gift-center-2026.pages.dev/";
+static NSString * const kWXMemberMallURL = @"https://zyibo.cn/";
 
-// 同步接口地址：默认走 Pages 同域反代 /api/v1，国内手机直连稳定不被 workers.dev 污染；备案域名生效后可在“数据与安全”改回自定义域名。
-static NSString * const kWXSyncAPIBaseURL = @"https://member-gift-center-2026.pages.dev/api/v1";
+// 同步接口地址：默认走备案主域名同域反代 /api/v1；也可在“数据与安全”自定义覆盖。
+static NSString * const kWXSyncAPIBaseURL = @"https://zyibo.cn/api/v1";
 
 // 网页管理后台地址（手机端一键直达入口 & 管理员清空云端数据用）
-static NSString * const kWXAdminPanelURL = @"https://mall-admin-e8i.pages.dev/";
+static NSString * const kWXAdminPanelURL = @"https://admin.zyibo.cn/";
 
 #endif /* WXConfig_h */
 

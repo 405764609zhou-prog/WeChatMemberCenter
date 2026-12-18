@@ -1718,6 +1718,34 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     return checkpoints;
 }
 
+- (BOOL)resetCloudCheckpointsForSourceRebind:(NSError **)error {
+    [_lock lock];
+    if (WXMemberRecoveryBlocked() || [NSFileManager.defaultManager fileExistsAtPath:[self fileTransactionPath]]) {
+        [_lock unlock];
+        if (error) *error = WXStoreError(@"本机有未完成的数据恢复事务，暂不能重置拉取游标。");
+        return NO;
+    }
+    BOOL valid = NO;
+    NSDictionary *checkpoints = [self readCloudCheckpoints_unlockedValid:&valid];
+    if (!valid || checkpoints[@"unverifiedRestore"]) {
+        [_lock unlock];
+        if (error) *error = WXStoreError(@"当前账本处于未校验恢复保护状态，请先核对账本。");
+        return NO;
+    }
+    NSString *path = [self cloudCheckpointPath];
+    if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
+        NSError *rmErr = nil;
+        if (![NSFileManager.defaultManager removeItemAtPath:path error:&rmErr]) {
+            [_lock unlock];
+            if (error) *error = rmErr ?: WXStoreError(@"无法重置本机云端拉取游标文件。");
+            return NO;
+        }
+    }
+    [self appendOpLog_unlocked:@"重置拉取游标" detail:@"已切换同步来源或重绑游标（保留已入账去重集合）"];
+    [_lock unlock];
+    return YES;
+}
+
 - (BOOL)applyCloudPage:(NSArray<NSDictionary *> *)events scope:(NSString *)scope
            fromCursor:(long long)cursor throughCursor:(long long)nextCursor
               applied:(NSUInteger *)applied error:(NSError **)error {

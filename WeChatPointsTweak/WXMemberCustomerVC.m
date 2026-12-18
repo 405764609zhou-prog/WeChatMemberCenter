@@ -1921,16 +1921,13 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
     UIButton *b1 = [self quickActionButtonWithTitle:@"写跟进" symbol:@"calendar.badge.clock" tint:WXUIWarningColor() action:@selector(quickFollowUp)];
     UIButton *b2 = [self quickActionButtonWithTitle:@"发专链" symbol:@"link" tint:WXUIAccent() action:@selector(quickMemberLink)];
     UIButton *b3 = [self quickActionButtonWithTitle:@"复制账单" symbol:@"doc.on.doc" tint:WXUIBlueColor() action:@selector(quickCopySummary)];
-    UIButton *b4 = [self quickActionButtonWithTitle:@"补认领码" symbol:@"key.fill" tint:WXUIHonor() action:@selector(quickResendClaim)];
     UIView *quickBar;
     if (largeText || width < 360.0) {
         UIStackView *r1 = WXUIStack(@[b1, b2], UILayoutConstraintAxisHorizontal, 10.0);
         r1.distribution = UIStackViewDistributionFillEqually;
-        UIStackView *r2 = WXUIStack(@[b3, b4], UILayoutConstraintAxisHorizontal, 10.0);
-        r2.distribution = UIStackViewDistributionFillEqually;
-        quickBar = WXUIStack(@[r1, r2], UILayoutConstraintAxisVertical, 10.0);
+        quickBar = WXUIStack(@[r1, b3], UILayoutConstraintAxisVertical, 10.0);
     } else {
-        UIStackView *row = WXUIStack(@[b1, b2, b3, b4], UILayoutConstraintAxisHorizontal, 10.0);
+        UIStackView *row = WXUIStack(@[b1, b2, b3], UILayoutConstraintAxisHorizontal, 10.0);
         row.distribution = UIStackViewDistributionFillEqually;
         quickBar = row;
     }
@@ -2003,11 +2000,6 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
     [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
-- (void)quickResendClaim {
-    if (!self.wxid.length) return;
-    [WXUIHelper presentClaimCodePopupForWxid:self.wxid regenerate:YES fromViewController:self];
-}
-
 - (void)followUpDidChange:(NSNotification *)notification {
     if (self.reloadQueued) return;
     self.reloadQueued = YES;
@@ -2480,11 +2472,6 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
                 } else reverse();
             }];
         [self presentViewController:alert animated:YES completion:nil];
-        return;
-    }
-    if ([action isEqualToString:@"customer-resend-claim"]) {
-        // M10：重新生成并显示认领码（与首次流程同一弹窗），补发的码同样推给后端。
-        [WXUIHelper presentClaimCodePopupForWxid:self.wxid regenerate:YES fromViewController:self];
         return;
     }
     if ([action isEqualToString:@"customer-member-link"]) {

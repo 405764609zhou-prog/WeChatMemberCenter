@@ -3143,6 +3143,21 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
     [self check:replay && !badPage && applied == 0 && [cloud pointsForWxid:customer] == 501 &&
         [cloud.cloudCheckpoints[scope] integerValue] == 502 message:@"Duplicate or invalid cloud page changed the ledger or cursor"];
 
+    // 域名迁移游标重绑测试：切换新 scope 后未重置前被拦截；执行 resetCloudCheckpointsForSourceRebind 后绑定新 scope，且已见 ID 去重不重复入账
+    NSString *migratedScope = [WXSyncService sha256HexString:@"https://zyibo.cn/api/v1|cloud"];
+    NSError *mismatchErr = nil;
+    BOOL blockedBeforeRebind = ![cloud applyCloudPage:@[replayed] scope:migratedScope fromCursor:0 throughCursor:502 applied:&applied error:&mismatchErr];
+    NSError *rebindErr = nil;
+    BOOL reboundOK = [cloud resetCloudCheckpointsForSourceRebind:&rebindErr];
+    NSUInteger rebindApplied = 99;
+    BOOL pulledOnNewDomain = [cloud applyCloudPage:@[replayed] scope:migratedScope fromCursor:0 throughCursor:502 applied:&rebindApplied error:nil];
+    BOOL restoredOrigScope = [cloud resetCloudCheckpointsForSourceRebind:nil] &&
+        [cloud applyCloudPage:@[replayed] scope:scope fromCursor:0 throughCursor:502 applied:nil error:nil];
+    [self check:blockedBeforeRebind && mismatchErr != nil && reboundOK && !rebindErr &&
+        pulledOnNewDomain && rebindApplied == 0 && [cloud pointsForWxid:customer] == 501 &&
+        [cloud.cloudCheckpoints[scope] integerValue] == 502 && restoredOrigScope
+        message:@"Domain migration pull cursor rebind failed or duplicated seen cloud records"];
+
     // Isolate shared sync outbox while exercising SmokeCloudPointsStore backup/restore safeguards, then restore it afterward.
     NSString *outboxPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/WeChatPoints/sync_outbox.plist"];
     (void)[WXSyncService.sharedService pendingCount];

@@ -128,23 +128,13 @@ FOUNDATION_EXPORT const NSTimeInterval WXSyncOutboxMaxAgeSeconds;
                 expiresAt:(NSDate *)expiresAt
                completion:(void (^)(NSDictionary *result, NSError *error))completion;
 
-/// 取客户专链：本地有该客户的 token 则直接拼链接返回；没有则向后端申请
-/// POST {baseURL}/sync/link，body 只有 {wxid}，Header X-Rep-Key 鉴权，
-/// 后端返回 {token, link}，拿到后存本地客户记录再返回链接。
-/// token 明文只存本机，绝不记日志。
+/// 从鉴权接口获取当前有效短链。后台可随时重发，不复用本地旧 token。
 - (void)fetchMemberLinkForWxid:(NSString *)wxid
                     completion:(void (^)(NSString *link, NSError *error))completion;
 
 /// 读取客户商城的云端本月名次与净拿货米数，回调在主线程。
 - (void)fetchCustomerMonthRankForWxid:(NSString *)wxid
                          completion:(void (^)(NSDictionary *result, NSError *error))completion;
-
-/// 推专链到后端（全量重推 / 恢复时用）：POST {baseURL}/sync/link，
-/// body {wxid, token_hash, created_at}，token_hash 为 token 的 SHA-256 hex，
-/// created_at 为整数秒。失败进 outbox 的 links 待推队列（按 wxid 去重）。
-/// 后端返回 409（该 token 属于另一客户）时重新生成一个 token 再推一次。
-- (void)pushMemberLinkForWxid:(NSString *)wxid
-                   completion:(void (^)(NSDictionary *result, NSError *error))completion;
 
 /// 合并客户：POST {baseURL}/sync/merge，body {source_wxid, target_wxid}，
 /// Header X-Rep-Key 鉴权。失败记入 outbox 的 merges 待推队列稍后重试，
