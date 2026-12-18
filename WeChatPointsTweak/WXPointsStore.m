@@ -371,7 +371,7 @@ static NSDictionary *WXPortableRepurchaseData(NSDictionary *store) {
 static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     if ([name isEqualToString:@"ledger"]) {
         NSDictionary *record = WXBackupFields(@"id date kind note raw cloudRep order_id", @"delta meters stamp reversed reversedAt fromCloud referralCount referralRate", @"");
-        NSMutableDictionary *bucket = [WXBackupFields(@"alias claimCode memberLinkToken", @"points meters redemptionCount referralCount claimCodeExpiresAt claimCodeUsed memberLinkCreatedAt queryAllowed", @"") mutableCopy];
+        NSMutableDictionary *bucket = [WXBackupFields(@"alias claimCode memberLinkToken memberShortLink", @"points meters redemptionCount referralCount claimCodeExpiresAt claimCodeUsed memberLinkCreatedAt queryAllowed", @"") mutableCopy];
         bucket[@"shipping"] = @{@"*":NSString.class};
         bucket[@"tags"] = @[NSString.class];
         bucket[@"records"] = @[record];
@@ -399,7 +399,7 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
         return YES;
     }
     if ([name isEqualToString:@"settings"]) {
-        NSMutableDictionary *fields = [WXBackupFields(@"prefix aliasCommand settingsCommand noticeTemplate subNoticeTemplate salutationFallback noticeRankTitle activeTemplateName topTierNotice upgradeReminderTemplate upgradeBenefitTemplate", @"floatingBallEnabled swallowCommand interceptBeforeSend verifiedInputReactive showReceipt writeCSV duplicateConfirm duplicateWindowSeconds testMode autoFillNotice clearCommandInput salutationOptions salutationMode showRankInNotice showUpgradeReminder repurchaseEnabled repurchaseDays schemaVersion noticeUseBlocks referralPointsPerPerson showReferralCountInNotice showFreightBalanceInNotice showFreightExpiryInNotice alwaysShowShippingBanner autoSyncIntervalMinutes autoResyncIntervalHours blockSpacing", @"") mutableCopy];
+        NSMutableDictionary *fields = [WXBackupFields(@"prefix aliasCommand settingsCommand noticeTemplate subNoticeTemplate salutationFallback noticeRankTitle activeTemplateName topTierNotice upgradeReminderTemplate upgradeBenefitTemplate memberLinkTemplate", @"floatingBallEnabled swallowCommand interceptBeforeSend verifiedInputReactive showReceipt writeCSV duplicateConfirm duplicateWindowSeconds testMode autoFillNotice clearCommandInput salutationOptions salutationMode showRankInNotice showUpgradeReminder showMemberLinkInNotice repurchaseEnabled repurchaseDays schemaVersion noticeUseBlocks referralPointsPerPerson showReferralCountInNotice showFreightBalanceInNotice showFreightExpiryInNotice alwaysShowShippingBanner autoSyncIntervalMinutes autoResyncIntervalHours blockSpacing", @"") mutableCopy];
         for (NSString *key in @[@"addKeywords", @"subKeywords", @"queryCommands", @"exportCommands", @"quickNotes", @"customerTags", @"sectionOrder"]) fields[key] = @[NSString.class];
         fields[@"levels"] = @[WXBackupFields(@"name benefit upgradeBenefit monthlyBenefit", @"min", @"")];
         for (NSString *key in @[@"noticeFieldTitles", @"memberNoticeTemplates"]) fields[key] = @{@"*":NSString.class};
@@ -1579,6 +1579,130 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     return [NSString stringWithFormat:@"%@/?t=%@", mall, token];
 }
 
++ (BOOL)isValidMemberShortLink:(NSString *)link {
+    if (![link isKindOfClass:[NSString class]]) return NO;
+    NSString *trimmed = [link stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return NO;
+    NSURLComponents *comp = [NSURLComponents componentsWithString:trimmed];
+    if (!comp) return NO;
+    if (![[comp.scheme lowercaseString] isEqualToString:@"https"]) return NO;
+    if (comp.user.length || comp.password.length || comp.port != nil || comp.query != nil || comp.fragment != nil) return NO;
+    NSString *host = [comp.host lowercaseString];
+    if (!host.length) return NO;
+    NSString *mallStr = [WXSyncService currentMallURL] ?: kWXMemberMallURL;
+    NSString *expectedHost = [[[NSURLComponents componentsWithString:mallStr].host lowercaseString] length]
+        ? [[NSURLComponents componentsWithString:mallStr].host lowercaseString]
+        : @"zyibo.cn";
+    if (![host isEqualToString:expectedHost]) return NO;
+    NSString *path = comp.path ?: @"";
+    return [path rangeOfString:@"^/[A-Za-z0-9]{3}\\z" options:NSRegularExpressionSearch].location == 0;
+}
+
+- (NSString *)memberShortLinkForWxid:(NSString *)wxid {
+    if (wxid.length == 0) return nil;
+    [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
+    NSString *link = _db[wxid][@"memberShortLink"];
+    [_lock unlock];
+    if (![[self class] isValidMemberShortLink:link]) return nil;
+    return [link stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+- (BOOL)setMemberShortLink:(NSString *)link forWxid:(NSString *)wxid {
+    if (wxid.length == 0) return NO;
+    NSString *clean = [[self class] isValidMemberShortLink:link]
+        ? [link stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        : nil;
+    [_lock lock];
+    wxid = [self resolvedWxidForWxid:wxid];
+    BOOL existedBefore = (_db[wxid] != nil);
+    NSMutableDictionary *b = [self bucketForWxid:wxid create:(clean != nil)];
+    if (!b) { [_lock unlock]; return (clean == nil); }
+    NSString *prev = [b[@"memberShortLink"] isKindOfClass:[NSString class]] ? b[@"memberShortLink"] : nil;
+    if ((prev == nil && clean == nil) || (prev && clean && [prev isEqualToString:clean])) {
+        [_lock unlock];
+        return YES;
+    }
+    BOOL wasDirty = self.dirty;
+    if (clean) b[@"memberShortLink"] = clean;
+    else [b removeObjectForKey:@"memberShortLink"];
+    BOOL saved = [self writeDatabase_unlockedWithNotification:NO];
+    if (!saved) {
+        NSLog(@"[WeChatPoints] setMemberShortLink write failed for %@", wxid);
+        if (!existedBefore) {
+            [_db removeObjectForKey:wxid];
+        } else {
+            if (prev) b[@"memberShortLink"] = prev; else [b removeObjectForKey:@"memberShortLink"];
+        }
+        self.dirty = wasDirty;
+    }
+    [_lock unlock];
+    return saved;
+}
+
+- (BOOL)syncMemberShortLinks:(NSDictionary<NSString *, NSString *> *)links {
+    return [self syncMemberShortLinks:links complete:YES revokedWxids:nil];
+}
+
+- (BOOL)syncMemberShortLinks:(NSDictionary<NSString *, NSString *> *)links
+                    complete:(BOOL)complete
+                revokedWxids:(NSArray<NSString *> *)revokedWxids {
+    if (![links isKindOfClass:[NSDictionary class]]) return NO;
+    [_lock lock];
+    NSMutableDictionary<NSString *, NSString *> *normalized = [NSMutableDictionary dictionary];
+    for (id rawKey in links) {
+        if (![rawKey isKindOfClass:[NSString class]] || ![rawKey length]) continue;
+        id rawVal = links[rawKey];
+        if (![[self class] isValidMemberShortLink:rawVal]) continue;
+        NSString *resolved = [self resolvedWxidForWxid:rawKey] ?: rawKey;
+        if (normalized[resolved] && ![rawKey isEqualToString:resolved]) continue;
+        normalized[resolved] = [(NSString *)rawVal stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
+    NSMutableSet<NSString *> *revokedSet = [NSMutableSet set];
+    if ([revokedWxids isKindOfClass:[NSArray class]]) {
+        for (id rawRev in revokedWxids) {
+            if (![rawRev isKindOfClass:[NSString class]] || ![rawRev length]) continue;
+            NSString *resolved = [self resolvedWxidForWxid:rawRev] ?: rawRev;
+            if (!normalized[resolved]) [revokedSet addObject:resolved];
+        }
+    }
+    NSMutableDictionary<NSString *, id> *previousValues = [NSMutableDictionary dictionary];
+    BOOL changed = NO;
+    for (NSString *wxid in _db.allKeys) {
+        if ([wxid hasPrefix:@"__"]) continue;
+        NSMutableDictionary *b = _db[wxid];
+        if (![b isKindOfClass:[NSMutableDictionary class]]) continue;
+        NSString *cur = [b[@"memberShortLink"] isKindOfClass:[NSString class]] ? b[@"memberShortLink"] : nil;
+        NSString *next = normalized[wxid];
+        BOOL shouldClear = (next == nil) && (complete || [revokedSet containsObject:wxid]);
+        if (!next && !shouldClear) continue;
+        if ((cur == nil && next == nil) || (cur && next && [cur isEqualToString:next])) continue;
+        previousValues[wxid] = cur ?: [NSNull null];
+        if (next) b[@"memberShortLink"] = next;
+        else [b removeObjectForKey:@"memberShortLink"];
+        changed = YES;
+    }
+    if (!changed) {
+        [_lock unlock];
+        return YES;
+    }
+    BOOL wasDirty = self.dirty;
+    BOOL saved = [self writeDatabase_unlockedWithNotification:NO];
+    if (!saved) {
+        NSLog(@"[WeChatPoints] syncMemberShortLinks write failed (complete=%d, count=%lu)",
+              (int)complete, (unsigned long)previousValues.count);
+        for (NSString *wxid in previousValues) {
+            NSMutableDictionary *b = _db[wxid];
+            id oldVal = previousValues[wxid];
+            if ([oldVal isKindOfClass:[NSString class]]) b[@"memberShortLink"] = oldVal;
+            else [b removeObjectForKey:@"memberShortLink"];
+        }
+        self.dirty = wasDirty;
+    }
+    [_lock unlock];
+    return saved;
+}
+
 #pragma mark - 待补发认领码（M-N2/M10）
 
 - (NSString *)pendingClaimPath {
@@ -1731,6 +1855,27 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
         [_lock unlock];
         if (error) *error = WXStoreError(@"当前账本处于未校验恢复保护状态，请先核对账本。");
         return NO;
+    }
+    NSMutableDictionary<NSString *, NSString *> *previousShortLinks = [NSMutableDictionary dictionary];
+    for (NSString *wxid in _db.allKeys) {
+        if ([wxid hasPrefix:@"__"]) continue;
+        NSMutableDictionary *b = _db[wxid];
+        if ([b isKindOfClass:[NSMutableDictionary class]] && [b[@"memberShortLink"] isKindOfClass:[NSString class]]) {
+            previousShortLinks[wxid] = b[@"memberShortLink"];
+            [b removeObjectForKey:@"memberShortLink"];
+        }
+    }
+    if (previousShortLinks.count) {
+        BOOL wasDirty = self.dirty;
+        if (![self writeDatabase_unlockedWithNotification:NO]) {
+            for (NSString *wxid in previousShortLinks) {
+                _db[wxid][@"memberShortLink"] = previousShortLinks[wxid];
+            }
+            self.dirty = wasDirty;
+            [_lock unlock];
+            if (error) *error = WXStoreError(@"清理旧来源短链缓存失败，已中止重置拉取游标。");
+            return NO;
+        }
     }
     NSString *path = [self cloudCheckpointPath];
     if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
@@ -2152,6 +2297,10 @@ static BOOL WXOrderWriteMayContinue(NSInteger step) {
             dst[@"memberLinkToken"] = src[@"memberLinkToken"];
             if (src[@"memberLinkCreatedAt"]) dst[@"memberLinkCreatedAt"] = src[@"memberLinkCreatedAt"];
         }
+    }
+    if (![[self class] isValidMemberShortLink:dst[@"memberShortLink"]] &&
+        [[self class] isValidMemberShortLink:src[@"memberShortLink"]]) {
+        dst[@"memberShortLink"] = src[@"memberShortLink"];
     }
     NSDictionary *sourceShipping = [self shippingForWxid:sourceWxid];
     NSMutableDictionary *targetShipping = [[self shippingForWxid:targetWxid] mutableCopy];

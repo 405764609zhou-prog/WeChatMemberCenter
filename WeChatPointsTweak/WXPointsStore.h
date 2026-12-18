@@ -132,6 +132,18 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 - (NSDate *)memberLinkCreatedAtForWxid:(NSString *)wxid;
 /// 该客户的专链完整链接（kWXMemberMallURL + ?t=token），没有 token 返回 nil。
 - (NSString *)memberLinkForWxid:(NSString *)wxid;
+/// 校验是否为合法且匹配当前受信任商城域名的 3 位专属短链（如 https://zyibo.cn/abU）。
++ (BOOL)isValidMemberShortLink:(NSString *)link;
+/// 本地缓存的 3 位专属短链（不阻塞网络），无缓存或无效返回 nil。
+- (NSString *)memberShortLinkForWxid:(NSString *)wxid;
+/// 写入或清除本地缓存的 3 位专属短链；落盘失败返回 NO。
+- (BOOL)setMemberShortLink:(NSString *)link forWxid:(NSString *)wxid;
+/// 按云端下发的有效短链映射批量刷新本地缓存（complete=YES 时清理不在映射中的已撤销短链；complete=NO 时仅清理 revokedWxids 指定的撤销客户）。
+- (BOOL)syncMemberShortLinks:(NSDictionary<NSString *, NSString *> *)links
+                    complete:(BOOL)complete
+                revokedWxids:(NSArray<NSString *> *)revokedWxids;
+/// 兼容旧签名（默认 complete=YES）。
+- (BOOL)syncMemberShortLinks:(NSDictionary<NSString *, NSString *> *)links;
 
 #pragma mark - 待补发认领码（M-N2/M10）
 

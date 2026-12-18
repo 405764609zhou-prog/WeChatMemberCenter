@@ -163,8 +163,9 @@ static NSString * const kWXDefaultNoticeRankTitle = @"目前排名";
 // 客户通知里排名默认关闭（可在「客户通知」随时一键开启）
 static BOOL const kWXDefaultShowRankInNotice = NO;
 
-// 默认显示升级提醒、默认开启重复确认、默认关闭测试模式
+// 默认显示升级提醒、默认附带会员礼遇入口、默认开启重复确认、默认关闭测试模式
 static BOOL const kWXDefaultShowUpgradeReminder = YES;
+static BOOL const kWXDefaultShowMemberLinkInNotice = YES;
 static BOOL const kWXDefaultDuplicateConfirm = YES;
 static NSInteger const kWXDefaultDuplicateWindowSeconds = 10;
 static BOOL const kWXDefaultTestMode = NO;
@@ -235,11 +236,16 @@ static BOOL const kWXDefaultBlockSpacing = NO;
 // 留空 = 用内置默认文案。
 static NSString * const kWXDefaultUpgradeReminderTemplate = @"距离升级：差 {差额米数} 米升级【{下一等级}】";
 static NSString * const kWXDefaultUpgradeBenefitTemplate  = @"升级后可享：\n{下一等级福利}";
+static NSString * const kWXDefaultMemberLinkTemplate      = @"✦ 会员专属商城 ✦\n"
+    @"尊敬的客户：\n"
+    @"您的会员商城已开启：{专属短链}\n"
+    @"输入密码，即可查询积分兑换臻选好礼。\n"
+    @"温馨提示：本链接为您个人专属，请妥善保管，切勿转发或告知他人，以免积分权益受损。";
 
 #pragma mark - 9. v0.5 新增：版本号 / hook 点 / 密码保护动作
 
 // 插件版本号（后台首页显示，方便一眼确认注入的是不是最新版）
-static NSString * const kWXPluginVersion = @"0.21.6";
+static NSString * const kWXPluginVersion = @"0.21.7";
 
 // 配置结构版本号：升级时若低于此值，执行一次性迁移（如替换旧通知模板、初始化文案块/板块顺序）
 static NSInteger const kWXSettingsSchemaVersion = 8;

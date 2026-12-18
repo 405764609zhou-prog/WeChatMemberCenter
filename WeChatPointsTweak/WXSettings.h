@@ -46,6 +46,8 @@
 @property (nonatomic, copy) NSString *noticeRankTitle;
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *noticeFieldTitles;
 @property (nonatomic, assign) BOOL showUpgradeReminder;
+@property (nonatomic, assign) BOOL showMemberLinkInNotice;
+@property (nonatomic, copy) NSString *memberLinkTemplate;
 
 #pragma mark - 自定义展示区（元素：title/content/enabled）
 @property (nonatomic, copy) NSArray<NSDictionary *> *customBlocks;
@@ -148,6 +150,11 @@
                             meters:(NSInteger)meters
                               note:(NSString *)note
                              isAdd:(BOOL)isAdd;
+
+/// 渲染任意会员专属链接模板（替换 {专属短链}，缺失占位符时自动换行兜底追加短链）
++ (NSString *)renderMemberLinkTemplate:(NSString *)templateText forLink:(NSString *)shortLink;
+/// 渲染会员专属链接发送文案（替换 {专属短链}，缺失占位符时自动换行兜底追加短链）
+- (NSString *)renderMemberLinkMessageForLink:(NSString *)shortLink;
 
 /// 管理面板里的模板预览（固定示例数据，不依赖当前客户）
 - (NSString *)previewNoticeText;

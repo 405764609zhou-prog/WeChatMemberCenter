@@ -1312,9 +1312,12 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
         completion:^(NSDictionary *result, NSError *error) {
         if (error) { reply(nil, error); return; }
         NSString *link = result[@"link"];
-        if ([link isKindOfClass:NSString.class] &&
-            [link rangeOfString:@"^https://zyibo\\.cn/[A-Za-z0-9]{3}\\z" options:NSRegularExpressionSearch].location == 0) {
-            reply(link, nil);
+        if ([WXPointsStore isValidMemberShortLink:link]) {
+            NSString *cleanLink = [link stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            dispatch_async(self.queue, ^{
+                [[WXPointsStore sharedStore] setMemberShortLink:cleanLink forWxid:customer];
+            });
+            reply(cleanLink, nil);
         } else {
             reply(nil, [self errorWithCode:9 message:@"商城未返回有效的三位专链，请检查同步地址"]);
         }
@@ -1648,7 +1651,9 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
                 return;
             }
             pages++;
-            NSString *path = [NSString stringWithFormat:@"/sync/pull?since_id=%lld&limit=100&scope=cloud", cursor];
+            NSString *path = pages == 1
+                ? [NSString stringWithFormat:@"/sync/pull?since_id=%lld&limit=100&scope=cloud&include_short_links=1", cursor]
+                : [NSString stringWithFormat:@"/sync/pull?since_id=%lld&limit=100&scope=cloud", cursor];
             [self requestMethod:@"GET" path:path body:nil attempt:0 completion:^(NSDictionary *result, NSError *error) {
                 __strong typeof(weakSelf) strongSelf = weakSelf;
                 if (!strongSelf) {
@@ -1679,6 +1684,14 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
                     }
                     totalFetched += events.count;
                     totalApplied += applied;
+                    NSDictionary *shortLinks = result[@"short_links"];
+                    if ([shortLinks isKindOfClass:NSDictionary.class]) {
+                        BOOL complete = [result[@"short_links_complete"] isKindOfClass:NSNumber.class]
+                            ? [result[@"short_links_complete"] boolValue] : NO;
+                        NSArray *revoked = [result[@"revoked_short_link_wxids"] isKindOfClass:NSArray.class]
+                            ? result[@"revoked_short_link_wxids"] : nil;
+                        [[WXPointsStore sharedStore] syncMemberShortLinks:shortLinks complete:complete revokedWxids:revoked];
+                    }
                     long long nextCursor = next.longLongValue;
                     BOOL hasMore = [result[@"has_more"] isKindOfClass:NSNumber.class] &&
                         [result[@"has_more"] boolValue] && nextCursor > cursor;

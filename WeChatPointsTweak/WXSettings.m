@@ -74,6 +74,8 @@ static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLe
         @"noticeRankTitle":     kWXDefaultNoticeRankTitle,
         @"noticeFieldTitles":   @{},
         @"showUpgradeReminder": @(kWXDefaultShowUpgradeReminder),
+        @"showMemberLinkInNotice": @(kWXDefaultShowMemberLinkInNotice),
+        @"memberLinkTemplate":  kWXDefaultMemberLinkTemplate,
         @"customBlocks":        kWXDefaultCustomBlocks,
         @"repurchaseEnabled":   @(kWXDefaultRepurchaseEnabled),
         @"repurchaseDays":      @(kWXDefaultRepurchaseDays),
@@ -194,6 +196,10 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     self.noticeRankTitle    = [d[@"noticeRankTitle"] isKindOfClass:NSString.class] ? d[@"noticeRankTitle"] : kWXDefaultNoticeRankTitle;
     self.noticeFieldTitles  = [d[@"noticeFieldTitles"] isKindOfClass:NSDictionary.class] ? d[@"noticeFieldTitles"] : @{};
     self.showUpgradeReminder = WXBoolValue(d[@"showUpgradeReminder"],[defs[@"showUpgradeReminder"] boolValue]);
+    self.showMemberLinkInNotice = WXBoolValue(d[@"showMemberLinkInNotice"], [defs[@"showMemberLinkInNotice"] boolValue]);
+    NSString *rawLinkTpl = [d[@"memberLinkTemplate"] isKindOfClass:[NSString class]] ? d[@"memberLinkTemplate"] : @"";
+    self.memberLinkTemplate = [rawLinkTpl stringByTrimmingCharactersInSet:ws].length > 0
+        ? rawLinkTpl : defs[@"memberLinkTemplate"];
 
     self.repurchaseEnabled   = WXBoolValue(d[@"repurchaseEnabled"],  [defs[@"repurchaseEnabled"] boolValue]);
     self.repurchaseDays      = WXIntegerValue(d[@"repurchaseDays"],  [defs[@"repurchaseDays"] integerValue]);
@@ -550,6 +556,8 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         @"noticeRankTitle":     self.noticeRankTitle.length ? self.noticeRankTitle : kWXDefaultNoticeRankTitle,
         @"noticeFieldTitles":   self.noticeFieldTitles ?: @{},
         @"showUpgradeReminder": @(self.showUpgradeReminder),
+        @"showMemberLinkInNotice": @(self.showMemberLinkInNotice),
+        @"memberLinkTemplate":  self.memberLinkTemplate.length ? self.memberLinkTemplate : kWXDefaultMemberLinkTemplate,
         @"customBlocks":        self.customBlocks ?: @[],
         @"repurchaseEnabled":   @(self.repurchaseEnabled),
         @"repurchaseDays":      @(self.repurchaseDays),
@@ -642,10 +650,10 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 + (NSString *)refreshedPurchaseNoticeTemplate {
     return @"{客户名}\n本次拿货已登记 ✅\n\n"
         @"本次登记：{本次米数} 米（已到账）\n可用积分：{当前积分} 分\n\n"
-        @"会员等级：{等级}\n享受福利：{等级福利}\n{升级提醒}\n\n"
+        @"会员等级：{等级}\n享受福利：{等级福利}\n{升级提醒}\n会员商城：{专属短链}\n\n"
         @"{排名行}\n伙伴推荐：{累计推荐人数} 人 [握手]\n"
         @"运费补贴：{运费补贴余额} 元\n有效期限：{运费有效期限}\n\n"
-        @"会员商城：{商城网址}\n\n感谢支持，有事随时喊我~";
+        @"感谢支持，有事随时喊我~";
 }
 
 static NSString *WXNoticeExpiryDay(NSDate *exclusiveEnd) {
@@ -1081,6 +1089,29 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
     return [parts componentsJoinedByString:(spacing ? @"\n\n" : @"\n")];
 }
 
++ (NSString *)renderMemberLinkTemplate:(NSString *)templateText forLink:(NSString *)shortLink {
+    NSString *cleanLink = [shortLink isKindOfClass:[NSString class]]
+        ? [shortLink stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        : @"";
+    NSString *tpl = [templateText isKindOfClass:[NSString class]] ? templateText : @"";
+    if (![tpl stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length) {
+        tpl = kWXDefaultMemberLinkTemplate;
+    }
+    if (!cleanLink.length) {
+        return tpl;
+    }
+    if ([tpl rangeOfString:@"{专属短链}"].location != NSNotFound) {
+        return [tpl stringByReplacingOccurrencesOfString:@"{专属短链}" withString:cleanLink];
+    }
+    // 渲染兜底：若模板被误删 {专属短链} 占位符，自动换行追加短链，确保绝不发空链
+    NSString *trimmedEnd = [tpl stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+    return [NSString stringWithFormat:@"%@\n%@", trimmedEnd, cleanLink];
+}
+
+- (NSString *)renderMemberLinkMessageForLink:(NSString *)shortLink {
+    return [[self class] renderMemberLinkTemplate:self.memberLinkTemplate forLink:shortLink];
+}
+
 - (NSString *)renderWithName:(NSString *)name
                       points:(NSInteger)points
                       meters:(NSInteger)meters
@@ -1090,7 +1121,25 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                   metersDelta:(NSInteger)metersDelta
                         note:(NSString *)note
                        isAdd:(BOOL)isAdd
-                 templateOverride:(NSString *)templateOverride freight:(NSDictionary *)freight {
+                 templateOverride:(NSString *)templateOverride
+                     freight:(NSDictionary *)freight {
+    return [self renderWithName:name points:points meters:meters rank:rank referrals:referrals
+                          delta:delta metersDelta:metersDelta note:note isAdd:isAdd
+               templateOverride:templateOverride freight:freight memberShortLink:nil];
+}
+
+- (NSString *)renderWithName:(NSString *)name
+                      points:(NSInteger)points
+                      meters:(NSInteger)meters
+                        rank:(NSUInteger)rank
+                  referrals:(NSUInteger)referrals
+                       delta:(NSInteger)delta
+                  metersDelta:(NSInteger)metersDelta
+                        note:(NSString *)note
+                       isAdd:(BOOL)isAdd
+                 templateOverride:(NSString *)templateOverride
+                     freight:(NSDictionary *)freight
+             memberShortLink:(NSString *)memberShortLink {
     NSDictionary *lv = [self levelForMeters:meters];
     NSString *template = templateOverride ?: (isAdd ? [self purchaseNoticeTemplate] : nil);
     if (!template.length && self.noticeUseBlocks) {
@@ -1131,6 +1180,9 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
     NSDictionary *upgrade = [self upgradeNoticeVariablesForMeters:meters];
     NSInteger balance = [freight[@"balance"] integerValue];
     NSString *expiration = freight.count ? [WXFreightStore expirationSummaryForAccount:freight] : @"";
+    NSString *cleanShortLink = (isAdd && self.showMemberLinkInNotice && [WXPointsStore isValidMemberShortLink:memberShortLink])
+        ? [memberShortLink stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        : @"";
     NSDictionary *vars = @{
         @"{客户名}":   name.length > 0 ? name : self.salutationFallback,
         @"{称呼}":     name.length > 0 ? name : self.salutationFallback,
@@ -1149,12 +1201,64 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
         @"{备注}":     note ?: @"",
         @"{运费补贴余额}": [WXFreightStore amountFromCents:balance],
         @"{运费有效期限}": expiration,
-        @"{商城网址}": [WXSyncService currentMallURL] ?: @""
+        @"{专属短链}": cleanShortLink,
+        @"{商城网址}": cleanShortLink.length ? cleanShortLink : ([WXSyncService currentMallURL] ?: @"")
     };
 
     NSCharacterSet *whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
     NSMutableArray<NSString *> *renderedLines = [NSMutableArray array];
     NSMutableArray *sourceLines = [[template componentsSeparatedByString:@"\n"] mutableCopy];
+    BOOL hasLegacyMallUrlLine = NO;
+    for (NSUInteger i = 0; i < sourceLines.count; i++) {
+        NSString *line = sourceLines[i];
+        if ([line containsString:@"{商城网址}"]) {
+            hasLegacyMallUrlLine = YES;
+            // 统一将历史采购模板的 {商城网址} 视为专属短链位，避免回退普通首页链接
+            sourceLines[i] = [line stringByReplacingOccurrencesOfString:@"{商城网址}" withString:@"{专属短链}"];
+        }
+    }
+    BOOL hasShortLinkSlot = [template containsString:@"{专属短链}"] || hasLegacyMallUrlLine;
+    if (isAdd && self.showMemberLinkInNotice && cleanShortLink.length > 0 && !hasShortLinkSlot) {
+        NSUInteger upgradeIdx = NSNotFound;
+        if (self.showUpgradeReminder && [upgrade[@"{升级提醒}"] length] > 0) {
+            upgradeIdx = [sourceLines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
+                return [line containsString:@"{升级提醒}"];
+            }];
+        }
+        NSUInteger insertAt = NSNotFound;
+        if (upgradeIdx != NSNotFound) {
+            insertAt = upgradeIdx + 1;
+        } else {
+            NSUInteger fallbackAnchor = [sourceLines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
+                return [line containsString:@"{等级福利}"];
+            }];
+            if (fallbackAnchor == NSNotFound) {
+                fallbackAnchor = [sourceLines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
+                    return [line containsString:@"{等级}"];
+                }];
+            }
+            if (fallbackAnchor != NSNotFound) {
+                insertAt = fallbackAnchor + 1;
+            } else {
+                // 兜底：插在末尾非空落款行前的空行之前（忽略动态占位符行）
+                NSUInteger lastFooter = NSNotFound;
+                for (NSInteger idx = (NSInteger)sourceLines.count - 1; idx >= 0; idx--) {
+                    NSString *t = [sourceLines[(NSUInteger)idx] stringByTrimmingCharactersInSet:whitespace];
+                    if (t.length > 0 && ![t hasPrefix:@"{"]) {
+                        lastFooter = (NSUInteger)idx;
+                        break;
+                    }
+                }
+                if (lastFooter != NSNotFound && lastFooter > 0 &&
+                    [[sourceLines[lastFooter - 1] stringByTrimmingCharactersInSet:whitespace] length] == 0) {
+                    insertAt = lastFooter - 1;
+                } else {
+                    insertAt = lastFooter != NSNotFound ? lastFooter : sourceLines.count;
+                }
+            }
+        }
+        [sourceLines insertObject:@"会员商城：{专属短链}" atIndex:insertAt];
+    }
     if (isAdd && self.showReferralCountInNotice && ![template containsString:@"{累计推荐人数}"]) {
         NSUInteger insert = [sourceLines indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger index, BOOL *stop) {
             return [line containsString:@"{升级提醒}"] || [line containsString:@"{自定义内容}"];
@@ -1177,7 +1281,20 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
             [sourceLines insertObject:@"有效期限：{运费有效期限}" atIndex:index];
         }
     }
-    for (NSString *line in sourceLines) {
+    for (NSString *rawLine in sourceLines) {
+        NSString *line = rawLine;
+        if ([line containsString:@"{专属短链}"] && !cleanShortLink.length) {
+            NSString *withoutToken = [[line stringByReplacingOccurrencesOfString:@"{专属短链}" withString:@""]
+                stringByTrimmingCharactersInSet:whitespace];
+            // 独立商城短链行（如「会员商城：{专属短链}」「商城入口:{专属短链}」）无短链时整行跳过；
+            // 若自定义模板将其他正文与 {专属短链} 写在同一行，仅移除短链占位符保留正文。
+            if (!withoutToken.length ||
+                [withoutToken rangeOfString:@"^(?:会员商城|商城入口|商城网址|专属短链|专属链接)[：:]?\\z"
+                                    options:NSRegularExpressionSearch].location == 0) {
+                continue;
+            }
+            line = withoutToken;
+        }
         if (([line containsString:@"{运费补贴余额}"] && (!self.showFreightBalanceInNotice || !freight.count)) ||
             ([line containsString:@"{运费有效期限}"] && (!self.showFreightExpiryInNotice || !expiration.length))) continue;
         if ((!self.showReferralCountInNotice && [line containsString:@"{累计推荐人数}"]) ||
@@ -1243,7 +1360,8 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                      metersDelta:meters
                            note:note
                           isAdd:isAdd templateOverride:nil freight:isAdd && (self.showFreightBalanceInNotice || self.showFreightExpiryInNotice)
-        ? [[WXFreightStore shared] summaryForCustomer:wxid at:NSDate.date] : nil];
+        ? [[WXFreightStore shared] summaryForCustomer:wxid at:NSDate.date] : nil
+                memberShortLink:isAdd && self.showMemberLinkInNotice ? [store memberShortLinkForWxid:wxid] : nil];
 }
 
 - (NSString *)previewNoticeForWxid:(NSString *)wxid
@@ -1267,7 +1385,8 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                      metersDelta:meters
                            note:note
                           isAdd:isAdd templateOverride:nil freight:isAdd && (self.showFreightBalanceInNotice || self.showFreightExpiryInNotice)
-        ? [[WXFreightStore shared] summaryForCustomer:wxid at:NSDate.date] : nil];
+        ? [[WXFreightStore shared] summaryForCustomer:wxid at:NSDate.date] : nil
+                memberShortLink:isAdd && self.showMemberLinkInNotice ? [store memberShortLinkForWxid:wxid] : nil];
 }
 
 - (NSString *)previewNoticeText {
@@ -1283,7 +1402,8 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                           delta:2000
                      metersDelta:2000
                            note:@"预览备注（不会发送）"
-                          isAdd:YES templateOverride:text freight:@{@"balance":@0}];
+                          isAdd:YES templateOverride:text freight:@{@"balance":@0}
+                memberShortLink:self.showMemberLinkInNotice ? @"https://zyibo.cn/abU" : nil];
 }
 
 @end

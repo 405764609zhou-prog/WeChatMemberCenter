@@ -507,6 +507,7 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     NSString *draft = [settings freightNoticeForEntry:grant[@"entry"] customer:customer];
     [self check:[draft containsString:@"本次补贴：5.00 元"] && [draft containsString:@"有效期限："]
         message:@"Freight grant draft was missing the recorded amount or expiry"];
+    [[WXPointsStore sharedStore] setMemberShortLink:@"https://zyibo.cn/abU" forWxid:previewCustomer];
     settings.memberNoticeTemplates = @{WXMemberPurchaseKind:[WXSettings refreshedPurchaseNoticeTemplate]};
     settings.showFreightBalanceInNotice = YES;
     settings.showFreightExpiryInNotice = NO;
@@ -516,8 +517,12 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     NSString *dateOnly = [settings renderNoticeForWxid:previewCustomer delta:100 meters:100 note:nil isAdd:YES];
     [self check:[balanceOnly containsString:@"运费补贴：5.00 元"] && ![balanceOnly containsString:@"有效期限："] &&
         ![dateOnly containsString:@"运费补贴："] && [dateOnly containsString:@"到期 5.00 元"] &&
-        [balanceOnly containsString:@"可用积分："] && [dateOnly containsString:@"会员商城："]
+        [balanceOnly containsString:@"可用积分："] && [dateOnly containsString:@"会员商城：https://zyibo.cn/abU"]
         message:@"Purchase notices did not respect independent freight fields"];
+    [[WXPointsStore sharedStore] setMemberShortLink:nil forWxid:previewCustomer];
+    NSString *noLinkRefreshed = [settings renderNoticeForWxid:previewCustomer delta:100 meters:100 note:nil isAdd:YES];
+    [self check:![noLinkRefreshed containsString:@"会员商城："]
+        message:@"Refreshed purchase notice should omit member link line when short link is missing"];
     settings.memberNoticeTemplates = oldTemplates;
     settings.showFreightBalanceInNotice = oldBalance;
     settings.showFreightExpiryInNotice = oldExpiry;
@@ -3376,6 +3381,63 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
     [self check:order && [store metersForWxid:customer] == 50 &&
         [[freight summaryForCustomer:customer at:now][@"balance"] integerValue] == 600
         message:@"Combined order and freight debit did not commit together"];
+
+    // 校验会员礼遇入口（专属短链）开关与专属链接文案模板
+    WXSettings *cfg = WXSettings.shared;
+    BOOL prevShowLink = cfg.showMemberLinkInNotice;
+    NSString *prevLinkTpl = cfg.memberLinkTemplate;
+    [store setMemberShortLink:nil forWxid:customer];
+    cfg.showMemberLinkInNotice = YES;
+    NSString *noticeNoLink = [cfg renderNoticeForWxid:customer delta:53 meters:53 note:@"" isAdd:YES];
+    [self check:![noticeNoLink containsString:@"会员商城："] && ![noticeNoLink containsString:@"(null)"]
+        message:@"Notice should omit member mall link when short link cache is empty"];
+
+    [store setMemberShortLink:@"https://zyibo.cn/abU" forWxid:customer];
+    NSString *noticeWithLink = [cfg renderNoticeForWxid:customer delta:53 meters:53 note:@"" isAdd:YES];
+    [self check:[noticeWithLink containsString:@"会员商城：https://zyibo.cn/abU"] &&
+        ![noticeWithLink containsString:@"\n\n\n"]
+        message:@"Notice did not include valid cached short link cleanly"];
+
+    cfg.showMemberLinkInNotice = NO;
+    NSString *noticeLinkOff = [cfg renderNoticeForWxid:customer delta:53 meters:53 note:@"" isAdd:YES];
+    [self check:![noticeLinkOff containsString:@"会员商城：https://zyibo.cn/abU"]
+        message:@"Notice still rendered member mall link when toggle was off"];
+
+    cfg.memberLinkTemplate = kWXDefaultMemberLinkTemplate;
+    NSString *defLinkMsg = [cfg renderMemberLinkMessageForLink:@"https://zyibo.cn/abU"];
+    NSString *expectedDefLinkMsg = @"✦ 会员专属商城 ✦\n"
+        @"尊敬的客户：\n"
+        @"您的会员商城已开启：https://zyibo.cn/abU\n"
+        @"输入密码，即可查询积分兑换臻选好礼。\n"
+        @"温馨提示：本链接为您个人专属，请妥善保管，切勿转发或告知他人，以免积分权益受损。";
+    [self check:[defLinkMsg isEqualToString:expectedDefLinkMsg]
+        message:@"Default member link template did not render exact verbatim text"];
+
+    // 校验短链校验拒绝非当前受信任域名，并校验退货通知不附带短链
+    [self check:![WXPointsStore isValidMemberShortLink:@"https://evil.example/abU"] &&
+        ![WXPointsStore isValidMemberShortLink:@"https://zyibo.cn/abU?x=1"]
+        message:@"isValidMemberShortLink accepted untrusted host or query string"];
+    cfg.showMemberLinkInNotice = YES;
+    [store setMemberShortLink:@"https://zyibo.cn/abU" forWxid:customer];
+    NSString *subNoticeWithLink = [cfg renderNoticeForWxid:customer delta:-10 meters:-10 note:@"" isAdd:NO];
+    [self check:![subNoticeWithLink containsString:@"会员商城："]
+        message:@"Sub/return notice should not include member short link"];
+
+    cfg.memberLinkTemplate = @"自定义文案不带占位符";
+    NSString *fallbackLinkMsg = [cfg renderMemberLinkMessageForLink:@"https://zyibo.cn/abU"];
+    [self check:[fallbackLinkMsg isEqualToString:@"自定义文案不带占位符\nhttps://zyibo.cn/abU"]
+        message:@"Member link template missing placeholder did not append fallback link"];
+
+    [store syncMemberShortLinks:@{ customer: @"https://zyibo.cn/k8x" } complete:NO revokedWxids:nil];
+    [self check:[[store memberShortLinkForWxid:customer] isEqualToString:@"https://zyibo.cn/k8x"]
+        message:@"syncMemberShortLinks partial update did not update active short link"];
+    [store syncMemberShortLinks:@{} complete:NO revokedWxids:@[customer]];
+    [self check:[store memberShortLinkForWxid:customer] == nil
+        message:@"syncMemberShortLinks partial revoke did not clear revoked short link"];
+
+    cfg.showMemberLinkInNotice = prevShowLink;
+    cfg.memberLinkTemplate = prevLinkTpl;
+    [cfg save];
 }
 @end
 

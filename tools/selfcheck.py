@@ -721,8 +721,11 @@ if "resetCloudCheckpointsForSourceRebind" not in service or "Domain migration pu
     errors.append("缺少商城域名迁移重绑或去重烟测")
 if 'result[@"link"]' not in service or '/sync/link' not in service or '?t=' in service or 'memberLinkTokenForWxid:' in service:
     errors.append("会员专链必须从商城取得，不能回退到本机长链")
-if '商城统一密码' not in popup or '认领码' in popup or '?code=' in popup:
-    errors.append("会员专链发送文案未适配统一密码")
+cfg_h = read(os.path.join(MAIN_DIR, "WXConfig.h"))
+if "renderMemberLinkMessageForLink:" not in popup or "认领码" in popup or "?code=" in popup:
+    errors.append("会员专链弹窗必须走统一模板渲染且不能残留认领码文案")
+if "kWXDefaultMemberLinkTemplate" not in cfg_h or "{专属短链}" not in cfg_h or "输入密码" not in cfg_h:
+    errors.append("会员专链默认文案模板未包含统一密码提示与 {专属短链} 占位符")
 
 # ---------- 输出 ----------
 print("=" * 62)

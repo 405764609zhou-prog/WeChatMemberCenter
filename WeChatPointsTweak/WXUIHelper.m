@@ -6,8 +6,10 @@
 #import "WXMemberUI.h"
 #import "WXUIHelper.h"
 #import "WXConfig.h"
+#import "WXSettings.h"
 #import "WXPointsStore.h"
 #import "WXSyncService.h"
+#import "WXContactHelper.h"
 #import "WXInputHelper.h"
 
 @implementation WXUIHelper
@@ -57,18 +59,22 @@
             return;
         }
         [store clearPendingClaimCodeForWxid:customer];
-        NSString *copyPayload = [NSString stringWithFormat:@"您的会员商城专属链接：\n%@\n首次登录请输入客服告知的商城统一密码，请勿转发链接。", link];
+        NSString *copyPayload = [[WXSettings shared] renderMemberLinkMessageForLink:link];
         NSString *message = [NSString stringWithFormat:@"客户：%@\n\n%@", name, copyPayload];
         UIAlertController *alert = [self copyAlertWithTitle:[NSString stringWithFormat:@"会员专链 · %@", name]
             message:message copyText:copyPayload copyButtonTitle:@"复制发给客户"];
         if (copyPayload.length) {
             [alert addAction:[UIAlertAction actionWithTitle:@"填入当前聊天框" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                if ([WXInputHelper fillInputWithText:copyPayload]) {
+                UIViewController *visible = [self topViewController];
+                NSString *activeChat = [WXContactHelper accountForChatController:visible];
+                NSString *resolvedActive = activeChat.length ? ([store resolvedWxidForWxid:activeChat] ?: activeChat) : nil;
+                BOOL chatMatches = resolvedActive.length > 0 && [resolvedActive isEqualToString:customer];
+                if (chatMatches && [WXInputHelper fillInputWithText:copyPayload]) {
                     [WXMemberUI showToast:@"已填入聊天输入框"];
                 } else {
                     [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":copyPayload}]
                                                      options:@{UIPasteboardOptionLocalOnly:@YES}];
-                    [WXMemberUI showToast:@"未在聊天页，已复制到剪贴板"];
+                    [WXMemberUI showToast:activeChat.length ? @"当前聊天已切换，已复制到剪贴板防误填" : @"未在聊天页，已复制到剪贴板"];
                 }
             }]];
         }

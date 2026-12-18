@@ -100,6 +100,10 @@ static void WXPopOrDismiss(UIViewController *vc) {
 @property (nonatomic, copy) NSString *initialText;
 @property (nonatomic, copy) NSString *editorTitle;
 @property (nonatomic, copy) NSString *tips;
+@property (nonatomic, copy) NSString *footerTip;
+@property (nonatomic, copy) NSString *resetButtonTitle;
+@property (nonatomic, copy) NSString *(^onReset)(void);
+@property (nonatomic, copy) NSString *(^validateBeforeSave)(NSString *text);
 @property (nonatomic, copy) void (^onSave)(NSString *text);
 @property (nonatomic, copy) BOOL (^saveValidatedText)(NSString *text);
 @property (nonatomic, strong) UITextView *textView;
@@ -173,20 +177,81 @@ static void WXPopOrDismiss(UIViewController *vc) {
     self.textView.textContainerInset = UIEdgeInsetsMake(12, 10, 12, 10);
     [self.view addSubview:self.textView];
 
+    UIView *footerBar = nil;
+    if (self.footerTip.length > 0 || self.resetButtonTitle.length > 0) {
+        NSMutableArray<UIView *> *footerItems = [NSMutableArray array];
+        if (self.footerTip.length > 0) {
+            UILabel *ft = [UILabel new];
+            ft.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+            ft.adjustsFontForContentSizeCategory = YES;
+            ft.textColor = [UIColor secondaryLabelColor];
+            ft.numberOfLines = 0;
+            ft.text = self.footerTip;
+            [footerItems addObject:ft];
+        }
+        if (self.resetButtonTitle.length > 0) {
+            UIButton *resetBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+            [resetBtn setTitle:self.resetButtonTitle forState:UIControlStateNormal];
+            resetBtn.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+            resetBtn.backgroundColor = WXUISurface();
+            resetBtn.layer.cornerRadius = 10;
+            [resetBtn.heightAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;
+            [resetBtn addTarget:self action:@selector(resetToDefaultText) forControlEvents:UIControlEventTouchUpInside];
+
+            UIButton *saveBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+            [saveBtn setTitle:@"保存" forState:UIControlStateNormal];
+            [saveBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            saveBtn.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+            saveBtn.backgroundColor = WXUIAccent();
+            saveBtn.layer.cornerRadius = 10;
+            [saveBtn.heightAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;
+            [saveBtn addTarget:self action:@selector(save) forControlEvents:UIControlEventTouchUpInside];
+
+            UIStackView *btnRow = WXUIStack(@[resetBtn, saveBtn], UILayoutConstraintAxisHorizontal, 10);
+            btnRow.distribution = UIStackViewDistributionFillEqually;
+            [footerItems addObject:btnRow];
+        }
+        footerBar = WXUIStack(footerItems, UILayoutConstraintAxisVertical, 8);
+        footerBar.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:footerBar];
+        [NSLayoutConstraint activateConstraints:@[
+            [footerBar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+            [footerBar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        ]];
+    }
+
     NSLayoutYAxisAnchor *topAnchor = toolbar ? toolbar.bottomAnchor : safe.topAnchor;
-    self.bottomConstraint = [self.textView.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16];
-    [NSLayoutConstraint activateConstraints:@[
-        [self.textView.topAnchor constraintEqualToAnchor:topAnchor constant:(toolbar ? 10 : 16)],
-        [self.textView.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-        [self.textView.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-        self.bottomConstraint,
-    ]];
-    if (@available(iOS 15.0, *)) {
-        self.bottomConstraint.active = NO;
-        [self.textView.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12].active = YES;
+    if (footerBar) {
+        self.bottomConstraint = [footerBar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-14];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.textView.topAnchor constraintEqualToAnchor:topAnchor constant:(toolbar ? 10 : 16)],
+            [self.textView.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+            [self.textView.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+            [self.textView.bottomAnchor constraintEqualToAnchor:footerBar.topAnchor constant:-10],
+            self.bottomConstraint,
+        ]];
+        if (@available(iOS 15.0, *)) {
+            self.bottomConstraint.active = NO;
+            [footerBar.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-10].active = YES;
+        } else {
+            [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardMoved:)
+                name:UIKeyboardWillChangeFrameNotification object:nil];
+        }
     } else {
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardMoved:)
-            name:UIKeyboardWillChangeFrameNotification object:nil];
+        self.bottomConstraint = [self.textView.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.textView.topAnchor constraintEqualToAnchor:topAnchor constant:(toolbar ? 10 : 16)],
+            [self.textView.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+            [self.textView.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+            self.bottomConstraint,
+        ]];
+        if (@available(iOS 15.0, *)) {
+            self.bottomConstraint.active = NO;
+            [self.textView.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12].active = YES;
+        } else {
+            [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardMoved:)
+                name:UIKeyboardWillChangeFrameNotification object:nil];
+        }
     }
     if (self.renderPreview) {
         self.previewText = [UITextView new];
@@ -238,8 +303,30 @@ static void WXPopOrDismiss(UIViewController *vc) {
     WXPopOrDismiss(self);
 }
 
+- (void)resetToDefaultText {
+    if (!self.onReset) return;
+    NSString *defText = self.onReset();
+    if ([defText isKindOfClass:[NSString class]]) {
+        self.textView.text = defText;
+        if (self.previewText && !self.previewText.hidden && self.renderPreview) {
+            self.previewText.text = self.renderPreview(defText);
+        }
+        [WXMemberUI showToast:@"已恢复默认文案，点击保存生效"];
+    }
+}
+
 - (void)save {
     NSString *text = self.textView.text ?: @"";
+    if (self.validateBeforeSave) {
+        NSString *errMsg = self.validateBeforeSave(text);
+        if (errMsg.length > 0) {
+            UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"请检查文案"
+                message:errMsg preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+            return;
+        }
+    }
     if (self.saveValidatedText && !self.saveValidatedText(text)) {
         UIAlertController *alert = [WXMemberUI alertControllerWithTitle:@"预设未保存"
             message:@"请检查正文是否为空，或稍后再试。" preferredStyle:UIAlertControllerStyleAlert];
@@ -2319,7 +2406,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
         case 2: return 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
-            return [self.settingsTitle isEqualToString:@"客户通知"] ? 16 : 12;
+            return [self.settingsTitle isEqualToString:@"客户通知"] ? 18 : 12;
         case 4: return self.cfg.customBlocks.count + 1;
         case 5: return self.cfg.levels.count + 5;   // 等级列表 + 添加 + 升级提醒模板 + 升级福利模板 + 复制配置 + 粘贴导入
         case 6: return self.visibleSettingsSections.count ? 8 : 9;
@@ -2347,7 +2434,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
         return [@[@10, @0, @1, @2, @9, @7, @8, @3, @4, @5][row] integerValue];
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户称呼方式"]) return 50 + row;
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"])
-        return [@[@0,@9,@46,@12,@1,@3,@41,@44,@45,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
+        return [@[@0,@9,@46,@12,@1,@3,@41,@44,@45,@47,@48,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
     if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@1,@7,@2,@4,@5,@6,@3][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-6),@(-4),@(-3),@(-7),@0,@1,@2,@3,@4,@(-5),@5,@6,@7][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 11 : -1;
@@ -2624,6 +2711,19 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
             cell.textLabel.text = @"新版采购通知";
             cell.imageView.image = WXSettingsRowIcon(@"doc.text", WXUIAccent());
             [self setDetail:@"先预览，再决定是否替换当前采购模板" forCell:cell];
+        } else if (!titlePage && row == 47) {
+            cell.textLabel.text = @"附带会员礼遇入口（专属短链）";
+            cell.imageView.image = WXSettingsRowIcon(@"link.circle.fill", WXSettingsBrandColor());
+            [self setDetail:self.cfg.showMemberLinkInNotice
+                ? @"已开启 · 通知附带「会员商城：专属短链」（无短链自动跳过）"
+                : @"已关闭 · 通知不附带会员商城短链" forCell:cell];
+            UISwitch *sw = [UISwitch new]; sw.on = self.cfg.showMemberLinkInNotice; sw.tag = 314;
+            [self addSwitch:sw toCell:cell];
+        } else if (!titlePage && row == 48) {
+            cell.textLabel.text = @"编辑会员专属链接文案";
+            cell.imageView.image = WXSettingsRowIcon(@"square.and.pencil", WXUIBlueColor());
+            NSString *firstLine = [[self.cfg.memberLinkTemplate ?: kWXDefaultMemberLinkTemplate componentsSeparatedByString:@"\n"] firstObject] ?: @"";
+            [self setDetail:firstLine.length ? firstLine : @"自定义 #会员 / 发专链 统一发送文案" forCell:cell];
         } else if (!titlePage && row == 43) {
             cell.textLabel.text = @"下单后弹出粘贴地址横幅";
             cell.imageView.image = WXSettingsRowIcon(@"shippingbox.fill", WXUIAccent());
@@ -3168,6 +3268,11 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             self.cfg.showFreightExpiryInNotice = sw.on;
             if (![self.cfg save]) { self.cfg.showFreightExpiryInNotice = !sw.on; sw.on = !sw.on; }
             break;
+        case 314:
+            self.cfg.showMemberLinkInNotice = sw.on;
+            if (![self.cfg save]) { self.cfg.showMemberLinkInNotice = !sw.on; sw.on = !sw.on; }
+            else [self.tableView reloadData];
+            break;
         case 309: self.cfg.blockSpacing = sw.on; [self.cfg save]; break;
         default: {
             UIView *cursor = sw.superview;
@@ -3241,8 +3346,9 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                 }];
             return;
         }
-        if (!titlePage && (row == 40 || row == 41 || row == 43 || row == 44 || row == 45)) return;
+        if (!titlePage && (row == 40 || row == 41 || row == 43 || row == 44 || row == 45 || row == 47)) return;
         if (!titlePage && row == 46) { [self showRefreshedPurchaseNotice]; return; }
+        if (!titlePage && row == 48) { [self editMemberLinkTemplate]; return; }
         if (row >= 50) {
             NSArray *options = @[@(WXNoticeSalutationNickname), @(WXNoticeSalutationRemark), @(WXNoticeSalutationGender)];
             NSUInteger previous = self.cfg.salutationOptions;
@@ -4507,6 +4613,43 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 #pragma mark - 等级编辑
+
+/// 编辑会员专属链接文案（#会员 / 抽屉专链 / 客户详情发专链统一使用）
+- (void)editMemberLinkTemplate {
+    WXTextEditorVC *editor = [WXTextEditorVC new];
+    editor.editorTitle = @"编辑会员专属链接文案";
+    editor.initialText = self.cfg.memberLinkTemplate.length ? self.cfg.memberLinkTemplate : kWXDefaultMemberLinkTemplate;
+    editor.footerTip = @"请保留 {专属短链}，发送时自动替换为客户专属链接";
+    editor.resetButtonTitle = @"恢复默认文案";
+    editor.onReset = ^NSString * {
+        return kWXDefaultMemberLinkTemplate;
+    };
+    editor.renderPreview = ^NSString *(NSString *raw) {
+        return [WXSettings renderMemberLinkTemplate:raw forLink:@"https://zyibo.cn/abU"];
+    };
+    editor.validateBeforeSave = ^NSString *(NSString *text) {
+        NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (!trimmed.length) return @"文案不能为空，请输入内容或点击「恢复默认文案」。";
+        if ([trimmed rangeOfString:@"{专属短链}"].location == NSNotFound) {
+            return @"请保留 {专属短链} 占位符，发送时将自动替换为客户专属链接。";
+        }
+        return nil;
+    };
+    __weak typeof(self) weakSelf = self;
+    editor.saveValidatedText = ^BOOL(NSString *newText) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return NO;
+        NSString *previous = self.cfg.memberLinkTemplate;
+        self.cfg.memberLinkTemplate = newText;
+        if (![self.cfg save]) {
+            self.cfg.memberLinkTemplate = previous;
+            return NO;
+        }
+        [self.tableView reloadData];
+        return YES;
+    };
+    [self.navigationController pushViewController:editor animated:YES];
+}
 
 /// v0.9：编辑升级提醒 / 升级福利文案（客户通知里 {升级提醒}/{升级福利} 的内容）
 - (void)editUpgradeTemplate:(BOOL)isBenefit {
