@@ -1230,6 +1230,12 @@ static UIView *WXWorkbenchGroupedCard(NSArray<WXWorkbenchRow *> *rows) {
             [parts addObject:pulledCount > 0
                 ? [NSString stringWithFormat:@"已拉取并入账 %lu 笔云端变更。", (unsigned long)pulledCount]
                 : @"云端暂无新的变更。"];
+        } else if (eventsOK) {
+            NSString *pullReason = error.localizedDescription ?: @"请检查网络或同步设置";
+            if (error.code == 9) {
+                pullReason = [pullReason stringByAppendingString:@"\n若刚切换新商城域名，请到「会员设置 → 数据与安全 → 重置云端拉取游标」重置后再同步。"];
+            }
+            [parts addObject:[NSString stringWithFormat:@"拉取失败：%@", pullReason]];
         }
         if (overLimitDropped > 0) {
             [parts addObject:[NSString stringWithFormat:@"另有 %lu 笔超限未同步，请分两笔记。", (unsigned long)overLimitDropped]];

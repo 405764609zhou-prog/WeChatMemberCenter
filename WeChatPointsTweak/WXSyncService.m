@@ -753,17 +753,11 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
 }
 
 - (void)resetPullCursor {
-    NSString *key = [self repKey];
+    [WXPointsStore.sharedStore resetCloudCheckpointsForSourceRebind:nil];
     dispatch_async(self.queue, ^{
         NSMutableDictionary *state = [self loadState_unlocked];
-        if (key.length > 0) {
-            NSMutableDictionary *cursors = [state[@"pullCursors"] isKindOfClass:[NSDictionary class]]
-                ? [state[@"pullCursors"] mutableCopy] : [NSMutableDictionary dictionary];
-            [cursors removeObjectForKey:[self pullCursorScopeKeyWithRepKey:key]];
-            state[@"pullCursors"] = cursors;
-        } else {
-            [state removeObjectForKey:@"pullCursors"];
-        }
+        [state removeObjectForKey:@"pullCursors"];
+        [state removeObjectForKey:@"lastPullAt"];
         [self saveState_unlocked:state];
     });
 }

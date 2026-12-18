@@ -147,6 +147,7 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 - (NSDictionary *)addOrderMeters:(NSInteger)meters freightDebitCents:(NSInteger)cents
                           forWxid:(NSString *)wxid note:(NSString *)note error:(NSError **)error;
 - (NSDictionary<NSString *, NSNumber *> *)cloudCheckpoints;
+- (BOOL)resetCloudCheckpointsForSourceRebind:(NSError **)error;
 - (NSDictionary<NSString *, NSDictionary *> *)pendingTransactionSyncOperations;
 - (void)acknowledgeTransactionSyncOperation:(NSString *)operationID;
 - (BOOL)applyCloudPage:(NSArray<NSDictionary *> *)events scope:(NSString *)scope

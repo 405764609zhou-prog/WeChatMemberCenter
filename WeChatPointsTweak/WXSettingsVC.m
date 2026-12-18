@@ -3380,7 +3380,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             message:@"#会员 发送的专链及认领码链接将使用此网址；留空则恢复默认。\n若未单独设置同步接口地址，接口也会自动跟随此网址。"
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-            tf.placeholder = @"如 https://member-gift-center-2026.pages.dev";
+            tf.placeholder = @"如 https://zyibo.cn";
             tf.text = [WXSyncService currentMallURL];
             tf.keyboardType = UIKeyboardTypeURL;
             tf.clearButtonMode = UITextFieldViewModeWhileEditing;
@@ -3401,7 +3401,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             message:@"数据同步与获取专链使用的后端地址（通常为 客户页网址 + /api/v1）；留空则自动跟随客户页网址。"
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-            tf.placeholder = @"如 https://member-gift-center-2026.pages.dev/api/v1";
+            tf.placeholder = @"如 https://zyibo.cn/api/v1";
             tf.text = [WXSyncService currentSyncAPIBaseURL];
             tf.keyboardType = UIKeyboardTypeURL;
             tf.clearButtonMode = UITextFieldViewModeWhileEditing;
@@ -3430,7 +3430,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
                 message:@"点击「网页管理后台」入口及手机端清空云端数据时将使用此网址；留空则恢复默认。"
                 preferredStyle:UIAlertControllerStyleAlert];
             [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-                tf.placeholder = @"如 https://mall-admin-e8i.pages.dev";
+                tf.placeholder = @"如 https://admin.zyibo.cn";
                 tf.text = [WXSyncService currentAdminURL];
                 tf.keyboardType = UIKeyboardTypeURL;
                 tf.clearButtonMode = UITextFieldViewModeWhileEditing;
@@ -3790,13 +3790,18 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)confirmResetPullCursor {
     [self requirePasswordForAction:@"editSettings" then:^{
         UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"重置云端拉取游标"
-            message:@"重置后，下次同步将从头核对商城兑换与奖励事件。本机已入账记录按唯一 ID 自动去重，不会重复扣分。\n\n确定重置吗？"
+            message:@"适合切换新商城域名后重绑，或从头重新核对商城兑换与奖励事件。本机已入账记录按唯一 ID 自动去重，绝不会重复扣分。\n\n确定重置吗？"
             preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [ac addAction:[UIAlertAction actionWithTitle:@"确定重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            NSError *resetErr = nil;
+            if (![[WXPointsStore sharedStore] resetCloudCheckpointsForSourceRebind:&resetErr]) {
+                [self simpleAlert:resetErr.localizedDescription ?: @"重置拉取游标失败"];
+                return;
+            }
             [[WXSyncService sharedService] resetPullCursor];
             [self.tableView reloadData];
-            [self simpleAlert:@"已重置拉取游标，点击「立即双向同步」即可重新拉取。"];
+            [self simpleAlert:@"已重置拉取游标并绑定当前接口地址，点击「立即双向同步」即可拉取。"];
         }]];
         [self presentViewController:ac animated:YES completion:nil];
     }];
