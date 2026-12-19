@@ -2558,6 +2558,23 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
         if (allowed && priceEdit) latest = [WXOrderCoordinator editOrder:priceEdit items:@[line(@"60",@"29")]
             freight:@"" points:@60 reason:@"改单" error:nil];
     }];
+    // 删除测试须在下面的锁屏和移除测试密码之前执行。
+    NSDictionary *beforeDelete = [store orderSnapshot];
+    NSDictionary *productToDelete = beforeDelete[@"catalog"][@"烟测面料"];
+    [self check:productToDelete && ![WXOrderStore deleteProduct:productToDelete error:nil]
+        message:@"Catalog fixture missing or deletion bypassed authorization"];
+    __block BOOL deleted = NO;
+    [WXAppLock.shared verifyOrderActionForSmoke:@"473628" completion:^(BOOL allowed) {
+        if (!allowed || !productToDelete) return;
+        NSMutableDictionary *stale = [productToDelete mutableCopy];
+        stale[@"price"] = @"123.45";
+        [self check:![WXOrderStore deleteProduct:stale error:nil] message:@"Stale catalog snapshot accepted"];
+        deleted = [WXOrderStore deleteProduct:productToDelete error:nil];
+    }];
+    NSDictionary *afterDelete = [store orderSnapshot];
+    [self check:deleted && !afterDelete[@"catalog"][@"烟测面料"] message:@"Authorized deletion failed"];
+    [self check:[beforeDelete[@"orders"] isEqual:afterDelete[@"orders"]] message:@"Catalog deletion changed orders"];
+
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
     BOOL invalidatedAfterLock = !WXAppLock.shared.orderActionAuthorized &&
         [[WXAppLock.shared valueForKey:@"lastVerifiedAt"] doubleValue] == 0;
@@ -2569,17 +2586,6 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self checkSalesOrder:record.recordID.length && ![store reverseRecord:record.recordID forWxid:customer error:nil] &&
         ![store addDelta:-1 meters:-1 forWxid:failureCustomer note:@"smoke legacy return" raw:@"" kind:@"return" error:nil]
         code:@"S14-order-ledger-reversal-guard"];
-
-    NSDictionary *beforeDelete = [store orderSnapshot];
-    NSDictionary *productToDelete = beforeDelete[@"catalog"][@"烟测面料"];
-    BOOL protectedDelete = ![WXOrderStore deleteProduct:productToDelete error:nil];
-    __block BOOL deleted = NO;
-    [WXAppLock.shared verifyOrderActionForSmoke:@"473628" completion:^(BOOL allowed) {
-        if (allowed && productToDelete) deleted = [WXOrderStore deleteProduct:productToDelete error:nil];
-    }];
-    NSDictionary *afterDelete = [store orderSnapshot];
-    [self check:protectedDelete && deleted && !afterDelete[@"catalog"][@"烟测面料"] &&
-        [beforeDelete[@"orders"] isEqual:afterDelete[@"orders"]] message:@"Catalog deletion changed orders or bypassed lock"];
 
     NSDictionary *state = [store orderSnapshot];
     NSDictionary *badParams = @{@"stamp_color":@{@"bad":@1}};
