@@ -2784,7 +2784,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
         titleL.font = WXUIFont(15.5, UIFontWeightSemibold);
         titleL.textColor = UIColor.labelColor;
 
-        UISegmentedControl *seg = [WXMemberUI styledSegmentedControlWithItems:@[@"本月", @"上月", @"累计"]];
+        UISegmentedControl *seg = [WXMemberUI styledSegmentedControlWithItems:@[@"本月", @"上月", @"近300条"]];
         seg.selectedSegmentIndex = 0;
         [seg addTarget:self action:@selector(onTogglePeriod:) forControlEvents:UIControlEventValueChanged];
         [seg.widthAnchor constraintGreaterThanOrEqualToConstant:156].active = YES;
@@ -2925,7 +2925,7 @@ static void WXRepOpenURLInSafari(NSString *urlString) {
     self.valueLabels[3].textColor = meters > 0 ? WXUIAccent() : UIColor.labelColor;
 
     NSString *scopeName = self.scope == WXRepReviewScopeLastMonth ? @"上月"
-        : (self.scope == WXRepReviewScopeAllTime ? @"累计" : @"本月");
+        : (self.scope == WXRepReviewScopeAllTime ? @"最近300条记录中" : @"本月");
     if (followed == 0) {
         self.insightLabel.text = [NSString stringWithFormat:@"%@暂无跟进记录，联系客户后点「记录跟进结果」将自动统计回单与拉回米数。", scopeName];
     } else if (orders == 0) {

@@ -2571,6 +2571,19 @@ static BOOL WXOrderWriteMayContinue(NSInteger step) {
     return rank;
 }
 
+- (NSDictionary *)latestStandalonePurchase:(NSString *)wxid {
+    [_lock lock];
+    NSDictionary *latest = nil;
+    for (NSDictionary *r in _db[[self resolvedWxidForWxid:wxid]][@"records"]) {
+        if (r[@"order_id"] || [r[@"reversed"] boolValue] || [r[@"meters"] integerValue] <= 0 ||
+            !( !r[@"kind"] || [r[@"kind"] isEqual:WXMemberPurchaseKind] || [r[@"kind"] isEqual:@"order"])) continue;
+        if (!latest || [r[@"stamp"] doubleValue] > [latest[@"stamp"] doubleValue]) latest = r;
+    }
+    NSDictionary *result = [latest copy];
+    [_lock unlock];
+    return result;
+}
+
 - (NSArray<WXPointsRecord *> *)recordsForWxid:(NSString *)wxid limit:(NSUInteger)limit {
     if (wxid.length == 0) return @[];
     [_lock lock];

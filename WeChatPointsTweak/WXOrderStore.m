@@ -1,4 +1,5 @@
 #import "WXOrderStore.h"
+#import "WXSettings.h"
 #import "WXOrderEngine.h"
 #import "WXPointsStore.h"
 #import "WXAppLock.h"
@@ -397,6 +398,23 @@ static BOOL WXOrderAmount(id value) {
             product[@"heightPrices"] = updatedHeights;
         }
         state[@"catalog"][name] = product;
+        return @{};
+    } error:error];
+}
+
++ (BOOL)deleteProduct:(NSDictionary *)product error:(NSError **)error {
+    NSString *name = product[@"name"];
+    if (!WXAppLock.shared.orderActionAuthorized || WXSettings.shared.testMode || !name.length) {
+        if (error) *error = WXOrderFailure(@"请退出测试模式并验证管理密码。");
+        return NO;
+    }
+    return [WXPointsStore.sharedStore commitOrderForCustomer:nil mutation:^NSDictionary *(NSMutableDictionary *state,
+        NSString *customer, NSInteger balance, NSError **failure) {
+        if (![state[@"catalog"][name] isEqual:product]) {
+            *failure = WXOrderFailure(@"产品已变更，请刷新常用库。");
+            return nil;
+        }
+        [state[@"catalog"] removeObjectForKey:name];
         return @{};
     } error:error];
 }

@@ -2467,7 +2467,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
         }
     }
     if ([self.settingsTitle isEqualToString:@"记账指令"] && section == 1) {
-        return @"推荐开启「发送前拦截指令」与「自动填入客户通知」：发出的 # 指令不进客户聊天，通知自动进入输入框等你确认。";
+        return @"推荐开启「发送前拦截指令」与「自动填入客户通知」：发出的 # 指令不进客户聊天，通知自动进入输入框等你确认。修改开关后，在客户聊天输入指令前缀加「通知」（默认 #通知）可重新生成最近一次拿货通知，不重复记账。";
     }
     return nil;
 }

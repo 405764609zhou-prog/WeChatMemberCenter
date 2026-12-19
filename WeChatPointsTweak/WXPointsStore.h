@@ -75,6 +75,7 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 - (NSUInteger)totalCount;
 
 /// 客户最近 n 条流水（最新在前）
+- (NSDictionary *)latestStandalonePurchase:(NSString *)wxid;
 - (NSArray<WXPointsRecord *> *)recordsForWxid:(NSString *)wxid limit:(NSUInteger)limit;
 
 /// 客户全部有效采购记录的最新时间（覆盖全部内存流水及已归档历史流水，不受 500 条截取限制）

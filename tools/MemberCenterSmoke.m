@@ -23,6 +23,11 @@
 #import "../WeChatPointsTweak/WXSalesSlipTemplates.h"
 #import "../Repurchase/WXRepurchaseCommon.h"
 #import "../Repurchase/WXRepurchaseEngine.h"
+
+@interface WXRepurchaseEngine (ReviewSmoke)
++ (NSDictionary *)recoveryStatsForScope:(WXRepReviewScope)scope history:(NSArray *)history
+                               database:(NSDictionary *)db now:(NSDate *)now;
+@end
 #import "../Repurchase/WXRepurchaseBall.h"
 #import "../Repurchase/WXRepurchaseVC.h"
 #import "../Repurchase/WXRepAI.h"
@@ -1787,6 +1792,26 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self check:[monthRank[@"period"] isEqualToString:@"month"] && [yearRank[@"period"] isEqualToString:@"year"] &&
         recThis[@"followedCount"] != nil && recLast[@"followedCount"] != nil && recAll[@"followedCount"] != nil
         message:@"Monthly/yearly ranking or recoveryStatsForScope failed"];
+    NSArray *touches = @[@{@"wxid":@"review", @"stamp":@"2026-02-01 12:00:00"},
+                         @{@"wxid":@"review", @"stamp":@"2026-01-31 13:00:00"}];
+    NSArray *rows = @[
+        @{@"date":@"2026-01-31 12:00:00", @"meters":@50},
+        @{@"date":@"2026-02-01 13:00:00", @"meters":@10},
+        @{@"date":@"2026-02-01 13:00:00", @"meters":@10},
+        @{@"date":@"2026-02-02 13:00:00", @"meters":@30, @"order_id":@"a"},
+        @{@"date":@"2026-02-03 13:00:00", @"meters":@(-5), @"order_id":@"a"},
+        @{@"date":@"2026-02-02 13:00:00", @"meters":@20, @"order_id":@"b"},
+        @{@"date":@"2026-02-03 13:00:00", @"meters":@(-20), @"order_id":@"b"},
+        @{@"date":@"2026-02-03 13:00:00", @"meters":@40, @"reversed":@YES},
+        @{@"date":@"2026-02-09 13:00:00", @"meters":@40}];
+    NSDictionary *reviewDB = @{@"review":@{@"records":rows}};
+    NSDate *reviewNow = [WXRepCommon parseDate:@"2026-02-10 12:00:00"];
+    NSDictionary *feb = [WXRepurchaseEngine recoveryStatsForScope:WXRepReviewScopeThisMonth
+        history:touches database:reviewDB now:reviewNow];
+    NSDictionary *jan = [WXRepurchaseEngine recoveryStatsForScope:WXRepReviewScopeLastMonth
+        history:touches database:reviewDB now:reviewNow];
+    [self check:[feb[@"convertedOrders"] integerValue] == 3 && [feb[@"convertedMeters"] integerValue] == 45 &&
+        [jan[@"convertedOrders"] integerValue] == 0 message:@"Review time, duplicate, edit, refund or attribution mismatch"];
 }
 
 - (void)verifyR2SafeAreaHeaders:(UINavigationController *)navigation {
@@ -2504,6 +2529,19 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self checkSalesOrder:rollbacks && confirm(failure) != nil && [store pointsForWxid:failureCustomer] == 5
         code:@"S11-transaction-write-rollback"];
 
+    BOOL showBalance = settings.showFreightBalanceInNotice;
+    NSDictionary *beforeNotice = [store pendingTransactionSyncOperations];
+    settings.showFreightBalanceInNotice = NO;
+    NSString *withoutFreight = [settings purchaseNoticeForCustomer:failureCustomer orderID:nil];
+    settings.showFreightBalanceInNotice = YES;
+    NSString *withFreight = [settings purchaseNoticeForCustomer:failureCustomer orderID:failure[@"order_id"]];
+    settings.showFreightBalanceInNotice = showBalance;
+    [self check:withoutFreight.length && withFreight.length && ![withoutFreight isEqual:withFreight] &&
+        ![settings purchaseNoticeForCustomer:customer orderID:confirmed[@"order_id"]] &&
+        [store pointsForWxid:failureCustomer] == 5 && freightBalance(failureCustomer) == 2400 &&
+        [store recordsForWxid:failureCustomer limit:10].count == 1 &&
+        [beforeNotice isEqual:[store pendingTransactionSyncOperations]] message:@"Notice replay mutated ledger or ignored freight settings"];
+
     NSDictionary *editing = confirm(makePreview(editCustomer,@"100",@"",nil));
     [WXAppLock.shared setPassword:@"473628" hint:@""];
     __block NSDictionary *priceEdit = nil;
@@ -2531,6 +2569,17 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self checkSalesOrder:record.recordID.length && ![store reverseRecord:record.recordID forWxid:customer error:nil] &&
         ![store addDelta:-1 meters:-1 forWxid:failureCustomer note:@"smoke legacy return" raw:@"" kind:@"return" error:nil]
         code:@"S14-order-ledger-reversal-guard"];
+
+    NSDictionary *beforeDelete = [store orderSnapshot];
+    NSDictionary *productToDelete = beforeDelete[@"catalog"][@"烟测面料"];
+    BOOL protectedDelete = ![WXOrderStore deleteProduct:productToDelete error:nil];
+    __block BOOL deleted = NO;
+    [WXAppLock.shared verifyOrderActionForSmoke:@"473628" completion:^(BOOL allowed) {
+        if (allowed && productToDelete) deleted = [WXOrderStore deleteProduct:productToDelete error:nil];
+    }];
+    NSDictionary *afterDelete = [store orderSnapshot];
+    [self check:protectedDelete && deleted && !afterDelete[@"catalog"][@"烟测面料"] &&
+        [beforeDelete[@"orders"] isEqual:afterDelete[@"orders"]] message:@"Catalog deletion changed orders or bypassed lock"];
 
     NSDictionary *state = [store orderSnapshot];
     NSDictionary *badParams = @{@"stamp_color":@{@"bad":@1}};

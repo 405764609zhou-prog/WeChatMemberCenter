@@ -9,6 +9,7 @@
 #import "WXMemberUI.h"
 #import "WXAppLock.h"
 #import "WXSettings.h"
+#import "WXUIHelper.h"
 
 static void WXOrderPresent(UIViewController *host, UIViewController *page) {
     if (!host.view.window || host.presentedViewController) return;
@@ -276,7 +277,46 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
             [WXOrderEngine yuan:entry[@"payable_amount"]], [WXOrderEngine displayOrderIDForOrder:entry]];
     }
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    if (self.catalogMode) {
+        UIButton *remove = [UIButton buttonWithType:UIButtonTypeSystem];
+        [remove setTitle:@"删除" forState:UIControlStateNormal];
+        remove.tintColor = UIColor.systemRedColor;
+        remove.frame = CGRectMake(0, 0, 52, 44);
+        remove.accessibilityLabel = [@"删除产品 " stringByAppendingString:entry[@"name"]];
+        __weak typeof(self) weakSelf = self;
+        [remove addAction:[UIAction actionWithHandler:^(UIAction *action) {
+            [weakSelf confirmDeleteProduct:entry];
+        }] forControlEvents:UIControlEventTouchUpInside];
+        cell.accessoryView = remove;
+    }
     return cell;
+}
+
+- (void)confirmDeleteProduct:(NSDictionary *)entry {
+    if (!WXAppLock.shared.isPasswordSet || WXSettings.shared.testMode) {
+        [WXOrderSheetVCs showError:@"请先退出测试模式，并在数据与安全中设置管理密码。" from:self];
+        return;
+    }
+    NSDictionary *product = self.selectProduct ? [WXPointsStore.sharedStore orderSnapshot][@"catalog"][entry[@"name"]] : entry;
+    if (!product) { [self reload]; return; }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:product[@"name"]
+        message:@"删除该品名的全部门幅和默认价格？历史订单不变，以后开单可能重新收录。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"删除全部门幅" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!weakSelf.view.window) return;
+            [WXAppLock.shared verifyOrderAction:^(BOOL authorized) {
+                if (!authorized || !weakSelf.view.window) return;
+                NSError *error = nil;
+                if (![WXOrderStore deleteProduct:product error:&error])
+                    [WXOrderSheetVCs showError:error.localizedDescription from:weakSelf];
+                [weakSelf reload];
+            }];
+        });
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
@@ -423,6 +463,19 @@ static void WXOrderSheetAttachYuanLeftView(UITextField *field) {
         dispatch_async(dispatch_get_main_queue(), ^{ [WXOrderSheetVCs presentSlip:order from:weakSelf]; });
     }]];
     if ([order[@"status"] isEqual:@"confirmed"]) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"重新生成客户通知" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                WXOrderListVC *list = weakSelf;
+                if (!list.view.window || ![order[@"order_id"] length]) return;
+                NSString *draft = [WXSettings.shared purchaseNoticeForCustomer:list.customer orderID:order[@"order_id"]];
+                if (!draft.length) {
+                    [WXOrderSheetVCs showError:@"该订单已失效，请刷新历史订单。" from:list];
+                    return;
+                }
+                [list presentViewController:[WXUIHelper copyAlertWithTitle:@"客户通知（未重复记账）"
+                    message:draft copyText:draft copyButtonTitle:@"复制通知"] animated:YES completion:nil];
+            });
+        }]];
         [alert addAction:[UIAlertAction actionWithTitle:@"已成单改单" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf startEdit:order]; });
         }]];

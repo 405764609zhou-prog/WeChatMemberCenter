@@ -614,8 +614,37 @@ static BOOL sSnapNamesHydrated = NO;
     return [self recoveryStatsForScope:(monthOnly ? WXRepReviewScopeThisMonth : WXRepReviewScopeAllTime)];
 }
 
+// 每张销售单按首次成交时间和改单后的净米数归集。普通流水各自独立。
++ (NSArray *)reviewPurchases:(NSArray *)records now:(NSDate *)now {
+    NSMutableDictionary *orders = [NSMutableDictionary dictionary];
+    NSUInteger index = 0;
+    for (id row in records) {
+        if (![row isKindOfClass:NSDictionary.class] || [row[@"reversed"] boolValue]) continue;
+        NSInteger meters = [row[@"meters"] integerValue];
+        if (!meters) continue;
+        NSDate *date = [row[@"stamp"] doubleValue] > 0
+            ? [NSDate dateWithTimeIntervalSince1970:[row[@"stamp"] doubleValue]]
+            : [WXRepCommon parseDate:row[@"date"]];
+        if (!date || [date compare:now] == NSOrderedDescending) continue;
+        NSString *orderID = row[@"order_id"];
+        NSString *key = orderID.length ? [@"order:" stringByAppendingString:orderID]
+            : [NSString stringWithFormat:@"row:%lu", (unsigned long)index++];
+        NSMutableDictionary *order = orders[key] ?: [NSMutableDictionary dictionary];
+        order[@"meters"] = @([order[@"meters"] integerValue] + meters);
+        if (meters > 0 && (!order[@"date"] || [date compare:order[@"date"]] == NSOrderedAscending))
+            order[@"date"] = date;
+        orders[key] = order;
+    }
+    return orders.allValues;
+}
+
 + (NSDictionary *)recoveryStatsForScope:(WXRepReviewScope)scope {
-    NSDate *now = [NSDate date];
+    return [self recoveryStatsForScope:scope history:[WXRepCommon followHistory]
+        database:[WXRepCommon readMainDatabase] now:NSDate.date];
+}
+
++ (NSDictionary *)recoveryStatsForScope:(WXRepReviewScope)scope history:(NSArray *)history
+                               database:(NSDictionary *)db now:(NSDate *)now {
     NSCalendar *cal = [WXRepCommon businessCalendar];
     NSDate *startCutoff = nil;
     NSDate *endExclusive = nil;
@@ -631,8 +660,8 @@ static BOOL sSnapNamesHydrated = NO;
             startCutoff = [cal dateByAddingUnit:NSCalendarUnitMonth value:-1 toDate:endExclusive options:0];
         }
     }
-    NSArray *history = [WXRepCommon followHistory];
-    NSDictionary *db = [WXRepCommon readMainDatabase];
+    NSMutableDictionary *purchases = [NSMutableDictionary dictionary];
+    NSMutableDictionary *nextFollow = [NSMutableDictionary dictionary];
 
     NSMutableSet<NSString *> *followedCustomers = [NSMutableSet set];
     NSMutableSet<NSString *> *convertedCustomers = [NSMutableSet set];
@@ -641,64 +670,48 @@ static BOOL sSnapNamesHydrated = NO;
     NSInteger convertedMeters = 0;
     double totalResponseDays = 0;
     NSInteger responseSamples = 0;
-    NSMutableSet<NSString *> *countedRecordKeys = [NSMutableSet set];
 
     for (id item in history) {
         if (![item isKindOfClass:[NSDictionary class]]) continue;
         NSDictionary *h = item;
         NSString *wxid = [h[@"wxid"] isKindOfClass:[NSString class]] ? h[@"wxid"] : @"";
         NSString *day = [h[@"day"] isKindOfClass:[NSString class]] ? h[@"day"] : @"";
-        NSDate *fDate = [WXRepCommon dateFromDayKey:day];
-        if (!wxid.length || !fDate) continue;
+        NSDate *fDate = [WXRepCommon parseDate:h[@"stamp"]] ?: [WXRepCommon dateFromDayKey:day];
+        if (!wxid.length || !fDate || [fDate compare:now] == NSOrderedDescending) continue;
+        // followHistory 按新到旧排列，跨月的同一笔回单只归最近一次跟进。
+        NSDate *until = nextFollow[wxid];
+        nextFollow[wxid] = fDate;
         if (startCutoff && [fDate compare:startCutoff] == NSOrderedAscending) continue;
         if (endExclusive && [fDate compare:endExclusive] != NSOrderedAscending) continue;
         [followedCustomers addObject:wxid];
 
         NSDictionary *bucket = [db[wxid] isKindOfClass:[NSDictionary class]] ? db[wxid] : nil;
-        NSArray *recs = [bucket[@"records"] isKindOfClass:[NSArray class]] ? bucket[@"records"] : @[];
-        NSDate *lastPurchaseBeforeFollow = nil;
-        for (id rObj in recs) {
-            if (![rObj isKindOfClass:[NSDictionary class]]) continue;
-            NSDictionary *r = rObj;
-            if ([r[@"reversed"] boolValue] || [r[@"meters"] integerValue] <= 0) continue;
-            NSDate *pDate = ([r[@"stamp"] isKindOfClass:[NSNumber class]] && [r[@"stamp"] doubleValue] > 0)
-                ? [NSDate dateWithTimeIntervalSince1970:[r[@"stamp"] doubleValue]]
-                : ([r[@"date"] isKindOfClass:[NSString class]] ? [WXRepCommon parseDate:r[@"date"]] : nil);
-            if (pDate && [pDate compare:fDate] == NSOrderedAscending) {
-                if (!lastPurchaseBeforeFollow || [pDate compare:lastPurchaseBeforeFollow] == NSOrderedDescending) {
-                    lastPurchaseBeforeFollow = pDate;
-                }
-            }
+        if (!purchases[wxid]) {
+            NSArray *rows = [bucket[@"records"] isKindOfClass:NSArray.class] ? bucket[@"records"] : @[];
+            purchases[wxid] = [self reviewPurchases:rows now:now];
         }
-        BOOL wasSleeping = lastPurchaseBeforeFollow && [WXRepCommon calendarDaysFrom:lastPurchaseBeforeFollow to:fDate] >= 25;
-
-        for (id rObj in recs) {
-            if (![rObj isKindOfClass:[NSDictionary class]]) continue;
-            NSDictionary *r = rObj;
-            if ([r[@"reversed"] boolValue]) continue;
-            NSInteger m = [r[@"meters"] integerValue];
-            if (m <= 0) continue;
-            NSDate *pDate = nil;
-            if ([r[@"stamp"] isKindOfClass:[NSNumber class]] && [r[@"stamp"] doubleValue] > 0) {
-                pDate = [NSDate dateWithTimeIntervalSince1970:[r[@"stamp"] doubleValue]];
-            } else if ([r[@"date"] isKindOfClass:[NSString class]]) {
-                pDate = [WXRepCommon parseDate:r[@"date"]];
+        NSDate *previous = nil;
+        NSInteger responses = 0;
+        for (NSDictionary *order in purchases[wxid]) {
+            NSInteger meters = [order[@"meters"] integerValue];
+            NSDate *date = order[@"date"];
+            if (!date || meters <= 0) continue;
+            if ([date compare:fDate] == NSOrderedAscending) {
+                if (!previous || [date compare:previous] == NSOrderedDescending) previous = date;
+                continue;
             }
-            if (!pDate) continue;
-            NSInteger diff = [WXRepCommon calendarDaysFrom:fDate to:pDate];
-            if (diff >= 0 && diff <= 7) {
-                NSString *rk = [NSString stringWithFormat:@"%@|%@|%ld", wxid, r[@"date"] ?: @"", (long)m];
-                if (![countedRecordKeys containsObject:rk]) {
-                    [countedRecordKeys addObject:rk];
-                    [convertedCustomers addObject:wxid];
-                    if (wasSleeping) [awakenedSleepers addObject:wxid];
-                    convertedOrders++;
-                    convertedMeters += m;
-                    totalResponseDays += (double)diff;
-                    responseSamples++;
-                }
-            }
+            if (until && [date compare:until] != NSOrderedAscending) continue;
+            NSInteger days = [WXRepCommon calendarDaysFrom:fDate to:date];
+            if (days > 7) continue;
+            [convertedCustomers addObject:wxid];
+            convertedOrders++;
+            convertedMeters += meters;
+            totalResponseDays += days;
+            responseSamples++;
+            responses++;
         }
+        if (responses && previous && [WXRepCommon calendarDaysFrom:previous to:fDate] >= 25)
+            [awakenedSleepers addObject:wxid];
     }
     NSInteger avgOrderMeters = convertedOrders > 0 ? (NSInteger)llround((double)convertedMeters / (double)convertedOrders) : 0;
     double avgDays = responseSamples > 0 ? (totalResponseDays / (double)responseSamples) : 0.0;

@@ -6,6 +6,7 @@
 #import "WXSettings.h"
 #import "WXFreightStore.h"
 #import "WXSyncService.h"
+#import "WXOrderStore.h"
 #import "WXMemberCommand.h"
 
 static NSString *WXNoticeBlocksToTemplate(NSArray<NSDictionary *> *blocks, BOOL spacing);
@@ -1404,6 +1405,49 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
                            note:@"预览备注（不会发送）"
                           isAdd:YES templateOverride:text freight:@{@"balance":@0}
                 memberShortLink:self.showMemberLinkInNotice ? @"https://zyibo.cn/abU" : nil];
+}
+
+#pragma mark - 已入账通知（只读重建）
+
+- (NSString *)purchaseNoticeForCustomer:(NSString *)customer orderID:(NSString *)orderID {
+    WXPointsStore *store = WXPointsStore.sharedStore;
+    NSString *owner = [store resolvedWxidForWxid:customer];
+    if (!owner.length || WXMemberRecoveryBlocked()) return nil;
+    NSDictionary *latest = nil;
+    for (NSDictionary *order in [WXOrderStore ordersForCustomer:owner status:@"confirmed"]) {
+        if ([order[@"default_points"] integerValue] <= 0) continue;
+        if (orderID.length && ![order[@"order_id"] isEqual:orderID]) continue;
+        if (!latest || [order[@"confirmed_date"] compare:latest[@"confirmed_date"]] == NSOrderedDescending) latest = order;
+    }
+    if (!orderID.length) {
+        NSDictionary *plain = [store latestStandalonePurchase:owner];
+        if (plain && (!latest || [plain[@"stamp"] doubleValue] > [latest[@"confirmed_date"] timeIntervalSince1970])) {
+            return [self renderNoticeForWxid:owner delta:[plain[@"delta"] integerValue] meters:[plain[@"meters"] integerValue]
+                note:plain[@"note"] ?: @"" isAdd:YES];
+        }
+    }
+    if (!latest || [latest[@"default_points"] integerValue] <= 0) return nil;
+    return [self renderNoticeForWxid:owner delta:[latest[@"points_awarded"] integerValue]
+        meters:[latest[@"default_points"] integerValue] note:latest[@"remark"] ?: @"" isAdd:YES];
+}
+
+// 回调和超时均在主线程竞争同一个出口，迟到的短链仅缓存，不再回填。
+- (void)prepareNoticeLinkForCustomer:(NSString *)customer enabled:(BOOL)enabled completion:(void (^)(void))completion {
+    if (!enabled || self.testMode || !self.showMemberLinkInNotice || !customer.length ||
+        [WXPointsStore.sharedStore memberShortLinkForWxid:customer].length || !WXSyncService.sharedService.hasRepKey) {
+        completion();
+        return;
+    }
+    __block void (^pending)(void) = [completion copy];
+    void (^finish)(void) = ^{
+        void (^callback)(void) = pending;
+        pending = nil;
+        if (callback) callback();
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), finish);
+    [WXSyncService.sharedService fetchMemberLinkForWxid:customer completion:^(NSString *link, NSError *error) {
+        finish();
+    }];
 }
 
 @end

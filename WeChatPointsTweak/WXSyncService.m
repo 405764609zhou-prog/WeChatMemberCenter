@@ -1316,8 +1316,8 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
             NSString *cleanLink = [link stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             dispatch_async(self.queue, ^{
                 [[WXPointsStore sharedStore] setMemberShortLink:cleanLink forWxid:customer];
+                reply(cleanLink, nil);
             });
-            reply(cleanLink, nil);
         } else {
             reply(nil, [self errorWithCode:9 message:@"商城未返回有效的三位专链，请检查同步地址"]);
         }

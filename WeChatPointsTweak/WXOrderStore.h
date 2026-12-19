@@ -28,5 +28,6 @@ typedef NSDictionary * _Nullable (^WXOrderMutation)(NSMutableDictionary *state, 
 + (BOOL)importProducts:(NSArray<NSDictionary *> *)products error:(NSError **)error;
 + (void)rememberProducts:(NSArray<NSDictionary *> *)items inState:(NSMutableDictionary *)state;
 + (BOOL)updateProduct:(NSString *)name price:(NSString *)price disabled:(BOOL)disabled error:(NSError **)error;
++ (BOOL)deleteProduct:(NSDictionary *)product error:(NSError **)error;
 @end
 NS_ASSUME_NONNULL_END

@@ -342,22 +342,24 @@ static void WXCommitRecord(NSString *wxid, NSInteger delta, NSInteger meters,
             }
             WXSettings *cfg = [WXSettings shared];
             void (^finishNoticeAndNewMember)(void) = ^{
-                NSString *draft = cfg.clearCommandInput ? @"" : nil;
-                if (cfg.autoFillNotice) {
-                    if ([kind isEqualToString:WXMemberPurchaseKind]) {
-                        draft = testMode
-                            ? [cfg previewNoticeForWxid:customer delta:delta meters:meters note:note isAdd:YES]
-                            : [cfg renderNoticeForWxid:customer delta:delta meters:meters note:note isAdd:YES];
-                    } else {
-                        draft = [cfg memberNoticeForKind:kind customer:customer delta:delta meters:meters preview:testMode
-                            referralCount:referralCount referralRate:referralRate];
+                [WXSettings.shared prepareNoticeLinkForCustomer:customer enabled:!testMode && WXSettings.shared.autoFillNotice && [kind isEqualToString:WXMemberPurchaseKind] completion:^{
+                    NSString *draft = cfg.clearCommandInput ? @"" : nil;
+                    if (cfg.autoFillNotice) {
+                        if ([kind isEqualToString:WXMemberPurchaseKind]) {
+                            draft = testMode
+                                ? [cfg previewNoticeForWxid:customer delta:delta meters:meters note:note isAdd:YES]
+                                : [cfg renderNoticeForWxid:customer delta:delta meters:meters note:note isAdd:YES];
+                        } else {
+                            draft = [cfg memberNoticeForKind:kind customer:customer delta:delta meters:meters preview:testMode
+                                referralCount:referralCount referralRate:referralRate];
+                        }
                     }
-                }
-                NSString *receipt = cfg.showReceipt ? WXReceiptText(customer, delta, meters, note, testMode) : nil;
-                NSString *title = testMode ? @"测试预览（未写入）" : @"已记账";
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    WXFinishRecordNotice(wxid, raw, draft, receipt, title, composer, 2);
-                });
+                    NSString *receipt = cfg.showReceipt ? WXReceiptText(customer, delta, meters, note, testMode) : nil;
+                    NSString *title = testMode ? @"测试预览（未写入）" : @"已记账";
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        WXFinishRecordNotice(wxid, raw, draft, receipt, title, composer, 2);
+                    });
+                }];
             };
             BOOL hasSavedArea = [store provinceForWxid:customer].length > 0 || [store cityForWxid:customer].length > 0;
             BOOL wantBanner = !testMode && [kind isEqualToString:WXMemberPurchaseKind] &&
@@ -666,6 +668,18 @@ static BOOL WXHandleCommand(NSString *content, NSString *fromWxid, NSString *toW
         return YES;
     }
 
+    // 仅老板发出的完整指令可重建通知，不经过记账入口。
+    if ([trim isEqualToString:[cfg fullCommand:@"通知"]]) {
+        if (!toWxid.length || [toWxid hasSuffix:@"@chatroom"] || [fromWxid isEqual:toWxid]) return YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![WXContactHelper isChatForWxid:toWxid controller:WXUIHelper.topViewController]) return;
+            NSString *draft = [cfg purchaseNoticeForCustomer:toWxid orderID:nil];
+            if (!draft.length) WXShowText(@"暂不能生成通知", @"没有可用的拿货记录。");
+            else WXFinishRecordNotice(toWxid, content, draft, nil, @"重新生成客户通知", nil, 2);
+        });
+        return YES;
+    }
+
     // #会员（专链）：老板在客户微信里发 #会员，弹该客户的专链，老板复制发给客户。
     // 只在老板方向触发（收消息 / 发送前拦截只处理老板发出的消息）；
     // 客户发 #会员不触发（客户侧只认 #查询，其余指令静默忽略）。
@@ -792,6 +806,7 @@ static BOOL WXIsCommandText(NSString *content) {
 
     // 无参数的整串指令
     if ([trim isEqualToString:[cfg fullCommand:cfg.settingsCommand]]) return YES;
+    if ([trim isEqualToString:[cfg fullCommand:@"通知"]]) return YES;
     if ([trim isEqualToString:[cfg fullCommand:@"会员"]]) return YES;  // #会员：老板发专链指令，发送前拦截，不发给客户
     if ([trim isEqualToString:[cfg fullCommand:kWXRepurchaseCommand]]) return YES;
     if (WXFreightCommandKind(trim, cfg)) return YES;
@@ -1521,11 +1536,7 @@ static BOOL WXFillOneStepChatInputOnly(NSString *lockedChatWxid, NSString *resol
     if (!target.length || ![WXOrderCoordinator customer:target matchesLockedChat:activeChat]) return NO;
     // 仅写入微信聊天输入框，绝不写入 UIPasteboard，避免与单据图剪贴板冲突
     WXNoticeComposerContext *composer = [WXNoticeComposerContext captureInController:visible command:nil allowEmpty:YES];
-    BOOL filled = [composer replaceWithText:notice inController:visible allowEmpty:YES];
-    if (!filled) {
-        filled = [WXInputHelper fillInputWithText:notice];
-    }
-    return filled;
+    return [composer replaceWithText:notice inController:visible allowEmpty:YES];
 }
 
 static NSString *WXOneStepOrderToast(BOOL filled, BOOL copiedImage, BOOL savedToAlbum, BOOL textFallbackOnly, BOOL testMode) {
@@ -1546,9 +1557,7 @@ static NSString *WXOneStepOrderToast(BOOL filled, BOOL copiedImage, BOOL savedTo
     return @"下单成功";
 }
 
-static NSDictionary *WXDeliverOneStepOrderChannelsNow(NSString *lockedChatWxid,
-                                                      NSString *resolvedCustomer,
-                                                      NSDictionary *confirmedOrder,
+static NSDictionary *WXDeliverSalesSlip(NSDictionary *confirmedOrder,
                                                       NSArray<NSData *> *pagePNGs,
                                                       NSArray<UIImage *> *pageImages,
                                                       BOOL textFallbackOnly,
@@ -1586,6 +1595,17 @@ static NSDictionary *WXDeliverOneStepOrderChannelsNow(NSString *lockedChatWxid,
         }
     }
 
+    return @{@"copiedImage":@(copiedImage), @"savedToAlbum":@(savedToAlbum)};
+}
+
+static NSDictionary *WXDeliverOneStepOrderChannelsNow(NSString *lockedChatWxid,
+                                                      NSString *resolvedCustomer,
+                                                      NSDictionary *confirmedOrder,
+                                                      NSDictionary *slip,
+                                                      BOOL textFallbackOnly,
+                                                      BOOL testMode) {
+    BOOL copiedImage = [slip[@"copiedImage"] boolValue];
+    BOOL savedToAlbum = [slip[@"savedToAlbum"] boolValue];
     // 通道 1：100% 原版纯文字短通知仅直填聊天输入框（绝不写剪贴板）
     NSString *notice = WXRenderOneStepShortNotice(resolvedCustomer, confirmedOrder, testMode);
     BOOL filled = WXFillOneStepChatInputOnly(lockedChatWxid, resolvedCustomer, notice);
@@ -1607,22 +1627,25 @@ static void WXDeliverOneStepOrderChannels(NSString *lockedChatWxid,
                                           BOOL textFallbackOnly,
                                           BOOL testMode,
                                           NSUInteger inputRetries) {
-    NSDictionary *outcome = WXDeliverOneStepOrderChannelsNow(lockedChatWxid, resolvedCustomer, confirmedOrder,
-        pagePNGs, pageImages, textFallbackOnly, testMode);
-    NSString *notice = outcome[@"notice"];
-    BOOL filled = [outcome[@"filled"] boolValue];
-    BOOL copiedImage = [outcome[@"copiedImage"] boolValue];
-    BOOL savedToAlbum = [outcome[@"savedToAlbum"] boolValue];
-    NSString *toast = outcome[@"toast"];
-    if (notice.length && !filled && inputRetries > 0) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.16 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            BOOL retryFilled = WXFillOneStepChatInputOnly(lockedChatWxid, resolvedCustomer, notice);
-            NSString *finalToast = WXOneStepOrderToast(retryFilled, copiedImage, savedToAlbum, textFallbackOnly, testMode);
-            [WXMemberUI showToast:finalToast];
-        });
-        return;
-    }
-    [WXMemberUI showToast:toast];
+    NSDictionary *slip = WXDeliverSalesSlip(confirmedOrder, pagePNGs, pageImages, textFallbackOnly, testMode);
+    [WXSettings.shared prepareNoticeLinkForCustomer:resolvedCustomer enabled:!testMode && WXSettings.shared.autoFillNotice completion:^{
+        NSDictionary *outcome = WXDeliverOneStepOrderChannelsNow(lockedChatWxid, resolvedCustomer, confirmedOrder,
+            slip, textFallbackOnly, testMode);
+        NSString *notice = outcome[@"notice"];
+        BOOL filled = [outcome[@"filled"] boolValue];
+        BOOL copiedImage = [outcome[@"copiedImage"] boolValue];
+        BOOL savedToAlbum = [outcome[@"savedToAlbum"] boolValue];
+        NSString *toast = outcome[@"toast"];
+        if (notice.length && !filled && inputRetries > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.16 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                BOOL retryFilled = WXFillOneStepChatInputOnly(lockedChatWxid, resolvedCustomer, notice);
+                NSString *finalToast = WXOneStepOrderToast(retryFilled, copiedImage, savedToAlbum, textFallbackOnly, testMode);
+                [WXMemberUI showToast:finalToast];
+            });
+            return;
+        }
+        [WXMemberUI showToast:toast];
+    }];
 }
 
 @interface WXChatQuickDrawerVC : UIViewController <UIGestureRecognizerDelegate>
@@ -1682,7 +1705,9 @@ static void WXDeliverOneStepOrderChannels(NSString *lockedChatWxid,
                                      pagePNGs:(NSArray<NSData *> *)pagePNGs
                                    pageImages:(NSArray<UIImage *> *)pageImages
                              textFallbackOnly:(BOOL)textFallbackOnly {
-    return WXDeliverOneStepOrderChannelsNow(chat, customer, order, pagePNGs, pageImages, textFallbackOnly, WXSettings.shared.testMode);
+    return WXDeliverOneStepOrderChannelsNow(chat, customer, order,
+        WXDeliverSalesSlip(order, pagePNGs, pageImages, textFallbackOnly, WXSettings.shared.testMode),
+        textFallbackOnly, WXSettings.shared.testMode);
 }
 
 - (void)dealloc {
@@ -2314,28 +2339,30 @@ static void WXDeliverOneStepOrderChannels(NSString *lockedChatWxid,
         freightSuffix = [NSString stringWithFormat:@"\n本次运费抵扣：%@ 元（运费余额：%@ 元）",
             [WXFreightStore amountFromCents:freightDebitCents], [WXFreightStore amountFromCents:afterCents]];
     }
-    self.submitting = NO;
+    [WXSettings.shared prepareNoticeLinkForCustomer:self.resolvedWxid enabled:!testMode && WXSettings.shared.autoFillNotice && [kind isEqualToString:WXMemberPurchaseKind] completion:^{
+        self.submitting = NO;
 
-    NSString *draft = nil;
-    if (cfg.autoFillNotice) {
-        if ([kind isEqualToString:WXMemberPurchaseKind]) {
-            draft = testMode
-                ? [cfg previewNoticeForWxid:self.resolvedWxid delta:delta meters:meters note:note isAdd:YES]
-                : [cfg renderNoticeForWxid:self.resolvedWxid delta:delta meters:meters note:note isAdd:YES];
-        } else {
-            draft = [cfg memberNoticeForKind:kind customer:self.resolvedWxid delta:delta meters:meters
-                                     preview:testMode referralCount:0 referralRate:0];
+        NSString *draft = nil;
+        if (cfg.autoFillNotice) {
+            if ([kind isEqualToString:WXMemberPurchaseKind]) {
+                draft = testMode
+                    ? [cfg previewNoticeForWxid:self.resolvedWxid delta:delta meters:meters note:note isAdd:YES]
+                    : [cfg renderNoticeForWxid:self.resolvedWxid delta:delta meters:meters note:note isAdd:YES];
+            } else {
+                draft = [cfg memberNoticeForKind:kind customer:self.resolvedWxid delta:delta meters:meters
+                                         preview:testMode referralCount:0 referralRate:0];
+            }
+            if (draft.length && freightSuffix.length) {
+                draft = [draft stringByAppendingString:freightSuffix];
+            }
         }
-        if (draft.length && freightSuffix.length) {
-            draft = [draft stringByAppendingString:freightSuffix];
-        }
-    }
-    NSString *receipt = (cfg.showReceipt || !cfg.autoFillNotice)
-        ? WXReceiptText(self.resolvedWxid, delta, meters, note, testMode) : nil;
-    NSString *receiptTitle = testMode ? @"测试预览（未写入）" : @"已记账";
-    NSString *chatWxid = [self.rawWxid copy];
-    [self dismissViewControllerAnimated:NO completion:^{
-        WXFinishRecordNotice(chatWxid, nil, draft, receipt, receiptTitle, nil, 2);
+        NSString *receipt = (cfg.showReceipt || !cfg.autoFillNotice)
+            ? WXReceiptText(self.resolvedWxid, delta, meters, note, testMode) : nil;
+        NSString *receiptTitle = testMode ? @"测试预览（未写入）" : @"已记账";
+        NSString *chatWxid = [self.rawWxid copy];
+        [self dismissViewControllerAnimated:NO completion:^{
+            WXFinishRecordNotice(chatWxid, nil, draft, receipt, receiptTitle, nil, 2);
+        }];
     }];
 }
 

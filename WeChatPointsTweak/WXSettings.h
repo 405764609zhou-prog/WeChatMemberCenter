@@ -163,4 +163,7 @@
 - (NSString *)settingsPath;
 - (BOOL)performBackupRestoreWithSettingsLock:(BOOL (^)(void))restore;
 
+/// 仅按已入账的销售单或最近拿货记录渲染，不创建流水。
+- (NSString *)purchaseNoticeForCustomer:(NSString *)customer orderID:(NSString *)orderID;
+- (void)prepareNoticeLinkForCustomer:(NSString *)customer enabled:(BOOL)enabled completion:(void (^)(void))completion;
 @end
