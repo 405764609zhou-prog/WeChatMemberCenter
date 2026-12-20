@@ -1582,7 +1582,7 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
 - (void)confirmDeleteCurrentCustomer {
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *name = [store aliasForWxid:self.wxid] ?: self.wxid;
-    NSString *msg = [NSString stringWithFormat:@"客户：%@\n累计采购：%ld 米\n当前积分：%ld 分\n说明：删除前会自动备份，可在备份管理中恢复。",
+    NSString *msg = [NSString stringWithFormat:@"客户：%@\n累计采购：%ld 米\n当前积分：%ld 分\n仅删除本机档案，删除前会备份。商城保留历史，重新下单并同步后会接回原流水。",
         name, (long)[store metersForWxid:self.wxid], (long)[store pointsForWxid:self.wxid]];
     __weak typeof(self) weakSelf = self;
     WXUIConfirmModalVC *confirm = [WXUIConfirmModalVC confirmWithTitle:@"删除该客户？"
@@ -1603,6 +1603,8 @@ static UIView *WXFreightMiniCol(NSString *cap, UILabel **outVal) {
                     } else if (self.presentingViewController) {
                         [self dismissViewControllerAnimated:YES completion:nil];
                     }
+                } else {
+                    [WXMemberUI showToast:@"删除未完成，请检查关联订单、待同步事务及备份空间"];
                 }
             };
             if ([WXAppLock shared].isPasswordSet) {

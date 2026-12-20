@@ -170,6 +170,10 @@ FOUNDATION_EXPORT NSString * const WXMemberDelayedSaveFailedNotification;
 - (BOOL)applyCloudPage:(NSArray<NSDictionary *> *)events scope:(NSString *)scope
            fromCursor:(long long)cursor throughCursor:(long long)nextCursor
               applied:(NSUInteger *)applied error:(NSError **)error;
+/// 补齐本机已存在客户的历史。只追加核对通过的缺失记录，不改变拉取游标。
+- (NSArray<NSString *> *)customersNeedingHistory;
+- (BOOL)restoreCustomerHistory:(NSDictionary *)history scope:(NSString *)scope
+                         added:(NSUInteger *)added error:(NSError **)error;
 - (BOOL)hasSeenCloudRecordID:(NSString *)recordID;
 
 /// 把一个客户的全部数据（积分/米数/流水/备注/标签/权限）合并进另一个客户，删除源客户。

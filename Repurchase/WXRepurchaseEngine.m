@@ -408,7 +408,9 @@ static BOOL sSnapNamesHydrated = NO;
             BOOL supersededByPurchase = scheduledDate && lastPurchaseKey.length > 0 && scheduled.length > 0 &&
                 ([lastPurchaseKey compare:scheduled] == NSOrderedDescending ||
                  (followDay.length > 0 && [lastPurchaseKey compare:followDay] == NSOrderedDescending && c.daysSince < grace));
-            c.scheduledFollowUp = supersededByPurchase ? nil : scheduledDate;
+            BOOL alreadyHandled = scheduledDate && lastFollowed &&
+                [scheduledDate compare:lastFollowed] != NSOrderedDescending;
+            c.scheduledFollowUp = (supersededByPurchase || alreadyHandled) ? nil : scheduledDate;
             BOOL dueAsScheduled = c.scheduledFollowUp && muteLeft == 0 &&
                 [c.scheduledFollowUp compare:now] != NSOrderedDescending;
             if (dueAsScheduled) {

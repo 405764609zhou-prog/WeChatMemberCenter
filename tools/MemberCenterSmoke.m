@@ -5,6 +5,7 @@
 #import "../WeChatPointsTweak/WXMemberCustomerVC.h"
 #import "../WeChatPointsTweak/WXPointsStore.h"
 #import "../WeChatPointsTweak/WXSettings.h"
+#import "../WXLocalRecovery.h"
 #import "../WeChatPointsTweak/WXMemberCommand.h"
 #import "../WeChatPointsTweak/WXSettingsVC.h"
 #import "../WeChatPointsTweak/WXInputHelper.h"
@@ -498,6 +499,61 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     [self check:[defaultReplacement.levels isEqualToArray:tiers] &&
         [[NSDictionary dictionaryWithContentsOfFile:path][@"levels"] isEqual:tiers]
         message:@"A default tier template overrode the ten saved custom tiers"];
+
+    NSMutableDictionary *legacy = [saved mutableCopy];
+    legacy[@"schemaVersion"] = @5;
+    legacy[@"memberLinkTemplate"] = @"定制会员文案 {专属短链}";
+    legacy[@"noticeTemplate"] = @"定制采购 {本次米数}";
+    legacy[@"showRankInNotice"] = @YES;
+    legacy[@"autoSyncIntervalMinutes"] = @0;
+    [self check:[legacy writeToFile:path atomically:YES] message:@"Could not stage old settings"];
+    WXSettings *migrated = [WXSettings new];
+    [self check:[migrated.noticeTemplate isEqual:legacy[@"noticeTemplate"]] &&
+        migrated.showRankInNotice && migrated.autoSyncIntervalMinutes == 0 &&
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil] message:@"Upgrade replaced custom notice or switches"];
+    WXSettings *recovered = [WXSettings new];
+    [self check:[recovered.memberLinkTemplate isEqual:legacy[@"memberLinkTemplate"]] &&
+        [recovered.levels isEqual:tiers] && recovered.showRankInNotice &&
+        [recovered.noticeTemplate isEqual:legacy[@"noticeTemplate"]] &&
+        [[NSDictionary dictionaryWithContentsOfFile:path][@"memberLinkTemplate"] isEqual:legacy[@"memberLinkTemplate"]]
+        message:@"Recovery copy lost settings or member link text"];
+    NSMutableDictionary *partialSettings = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy];
+    [partialSettings removeObjectForKey:@"memberLinkTemplate"];
+    [partialSettings writeToFile:path atomically:YES];
+    WXSettings *missingLink = [WXSettings new];
+    [self check:[missingLink.memberLinkTemplate isEqual:legacy[@"memberLinkTemplate"]]
+        message:@"A partial rewrite removed the custom member template"];
+    partialSettings[@"levels"] = kWXDefaultLevels;
+    [partialSettings writeToFile:path atomically:YES];
+    [missingLink loadImportedSettings];
+    [self check:![missingLink.levels isEqual:tiers] &&
+        ![missingLink.memberLinkTemplate isEqual:legacy[@"memberLinkTemplate"]]
+        message:@"Old local recovery data overrode an explicit backup import"];
+    [self check:[settings saveMemberLevels:tiers] message:@"Could not restore original settings after recovery test"];
+    NSString *copyPath = WXRecoveryCopyPath(path);
+    NSData *unreadable = [@"not a plist" dataUsingEncoding:NSUTF8StringEncoding];
+    BOOL staged = [unreadable writeToFile:path atomically:YES] && [unreadable writeToFile:copyPath atomically:YES];
+    WXSettings *blocked = [WXSettings new];
+    [self check:staged && ![blocked save] && [[NSData dataWithContentsOfFile:path] isEqual:unreadable]
+        message:@"Unreadable settings were silently overwritten with defaults"];
+    [self check:[saved writeToFile:path atomically:YES] && [settings save] message:@"Could not restore settings fixture"];
+
+    NSDictionary *ownBefore = [WXRepCommon readOwnStore];
+    NSString *contact = @"fixture-upgrade-follow";
+    [self check:[WXRepCommon markFollowed:contact note:@"升级前回访" name:@"测试"] &&
+        [NSFileManager.defaultManager removeItemAtPath:WXRepCommon.followupPath error:nil]
+        message:@"Could not stage missing follow-up file"];
+    [WXRepCommon invalidateCaches];
+    [self check:[WXRepCommon isFollowedToday:contact] &&
+        [[WXRepCommon latestFollowUpForWxid:contact][@"note"] isEqual:@"升级前回访"]
+        message:@"Reload lost followed status or notes"];
+    NSMutableDictionary *partial = [WXRepCommon readOwnStore];
+    [partial removeObjectForKey:@"followed"];
+    [partial writeToFile:WXRepCommon.followupPath atomically:YES];
+    [WXRepCommon invalidateCaches];
+    [self check:[WXRepCommon isFollowedToday:contact] && [WXRepCommon writeOwnStore:ownBefore]
+        message:@"Could not rebuild follow-up cooldown from history"];
+    [WXRepurchaseEngine invalidate];
 }
 
 - (void)verifyFreightNotices:(WXSettings *)settings customer:(NSString *)customer {
@@ -520,7 +576,8 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     settings.showFreightBalanceInNotice = NO;
     settings.showFreightExpiryInNotice = YES;
     NSString *dateOnly = [settings renderNoticeForWxid:previewCustomer delta:100 meters:100 note:nil isAdd:YES];
-    [self check:[balanceOnly containsString:@"运费补贴：5.00 元"] && ![balanceOnly containsString:@"有效期限："] &&
+    [self check:[[WXSettings refreshedPurchaseNoticeTemplate] containsString:@"{自定义内容}"] &&
+        [balanceOnly containsString:@"运费补贴：5.00 元"] && ![balanceOnly containsString:@"有效期限："] &&
         ![dateOnly containsString:@"运费补贴："] && [dateOnly containsString:@"到期 5.00 元"] &&
         [balanceOnly containsString:@"可用积分："] && [dateOnly containsString:@"会员商城：https://zyibo.cn/abU"]
         message:@"Purchase notices did not respect independent freight fields"];
@@ -1259,6 +1316,8 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
                     destination.title ?: @"missing", opened ? @"opened" : @"failed"];
                 if ([destination.title isEqualToString:@"客户通知"]) {
                     [UIView performWithoutAnimation:^{
+                        [self check:SmokeRowWithTitle(childTable, @"预览通知效果") != nil &&
+                            SmokeRowWithTitle(childTable, @"新版采购通知") == nil message:@"Duplicate notice preview rows"];
                         NSIndexPath *queryIndex = SmokeRowWithTitle(childTable, @"客户查询回复");
                         UITableViewCell *queryCell = queryIndex
                             ? [childTable.dataSource tableView:childTable cellForRowAtIndexPath:queryIndex] : nil;
@@ -1755,6 +1814,15 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     WXRepCustomer *cSampleBulk = [WXRepurchaseEngine customerForWxid:sampleBulkWxid];
     [self check:cNew18 && cNew18.state == WXRepStateDue && cSampleBulk && cSampleBulk.state != WXRepStateSleeping
         message:@"R4: New customer 15d push or sample+bulk 15d fallback failed"];
+    NSDictionary *beforeFollow = [WXRepCommon readOwnStore];
+    BOOL followed = [WXRepCommon saveFollowUpForWxid:new18Wxid name:@"测试" result:@"已跟进"
+        note:@"" nextDate:NSDate.date];
+    [WXRepCommon invalidateCaches];
+    [WXRepurchaseEngine invalidate];
+    [self check:followed && [WXRepCommon isFollowedToday:new18Wxid] &&
+        ![[[WXRepurchaseEngine todayList] valueForKey:@"wxid"] containsObject:new18Wxid]
+        message:@"Same-day appointment put a handled customer back in today's queue"];
+    [WXRepCommon writeOwnStore:beforeFollow];
     [store deleteWxid:new18Wxid];
     [store deleteWxid:sampleBulkWxid];
     [WXRepurchaseEngine invalidate];
@@ -3169,8 +3237,68 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
     [report writeToFile:reportPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
+- (void)verifyReturningCustomerHistory {
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"smoke-cloud-ledger"];
+    [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+    SmokeCloudPointsStore *store = [SmokeCloudPointsStore new];
+    NSString *scope = [WXSyncService sha256HexString:@"fixture-history"];
+    NSString *key = @"fixture-returning";
+    NSNumber *stamp = @((long long)NSDate.date.timeIntervalSince1970);
+    NSDictionary *(^event)(NSInteger, NSString *, NSInteger, NSInteger, NSString *) =
+        ^NSDictionary *(NSInteger i, NSString *kind, NSInteger delta, NSInteger meters, NSString *rep) {
+            return @{@"id":@(i), @"record_id":@(i).stringValue, @"wxid":key, @"kind":kind,
+                     @"delta":@(delta), @"meters":@(meters), @"rep":rep, @"created_at":stamp, @"note":@""};
+        };
+    NSDictionary *old = event(1, @"purchase", 100, 100, @"phone");
+    NSDictionary *debit = event(2, @"redeem", -50, 0, @"mall");
+    NSDictionary *prize = event(3, @"credit", 20, 0, @"mall");
+    NSDictionary *next = event(4, @"purchase", 60, 60, @"phone");
+    NSDictionary *history = @{@"wxid":key, @"points":@130, @"meters":@160, @"events":@[old,debit,prize,next]};
+    NSUInteger added = 0;
+    [self check:[store applyCloudPage:@[old] scope:scope fromCursor:0 throughCursor:1 applied:NULL error:nil] &&
+        [store deleteWxid:key] &&
+        [store applyCloudPage:@[debit,prize] scope:scope fromCursor:1 throughCursor:3 applied:&added error:nil] &&
+        added == 0 && ![[store allWxidsSortedByPoints] containsObject:key] &&
+        [store restoreCustomerHistory:history scope:scope added:NULL error:nil] &&
+        ![[store allWxidsSortedByPoints] containsObject:key] message:@"A lottery or stale reply recreated a deleted account"];
+    // A fresh order has reached the server. The old debit was seen while the account was absent.
+    [self check:[store applyCloudPage:@[next] scope:scope fromCursor:3 throughCursor:4 applied:NULL error:nil] &&
+        [[store customersNeedingHistory] containsObject:key] message:@"Returning customer not eligible for history"];
+    NSMutableDictionary *bad = [history mutableCopy];
+    bad[@"points"] = @999;
+    [self check:![store restoreCustomerHistory:bad scope:scope added:NULL error:nil] &&
+        [store pointsForWxid:key] == 60 && [store restoreCustomerHistory:history scope:scope added:&added error:nil] &&
+        added == 3 && [store pointsForWxid:key] == 130 && [store metersForWxid:key] == 160 &&
+        [store redemptionCountForWxid:key] == 1 && [store allSyncEvents].count == 0 &&
+        [[store ledgerSummaryForMonth:NSDate.date][@"monthlyNetPoints"] integerValue] == 130
+        message:@"Rejoining customer history duplicated or omitted active rows"];
+    store = [SmokeCloudPointsStore new];
+    [self check:[store restoreCustomerHistory:history scope:scope added:&added error:nil] && added == 0 &&
+        [store pointsForWxid:key] == 130 && [store.cloudCheckpoints[scope] integerValue] == 4 &&
+        [store recordsForWxid:key limit:10].count == 4 message:@"Relaunch replayed restored history"];
+
+    // Older versions kept only a prize and a subsequent debit, with no purchase.
+    NSString *ledger = [[store dataDirectory] stringByAppendingPathComponent:kWXDataPlistName];
+    NSMutableDictionary *damaged = [[NSDictionary dictionaryWithContentsOfFile:ledger][key] mutableCopy];
+    [damaged removeObjectForKey:@"historyChecked"];
+    damaged[@"points"] = @(-30);
+    damaged[@"meters"] = @0;
+    damaged[@"records"] = [damaged[@"records"] filteredArrayUsingPredicate:
+        [NSPredicate predicateWithBlock:^BOOL(NSDictionary *r, NSDictionary *bindings) {
+            return [r[@"meters"] integerValue] == 0;
+        }]];
+    [self check:[@{key:damaged} writeToFile:ledger atomically:YES] message:@"Cannot stage orphan account"];
+    store = [SmokeCloudPointsStore new];
+    [self check:[store pointsForWxid:key] == -30 &&
+        [store restoreCustomerHistory:history scope:scope added:&added error:nil] && added == 2 &&
+        [store pointsForWxid:key] == 130 && [store metersForWxid:key] == 160 &&
+        [[store ledgerSummaryForMonth:NSDate.date][@"monthlyNetPoints"] integerValue] == 130
+        message:@"An older negative-only account could not recover the original purchases"];
+}
+
 - (void)verifyCloudAndFreightTransactions {
     [self recordStage:@"Cloud idempotency and combined freight transactions"];
+    [self verifyReturningCustomerHistory];
     NSString *smokeCloudDir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"smoke-cloud-ledger"];
     [NSFileManager.defaultManager removeItemAtPath:smokeCloudDir error:nil];
     SmokeCloudPointsStore *cloud = [SmokeCloudPointsStore new];

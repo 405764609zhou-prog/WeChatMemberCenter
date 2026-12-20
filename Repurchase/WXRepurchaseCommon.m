@@ -7,6 +7,7 @@
 
 #import "WXRepurchaseCommon.h"
 #import "WXRepTheme.h"
+#import "../WXLocalRecovery.h"
 
 @implementation WXRepCustomer
 @end
@@ -28,6 +29,7 @@ static NSArray *(^sLevelsReader)(void);
 static NSString     *sMainStamp = nil;
 static NSMutableDictionary *sOwnStore = nil;
 static NSUInteger sOwnVersion = 0;
+static BOOL sReadBlocked = NO;
 
 static NSString *WXRepMainDataStamp(void) {
     @try {
@@ -270,23 +272,63 @@ static NSString * const kWXRepDateLock = @"WXRepDateLock";
     return [[self ownDirectory] stringByAppendingPathComponent:@"repurchase_followup.plist"];
 }
 
+extern BOOL WXMemberRecoveryBlocked(void) __attribute__((weak_import));
+
++ (void)refreshRecoveryCopy:(NSDictionary *)store {
+    NSMutableDictionary *copy = [store mutableCopy];
+    [copy removeObjectsForKeys:@[@"ai", @"aiCache", @"aiDraftCache"]];
+    WXWriteRecoveryCopy([self followupPath], copy);
+}
+
 + (NSMutableDictionary *)readOwnStore {
     @synchronized ([WXRepCommon class]) {
         if (sOwnStore) return [sOwnStore mutableCopy];
-        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:[self followupPath]];
-        sOwnStore = [d isKindOfClass:[NSDictionary class]]
-                  ? [d mutableCopy] : [NSMutableDictionary dictionary];
+        NSString *path = [self followupPath];
+        NSDictionary *d = WXReadLocalDictionary(path, &sReadBlocked);
+        if (WXMemberRecoveryBlocked && WXMemberRecoveryBlocked()) {
+            return [d mutableCopy] ?: [NSMutableDictionary dictionary];
+        }
+        BOOL repair = NO;
+        if (!d.count) {
+            BOOL copyBlocked = NO;
+            NSDictionary *copy = WXReadLocalDictionary(WXRecoveryCopyPath(path), &copyBlocked);
+            if (copy && (!sReadBlocked || [NSData dataWithContentsOfFile:path])) {
+                d = copy;
+                sReadBlocked = NO;
+                repair = YES;
+            } else if (copyBlocked) sReadBlocked = YES;
+        }
+        if (sReadBlocked) return [NSMutableDictionary dictionary];
+        sOwnStore = [d mutableCopy] ?: [NSMutableDictionary dictionary];
+        // Older stores can contain the history but lack its cooldown index.
+        NSArray *history = sOwnStore[@"history"];
+        if ([history isKindOfClass:NSArray.class] && history.count) {
+            NSMutableDictionary *days = [sOwnStore[@"followed"] isKindOfClass:NSDictionary.class]
+                ? [sOwnStore[@"followed"] mutableCopy] : [NSMutableDictionary dictionary];
+            for (NSDictionary *row in history) {
+                if (![row isKindOfClass:NSDictionary.class]) continue;
+                NSString *key = row[@"wxid"], *day = row[@"day"];
+                if (![key isKindOfClass:NSString.class] || !key.length ||
+                    ![day isKindOfClass:NSString.class] || ![self dateFromDayKey:day]) continue;
+                if (![days[key] isKindOfClass:NSString.class] || [day compare:days[key]] == NSOrderedDescending) {
+                    days[key] = day;
+                    repair = YES;
+                }
+            }
+            sOwnStore[@"followed"] = days;
+        }
+        if (repair) [sOwnStore writeToFile:path atomically:YES];
+        if (d) [self refreshRecoveryCopy:sOwnStore];
         return [sOwnStore mutableCopy];
     }
 }
 
-extern BOOL WXMemberRecoveryBlocked(void) __attribute__((weak_import));
-
 + (BOOL)writeOwnStore:(NSDictionary *)d {
     @synchronized ([WXRepCommon class]) {
-        if (WXMemberRecoveryBlocked && WXMemberRecoveryBlocked()) return NO;
+        if (sReadBlocked || (WXMemberRecoveryBlocked && WXMemberRecoveryBlocked())) return NO;
         @try {
             if (![d writeToFile:[self followupPath] atomically:YES]) return NO;
+            [self refreshRecoveryCopy:d];
             sOwnStore = [d mutableCopy];
             sOwnVersion++;
             return YES;
@@ -703,6 +745,8 @@ static double WXRepNumSetting(NSString *key, double def) {
     @synchronized ([WXRepCommon class]) {
         NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/WeChatRepurchase"];
         NSFileManager *fm = [NSFileManager defaultManager];
+        [fm removeItemAtPath:WXRecoveryCopyPath([self followupPath]) error:nil];
+        sReadBlocked = NO;
         if ([fm fileExistsAtPath:dir]) {
             [fm removeItemAtPath:dir error:nil];
         }

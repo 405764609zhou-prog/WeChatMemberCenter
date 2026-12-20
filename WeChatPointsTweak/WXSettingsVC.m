@@ -1242,6 +1242,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
     });
     self.metersValueLabel.text = [NSString stringWithFormat:@"%@ 米", [fmt stringFromNumber:@(meters)] ?: @"0"];
     self.pointsValueLabel.text = [NSString stringWithFormat:@"%@ 分", [fmt stringFromNumber:@(points)] ?: @"0"];
+    self.pointsValueLabel.textColor = points < 0 ? UIColor.systemRedColor : UIColor.labelColor;
     NSString *fClean = [(freight ?: @"—") stringByReplacingOccurrencesOfString:@" 元" withString:@""];
     if ([fClean isEqualToString:@"暂不可读"] || [fClean isEqualToString:@"—"]) {
         self.freightValueLabel.text = fClean;
@@ -2406,7 +2407,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
         case 2: return 10;
         case 3:
             if ([self.settingsTitle isEqualToString:@"客户称呼方式"]) return 3;
-            return [self.settingsTitle isEqualToString:@"客户通知"] ? 18 : 12;
+            return [self.settingsTitle isEqualToString:@"客户通知"] ? 17 : 12;
         case 4: return self.cfg.customBlocks.count + 1;
         case 5: return self.cfg.levels.count + 5;   // 等级列表 + 添加 + 升级提醒模板 + 升级福利模板 + 复制配置 + 粘贴导入
         case 6: return self.visibleSettingsSections.count ? 8 : 9;
@@ -2434,7 +2435,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
         return [@[@10, @0, @1, @2, @9, @7, @8, @3, @4, @5][row] integerValue];
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户称呼方式"]) return 50 + row;
     if (section == 3 && [self.settingsTitle isEqualToString:@"客户通知"])
-        return [@[@0,@9,@46,@12,@1,@3,@41,@44,@45,@47,@48,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
+        return [@[@0,@9,@12,@1,@3,@41,@44,@45,@47,@48,@43,@13,@4,@10,@40,@5,@2][row] integerValue];
     if (section == 6 && self.visibleSettingsSections.count) return [@[@0,@1,@7,@2,@4,@5,@6,@3][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"数据与安全"]) return [@[@(-2),@(-6),@(-4),@(-3),@(-7),@0,@1,@2,@3,@4,@(-5),@5,@6,@7][row] integerValue];
     if (section == 7 && [self.settingsTitle isEqualToString:@"运行诊断"]) return row == 0 ? 11 : -1;
@@ -2707,10 +2708,6 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
             control.tag = balance ? 312 : 313;
             control.on = balance ? self.cfg.showFreightBalanceInNotice : self.cfg.showFreightExpiryInNotice;
             [self addSwitch:control toCell:cell];
-        } else if (!titlePage && row == 46) {
-            cell.textLabel.text = @"新版采购通知";
-            cell.imageView.image = WXSettingsRowIcon(@"doc.text", WXUIAccent());
-            [self setDetail:@"先预览，再决定是否替换当前采购模板" forCell:cell];
         } else if (!titlePage && row == 47) {
             cell.textLabel.text = @"附带会员礼遇入口（专属短链）";
             cell.imageView.image = WXSettingsRowIcon(@"link.circle.fill", WXSettingsBrandColor());
@@ -2824,7 +2821,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
         } else if (row == 9) {
             cell.textLabel.text = @"预览通知效果";
             cell.imageView.image = WXSettingsRowIcon(@"eye.fill", WXSettingsBrandColor());
-            [self setDetail:@"实时查看客户最终收到的分段通知效果" forCell:cell];
+            [self setDetail:@"查看当前采购通知，也可对比推荐模板" forCell:cell];
             cell.textLabel.textColor = WXSettingsBrandColor();
         } else if (row == 10) {
             cell.textLabel.text = @"通知模板库";
@@ -3021,7 +3018,7 @@ static UIView *WXCustomerCellMetricItem(NSString *caption, UILabel **outValueLab
                            @"square.and.arrow.up", @"puzzlepiece.extension", @"chevron.left.forwardslash.chevron.right",
                            @"waveform.path.ecg"];
         NSArray *details = @[@"含客户名称/识别码/标签，可存网盘", @"含所有客户明细和流水", @"去文件 App 里定位",
-                             @"从自动备份中恢复或删除", @"会先自动备份，再清空", @"只清设置，不动积分",
+                             @"仅恢复本机账本，不含设置和跟进", @"会先自动备份，再清空", @"只清设置，不动积分",
                              @"通知文案改回内置默认（含文案块）", @"清空所有操作记录",
                              @"生成共享数据文件，供复购/运营插件读取",
                              [WXPluginBridge extensionSummary],
@@ -3347,7 +3344,6 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
             return;
         }
         if (!titlePage && (row == 40 || row == 41 || row == 43 || row == 44 || row == 45 || row == 47)) return;
-        if (!titlePage && row == 46) { [self showRefreshedPurchaseNotice]; return; }
         if (!titlePage && row == 48) { [self editMemberLinkTemplate]; return; }
         if (row >= 50) {
             NSArray *options = @[@(WXNoticeSalutationNickname), @(WXNoticeSalutationRemark), @(WXNoticeSalutationGender)];
@@ -3796,7 +3792,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     WXPointsStore *store = [WXPointsStore sharedStore];
     NSString *name = [store aliasForWxid:wxid] ?: wxid;
     UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"删除客户"
-        message:[NSString stringWithFormat:@"确定删除「%@」吗？\n\n本机的积分、米数、流水、备注和未发出的队列会一起删除（云端商城历史数据不会自动删除）。\n删除前会自动备份，可在「数据与安全 → 备份管理」找回。", name]
+        message:[NSString stringWithFormat:@"确定删除「%@」吗？\n\n本机的积分、米数、流水、备注和未发出的队列会一起删除（商城保留历史，重新下单并同步后会接回原流水）。\n删除前会自动备份，可在「数据与安全 → 备份管理」找回。", name]
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [ac addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
@@ -3813,7 +3809,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)showDeleteResult:(NSNumber *)okNum {
     [self simpleAlert:[okNum boolValue]
         ? @"已删除该客户，列表已刷新。删除前已自动备份，需要找回请用「从备份恢复」。"
-        : @"删除失败：客户不存在，或仍有关联订单。"];
+        : @"删除未完成，请检查关联订单、待同步事务及备份空间。"];
 }
 
 #pragma mark - 数据管理
@@ -3953,7 +3949,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)showFullBackupMenu {
     UIAlertController *sheet = [WXMemberUI alertControllerWithTitle:@"全量打包备份与迁移"
-        message:@"将主账本、运费账户、复购话术人设与全部设置打包为单个 .wxbackup 文件，换新手机一键导入即可无损迁移。"
+        message:@"卸载、换签或换手机前，请把加密备份保存到微信以外的「文件」。包含账本、运费、跟进记录、等级和通知文案。商城同步无法代替这份备份。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"一键导出全量备份包（.wxbackup）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -4391,7 +4387,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         identifier:nil handler:^(UIAction *action) {
             WXTextEditorVC *current = weakEditor;
             WXTextEditorVC *preview = [WXTextEditorVC new];
-            preview.editorTitle = @"拿货通知预览";
+            preview.editorTitle = @"当前采购通知";
             preview.initialText = [weakSelf.cfg previewPurchaseNoticeTemplate:current.textView.text];
             [preview loadViewIfNeeded];
             preview.textView.editable = NO;
@@ -4442,10 +4438,10 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)showRefreshedPurchaseNotice {
     NSString *template = [WXSettings refreshedPurchaseNoticeTemplate];
     NSString *text = [self.cfg previewPurchaseNoticeTemplate:template];
-    UIAlertController *preview = [WXMemberUI alertControllerWithTitle:@"新版采购通知预览"
+    UIAlertController *preview = [WXMemberUI alertControllerWithTitle:@"推荐采购模板预览"
         message:text preferredStyle:UIAlertControllerStyleAlert];
     [preview addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [preview addAction:[UIAlertAction actionWithTitle:@"设为采购通知" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [preview addAction:[UIAlertAction actionWithTitle:@"确认替换当前采购通知" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         if ([self.cfg savePurchaseNoticeTemplate:template]) [self.tableView reloadData];
         else [self simpleAlert:@"采购通知模板保存失败。"];
     }]];
@@ -4458,6 +4454,11 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     UIAlertController *ac = [WXMemberUI alertControllerWithTitle:@"拿货通知预览"
                                                                 message:text
                                                          preferredStyle:UIAlertControllerStyleAlert];
+    if (![[self.cfg purchaseNoticeTemplate] isEqualToString:[WXSettings refreshedPurchaseNoticeTemplate]]) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"查看推荐模板" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self showRefreshedPurchaseNotice];
+        }]];
+    }
     [ac addAction:[UIAlertAction actionWithTitle:@"复制预览" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [UIPasteboard generalPasteboard].string = text ?: @"";
     }]];

@@ -371,7 +371,7 @@ static NSDictionary *WXPortableRepurchaseData(NSDictionary *store) {
 static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     if ([name isEqualToString:@"ledger"]) {
         NSDictionary *record = WXBackupFields(@"id date kind note raw cloudRep order_id", @"delta meters stamp reversed reversedAt fromCloud referralCount referralRate", @"");
-        NSMutableDictionary *bucket = [WXBackupFields(@"alias claimCode memberLinkToken memberShortLink", @"points meters redemptionCount referralCount claimCodeExpiresAt claimCodeUsed memberLinkCreatedAt queryAllowed", @"") mutableCopy];
+        NSMutableDictionary *bucket = [WXBackupFields(@"alias claimCode memberLinkToken memberShortLink", @"points meters redemptionCount referralCount claimCodeExpiresAt claimCodeUsed memberLinkCreatedAt queryAllowed archivedLastPurchaseStamp historyChecked", @"") mutableCopy];
         bucket[@"shipping"] = @{@"*":NSString.class};
         bucket[@"tags"] = @[NSString.class];
         bucket[@"records"] = @[record];
@@ -638,7 +638,13 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
 - (void)load {
     [_lock lock];
     [self ledgerChanged_unlocked];
-    NSData *data = [NSData dataWithContentsOfFile:[self plistPath]];
+    NSError *readError = nil;
+    NSData *data = [NSData dataWithContentsOfFile:[self plistPath] options:0 error:&readError];
+    if (!data && !([readError.domain isEqual:NSCocoaErrorDomain] && readError.code == NSFileReadNoSuchFileError)) {
+        atomic_store(&WXRecoveryBlocked, YES); // Protected data unavailable: never replace the ledger with an empty file.
+        [_lock unlock];
+        return;
+    }
     if (data) {
         NSDictionary *d = [NSPropertyListSerialization propertyListWithData:data
                                                                     options:NSPropertyListMutableContainers
@@ -1895,7 +1901,7 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
            fromCursor:(long long)cursor throughCursor:(long long)nextCursor
               applied:(NSUInteger *)applied error:(NSError **)error {
     if (applied) *applied = 0;
-    if (![events isKindOfClass:NSArray.class] || nextCursor < cursor) {
+    if (WXMemberRecoveryBlocked() || ![events isKindOfClass:NSArray.class] || nextCursor < cursor) {
         if (error) *error = WXStoreError(@"云端返回的流水或游标无效，未推进同步进度。");
         return NO;
     }
@@ -1957,8 +1963,11 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
         NSMutableDictionary *bucket = _db[wxid];
         NSInteger delta = [ev[@"delta"] integerValue];
         NSInteger meters = [ev[@"meters"] integerValue];
-        // 防护：本机尚无该客户档案（例如已清空或多手机分客）且仅为负向扣分时，不凭空新建负分僵尸客户
-        if (!bucket && delta <= 0 && meters <= 0) {
+        // A lottery credit must not recreate a deleted customer between two debits.
+        // On return, complete history includes even the rows skipped at this cursor.
+        BOOL remoteAdjustment = [ev[@"rep"] isEqual:@"mall"] || [ev[@"rep"] isEqual:@"admin"];
+        BOOL noLedger = ![bucket[@"records"] count] && ![bucket[@"points"] integerValue] && ![bucket[@"meters"] integerValue];
+        if ((!bucket && delta <= 0 && meters <= 0) || (remoteAdjustment && noLedger)) {
             [seen addObject:recordID];
             seenDirty = YES;
             continue;
@@ -2081,6 +2090,134 @@ static BOOL WXValidateBackupModule(NSString *name, NSDictionary *value) {
     }
     if (applied) *applied = appliedCount;
     return YES;
+}
+
+- (NSArray<NSString *> *)customersNeedingHistory {
+    [_lock lock];
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSString *key in _db) {
+        NSDictionary *bucket = _db[key];
+        if (![key hasPrefix:@"__"] && [bucket[@"records"] count] &&
+            ![bucket[@"historyChecked"] boolValue] && !bucket[@"archivedLastPurchaseStamp"] &&
+            [bucket[@"records"] count] <= 500) [ids addObject:key];
+    }
+    [_lock unlock];
+    return ids;
+}
+
+// A seen ID can belong to a skipped debit or a deleted bucket. For a complete
+// snapshot use the actual local records, not the incremental pull's seen set.
+- (BOOL)restoreCustomerHistory:(NSDictionary *)history scope:(NSString *)scope
+                         added:(NSUInteger *)added error:(NSError **)error {
+    if (added) *added = 0;
+    if (error) *error = WXStoreError(@"客户流水合计不一致，已保留本机账本。请先同步待传流水，再核对历史。");
+    if (![history isKindOfClass:NSDictionary.class]) return NO;
+    NSString *wxid = history[@"wxid"];
+    NSArray *events = history[@"events"];
+    if (![wxid isKindOfClass:NSString.class] || !wxid.length || !scope.length ||
+        ![events isKindOfClass:NSArray.class] || !events.count || events.count > 500 ||
+        !WXCloudInteger(history[@"points"]) || !WXCloudInteger(history[@"meters"])) return NO;
+    [_lock lock];
+    @try {
+        if (WXMemberRecoveryBlocked() || ![self cloudCheckpoints][scope] ||
+            [NSFileManager.defaultManager fileExistsAtPath:[self fileTransactionPath]]) return NO;
+        NSDictionary *original = _db[wxid];
+        if (!original || [original[@"historyChecked"] boolValue] || ![original[@"records"] count]) {
+            if (error) *error = nil;
+            return YES;
+        }
+        if (original[@"archivedLastPurchaseStamp"] || [original[@"records"] count] > 500) return NO;
+        NSMutableDictionary *local = [NSMutableDictionary dictionary];
+        NSMutableArray *records = [original[@"records"] mutableCopy];
+        NSInteger points = 0, meters = 0;
+        for (NSDictionary *row in records) {
+            NSString *rid = row[@"id"];
+            if (![rid isKindOfClass:NSString.class] || !rid.length || local[rid]) return NO;
+            local[rid] = row;
+            if ([row[@"reversed"] boolValue]) continue;
+            if (__builtin_add_overflow(points, [row[@"delta"] integerValue], &points) ||
+                __builtin_add_overflow(meters, [row[@"meters"] integerValue], &meters)) return NO;
+        }
+        // A mismatch can mean archived rows or a carry-over balance. Never add
+        // those rows a second time, even if their IDs are no longer in memory.
+        if (points != [original[@"points"] integerValue] || meters != [original[@"meters"] integerValue]) return NO;
+        NSMutableSet *received = [NSMutableSet set];
+        NSMutableArray *missing = [NSMutableArray array];
+        NSDateFormatter *fmt = WXStoreDateFormatter(@"yyyy-MM-dd HH:mm:ss");
+        NSUInteger redemptions = [original[@"redemptionCount"] unsignedIntegerValue];
+        for (NSDictionary *ev in events) {
+            if (![ev isKindOfClass:NSDictionary.class]) return NO;
+            NSString *rid = ev[@"record_id"], *kind = ev[@"kind"], *rep = ev[@"rep"];
+            if (![rid isKindOfClass:NSString.class] || !rid.length || [received containsObject:rid] ||
+                ![kind isKindOfClass:NSString.class] || !kind.length || [kind isEqual:@"reverse"] ||
+                ![rep isKindOfClass:NSString.class] || ![ev[@"note"] isKindOfClass:NSString.class] ||
+                !WXCloudInteger(ev[@"delta"]) || !WXCloudInteger(ev[@"meters"]) ||
+                !WXCloudInteger(ev[@"created_at"]) || [ev[@"created_at"] longLongValue] <= 0 ||
+                [ev[@"created_at"] longLongValue] > 253402300799LL) return NO;
+            [received addObject:rid];
+            if ([kind isEqual:@"redeem"]) kind = WXMemberRedemptionKind;
+            NSDictionary *row = local[rid];
+            if (row) {
+                if ([row[@"reversed"] boolValue] || ![row[@"delta"] isEqual:ev[@"delta"]] ||
+                    [row[@"meters"] integerValue] != [ev[@"meters"] integerValue] ||
+                    (row[@"kind"] && ![row[@"kind"] isEqual:kind])) return NO;
+                continue;
+            }
+            if (__builtin_add_overflow(points, [ev[@"delta"] integerValue], &points) ||
+                __builtin_add_overflow(meters, [ev[@"meters"] integerValue], &meters)) return NO;
+            if ([kind isEqual:WXMemberRedemptionKind]) redemptions++;
+            NSDate *date = [NSDate dateWithTimeIntervalSince1970:[ev[@"created_at"] doubleValue]];
+            [missing addObject:@{@"id":rid, @"date":[fmt stringFromDate:date], @"stamp":ev[@"created_at"],
+                @"kind":kind, @"delta":ev[@"delta"], @"meters":ev[@"meters"], @"note":ev[@"note"],
+                @"raw":@"cloud:history", @"fromCloud":@YES, @"cloudRep":rep}];
+        }
+        for (NSString *rid in local) {
+            if (![local[rid][@"reversed"] boolValue] && ![received containsObject:rid]) return NO;
+        }
+        if (points != [history[@"points"] integerValue] || meters != [history[@"meters"] integerValue]) return NO;
+        if (missing.count) {
+            for (NSString *other in _db) {
+                if ([other isEqual:wxid]) continue;
+                for (NSDictionary *row in _db[other][@"records"])
+                    if (row[@"id"] && [received containsObject:row[@"id"]]) return NO;
+            }
+            if (![self backup_unlocked]) return NO;
+            [records addObjectsFromArray:missing];
+            [records sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                return [b[@"stamp"] compare:a[@"stamp"]];
+            }];
+        }
+        NSMutableDictionary *updated = [original mutableCopy];
+        updated[@"historyChecked"] = @YES;
+        updated[@"records"] = records;
+        updated[@"points"] = @(points);
+        updated[@"meters"] = @(meters);
+        updated[@"redemptionCount"] = @(redemptions);
+        NSMutableOrderedSet *seen = [[self cloudSeenIDs_unlocked] mutableCopy];
+        if (!seen) return NO;
+        for (NSDictionary *row in missing) [seen addObject:row[@"id"]];
+        NSMutableDictionary *db = [_db mutableCopy];
+        db[wxid] = updated;
+        NSString *path = [self plistPath], *seenPath = [self cloudSeenPath];
+        NSData *ledgerData = WXStorePlist(db), *seenData = WXStorePlist(seen.array);
+        if (!ledgerData || !seenData || ![self commitFiles_unlocked:@[path,seenPath] preferences:@[] apply:^BOOL{
+            return [ledgerData writeToFile:path options:NSDataWritingAtomic error:nil] &&
+                   [seenData writeToFile:seenPath options:NSDataWritingAtomic error:nil];
+        } error:error]) return NO;
+        _db[wxid] = updated;
+        self.cloudSeenIDs = seen;
+        self.dirty = NO;
+        if (missing.count) {
+            [self ledgerChanged_unlocked];
+            [self publishLedgerChange_unlocked];
+            [self appendOpLog_unlocked:@"接回客户历史" detail:[NSString stringWithFormat:@"已补齐 %lu 条流水", (unsigned long)missing.count]];
+        }
+        if (added) *added = missing.count;
+        if (error) *error = nil;
+        return YES;
+    } @finally {
+        [_lock unlock];
+    }
 }
 
 - (void)setQueryAllowed:(BOOL)allowed forWxid:(NSString *)wxid {
@@ -2500,6 +2637,12 @@ static BOOL WXOrderWriteMayContinue(NSInteger step) {
     if (!orders) { [_lock unlock]; return NO; }
     for (NSDictionary *order in [orders[@"orders"] allValues]) {
         if ([order[@"wxid"] isEqual:wxid]) { [_lock unlock]; return NO; }
+    }
+    NSDictionary *pending = [self pendingTransactionSyncOperations];
+    if (!pending) { [_lock unlock]; return NO; }
+    for (NSDictionary *operation in pending.allValues) {
+        if ([operation[@"wxid"] isEqual:wxid] || [operation[@"source_wxid"] isEqual:wxid] ||
+            [operation[@"target_wxid"] isEqual:wxid]) { [_lock unlock]; return NO; }
     }
     if (!_db[wxid] || ![self backup_unlocked]) { [_lock unlock]; return NO; }
     NSMutableDictionary *database = [_db mutableCopy];
@@ -3866,13 +4009,19 @@ static NSString *WXWeeklyMaskedName(NSString *name) {
                         NSDictionary *onDisk = [NSDictionary dictionaryWithContentsOfFile:stagingPath];
                         return [onDisk isEqual:@{@"files":files, @"prefs":prefValues}] && [self applyFileSnapshot:onDisk];
                     } error:&failure];
-                if (parsed[@"settingsData"]) [settings load];
+                if (parsed[@"settingsData"]) {
+                    if (saved) [settings loadImportedSettings];
+                    else [settings load];
+                }
                 transactionError = failure;
                 return saved;
             }];
             if (!committed && error) *error = transactionError ?: WXStoreError(@"无法安全暂存备份数据，未执行恢复。");
             [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
-            if (committed && repurchase) [WXRepCommon invalidateCaches];
+            if (committed && repurchase) {
+                [WXRepCommon invalidateCaches];
+                [WXRepCommon readOwnStore]; // Refresh the recovery copy after the transaction commits.
+            }
         }
     }
     if (committed) {

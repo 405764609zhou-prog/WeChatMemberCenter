@@ -96,6 +96,8 @@
 
 #pragma mark - 操作
 - (void)load;
+/// 仅在全量导入成功后使用，防止旧机等级副本覆盖导入值。
+- (void)loadImportedSettings;
 - (BOOL)save;
 - (BOOL)saveMemberLevels:(NSArray<NSDictionary *> *)levels;
 @property (nonatomic, assign) NSInteger referralPointsPerPerson;

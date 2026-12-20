@@ -1605,6 +1605,46 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
 
 #pragma mark - 双向拉取（Pull）与完整双向同步
 
+// Run on the sync queue after the incremental cursor has committed. Each
+// account is validated and saved independently so a conflict cannot block others.
+- (void)recoverHistoryForCustomers:(NSArray<NSString *> *)customers offset:(NSUInteger)offset
+                            scope:(NSString *)scope repKey:(NSString *)repKey
+                            added:(NSUInteger)added failure:(NSError *)failure
+                       completion:(void (^)(NSUInteger, NSError *))completion {
+    if (offset >= customers.count) { completion(added, failure); return; }
+    NSArray *batch = [customers subarrayWithRange:NSMakeRange(offset, MIN(10, customers.count - offset))];
+    [self postToPath:@"/sync/customer-history" body:@{@"wxids":batch} attempt:0 completion:^(NSDictionary *reply, NSError *err) {
+        dispatch_async(self.queue, ^{
+            NSArray *histories = reply[@"histories"];
+            NSArray *unavailable = reply[@"unavailable"];
+            if (err || ![histories isKindOfClass:NSArray.class] || ![unavailable isKindOfClass:NSArray.class] ||
+                ![[self repKey] isEqual:repKey] || ![[self pullCursorScopeKeyWithRepKey:@"cloud"] isEqual:scope]) {
+                completion(added, err ?: [self errorWithCode:9 message:@"历史流水来源或格式已变化，未接回。"]);
+                return;
+            }
+            NSError *problem = failure;
+            if (unavailable.count) problem = [self errorWithCode:9 message:@"部分客户流水超过 500 笔或合计不符，未自动接回，请核对账本。"];
+            NSUInteger count = added;
+            NSMutableSet *remaining = [NSMutableSet setWithArray:batch];
+            for (NSDictionary *history in histories) {
+                NSString *wxid = [history isKindOfClass:NSDictionary.class] ? history[@"wxid"] : nil;
+                if (![wxid isKindOfClass:NSString.class] || ![remaining containsObject:wxid]) {
+                    completion(count, [self errorWithCode:9 message:@"历史流水与请求客户不匹配。"]);
+                    return;
+                }
+                [remaining removeObject:wxid];
+                NSUInteger restored = 0;
+                NSError *conflict = nil;
+                if (![WXPointsStore.sharedStore restoreCustomerHistory:history scope:scope added:&restored error:&conflict])
+                    problem = conflict ?: [self errorWithCode:9 message:@"未能安全接回历史流水。"];
+                count += restored;
+            }
+            [self recoverHistoryForCustomers:customers offset:offset + batch.count scope:scope repKey:repKey
+                added:count failure:problem completion:completion];
+        });
+    }];
+}
+
 - (void)pullCloudEventsWithCompletion:(void (^)(NSDictionary *, NSError *))completion {
     void (^notifyWaiters)(NSDictionary *, NSError *) = ^(NSDictionary *result, NSError *error) {
         dispatch_async(self.queue, ^{
@@ -1701,13 +1741,19 @@ static NSString *WXEventTupleKey(NSString *recordID, NSString *kind) {
                         pullPage();
                     } else {
                         pullPage = nil;
-                        if (totalApplied > 0) {
-                            dispatch_async(dispatch_get_main_queue(), ^{
-                                [[NSNotificationCenter defaultCenter] postNotificationName:WXSyncDidCompletePullNotification
-                                    object:nil userInfo:@{ @"applied": @(totalApplied) }];
+                        NSArray *customers = [result[@"customer_history"] isEqual:@YES]
+                            ? [WXPointsStore.sharedStore customersNeedingHistory] : @[];
+                        [strongSelf recoverHistoryForCustomers:customers offset:0 scope:scopeKey repKey:repKey
+                            added:0 failure:nil completion:^(NSUInteger recovered, NSError *historyError) {
+                            NSUInteger count = totalApplied + recovered;
+                            if (count) dispatch_async(dispatch_get_main_queue(), ^{
+                                if (recovered) [NSNotificationCenter.defaultCenter postNotificationName:WXPointsDidPullCloudNotification
+                                    object:nil userInfo:@{@"count":@(recovered)}];
+                                [NSNotificationCenter.defaultCenter postNotificationName:WXSyncDidCompletePullNotification
+                                    object:nil userInfo:@{@"applied":@(count)}];
                             });
-                        }
-                        notifyWaiters(@{ @"applied": @(totalApplied), @"fetched": @(totalFetched), @"since_id": @(cursor) }, nil);
+                            notifyWaiters(@{@"applied":@(count), @"fetched":@(totalFetched), @"since_id":@(cursor)}, historyError);
+                        }];
                     }
                 });
             }];

@@ -4,6 +4,7 @@
 //
 
 #import "WXSettings.h"
+#import "../WXLocalRecovery.h"
 #import "WXFreightStore.h"
 #import "WXSyncService.h"
 #import "WXOrderStore.h"
@@ -21,6 +22,7 @@ static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLe
 
 @interface WXSettings ()
 @property (nonatomic, strong) NSRecursiveLock *lock;
+@property (nonatomic) BOOL settingsReadBlocked;
 @end
 
 @implementation WXSettings
@@ -39,8 +41,16 @@ static NSString * const WXMemberLevelsBackupKey = @"WXMemberCenter.savedMemberLe
     if (self = [super init]) {
         _lock = [NSRecursiveLock new];
         [self load];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(retryProtectedSettings:)
+            name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
     }
     return self;
+}
+
+- (void)retryProtectedSettings:(NSNotification *)notification {
+    [self.lock lock];
+    if (self.settingsReadBlocked) [self load];
+    [self.lock unlock];
 }
 
 #pragma mark - 默认配置
@@ -145,9 +155,42 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 }
 
 - (void)load {
+    [self loadUsingRecovery:YES];
+}
+
+- (void)loadImportedSettings {
+    [self loadUsingRecovery:NO];
+}
+
+- (void)loadUsingRecovery:(BOOL)useRecovery {
     [self.lock lock];
     NSDictionary *defs = [self defaults];
-    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:[self settingsPath]];
+    NSString *path = [self settingsPath];
+    BOOL blocked = NO;
+    NSDictionary *d = WXReadLocalDictionary(path, &blocked);
+    BOOL recovered = NO;
+    if (useRecovery && !WXMemberRecoveryBlocked()) {
+        BOOL copyBlocked = NO;
+        NSDictionary *copy = WXReadLocalDictionary(WXRecoveryCopyPath(path), &copyBlocked);
+        if (d.count) {
+            // A partial settings rewrite can leave the rest of the file intact.
+            NSMutableDictionary *patched = [d mutableCopy];
+            for (NSString *key in @[@"levels", @"memberLinkTemplate", @"memberNoticeTemplates",
+                                    @"noticeTemplate", @"noticeBlocks", @"customBlocks", @"noticeFieldTitles"]) {
+                if (!d[key] && copy[key]) {
+                    patched[key] = copy[key];
+                    recovered = YES;
+                }
+            }
+            d = patched;
+        } else if (copy.count && (!blocked || [NSData dataWithContentsOfFile:path])) {
+            d = copy;
+            recovered = YES;
+            blocked = NO;
+        } else if (copyBlocked) blocked = YES;
+    }
+    self.settingsReadBlocked = blocked;
+    if (blocked && self.prefix.length) { [self.lock unlock]; return; }
     BOOL hadSavedConfig = [d isKindOfClass:[NSDictionary class]] && d.count > 0;
     if (![d isKindOfClass:[NSDictionary class]]) d = @{};
 
@@ -246,6 +289,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     self.upgradeBenefitTemplate  = d[@"upgradeBenefitTemplate"]  ?: defs[@"upgradeBenefitTemplate"];
 
     NSUserDefaults *localDefaults = NSUserDefaults.standardUserDefaults;
+    if (!useRecovery && !blocked) [localDefaults removeObjectForKey:WXMemberLevelsBackupKey];
     NSArray *levelsBackup = [self validatedLevels:[localDefaults arrayForKey:WXMemberLevelsBackupKey]];
     NSArray *defaultLevels = [self normalizedLevels:defs[@"levels"]];
     NSArray *savedLevels = [self validatedLevels:d[@"levels"]];
@@ -273,7 +317,10 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 
     // 一次性迁移（旧模板替换等）
     BOOL migrated = [self migrateIfNeeded];
-    if (migrated || restoredLevels) [self save];
+    if (!blocked && !WXMemberRecoveryBlocked()) {
+        if (migrated || restoredLevels || recovered) [self save];
+        else if (hadSavedConfig) WXWriteRecoveryCopy(path, d);
+    }
     [self.lock unlock];
 }
 
@@ -282,26 +329,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
 - (BOOL)migrateIfNeeded {
     NSInteger v = self.schemaVersion;
     BOOL changed = NO;
-    // v0.3 及更早：通知模板是旧版（"🎉 感谢惠顾" 那套），替换为 v0.4 定稿模板。
-    // 判断依据：模板里若含旧特征串且不含新版占位符 {本次米数}，视为旧模板。
-    if (v < 2) {
-        NSString *oldA = self.noticeTemplate ?: @"";
-        NSString *oldS = self.subNoticeTemplate ?: @"";
-        BOOL looksOld = ([oldA rangeOfString:@"感谢惠顾"].location != NSNotFound ||
-                         [oldA rangeOfString:@"🎉 感谢"].location != NSNotFound) &&
-                        [oldA rangeOfString:@"{本次米数}"].location == NSNotFound;
-        if (looksOld || oldA.length == 0) {
-            self.noticeTemplate = kWXDefaultNoticeTemplate;
-            changed = YES;
-            NSLog(@"[WeChatPoints] migrated old notice template -> v0.4 default");
-        }
-        if ([oldS rangeOfString:@"{本次米数}"].location == NSNotFound && oldS.length > 0) {
-            self.subNoticeTemplate = kWXDefaultSubNoticeTemplate;
-            changed = YES;
-        }
-        self.schemaVersion = 2;
-        changed = YES;
-    }
+    // Existing non-empty text may be custom even when it resembles a legacy template.
     // v0.6：初始化文案块与板块顺序；把旧用户切到可排序的分块模式。
     if (v < 3) {
         if (self.noticeBlocks.count == 0) {
@@ -363,62 +391,10 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         changed = YES;
         NSLog(@"[WeChatPoints] migrated to schema 5: upgrade text templates");
     }
-    if (self.schemaVersion < 6) {
-        // v0.20.1：迁移到老板定稿的 5 段清爽下单文案与排名/推荐独立控制
-        self.noticeTemplate = kWXDefaultNoticeTemplate;
-        self.subNoticeTemplate = kWXDefaultSubNoticeTemplate;
-        self.noticeBlocks = kWXDefaultNoticeBlocks;
-        self.subNoticeBlocks = kWXDefaultSubNoticeBlocks;
-        self.upgradeReminderTemplate = kWXDefaultUpgradeReminderTemplate;
-        self.noticeRankTitle = kWXDefaultNoticeRankTitle;
-        self.showRankInNotice = YES;
-        self.showReferralCountInNotice = YES;
-        self.alwaysShowShippingBanner = YES;
-        if (self.autoSyncIntervalMinutes <= 0) self.autoSyncIntervalMinutes = 5;
-        if (self.autoResyncIntervalHours <= 0) self.autoResyncIntervalHours = 24;
-        self.schemaVersion = 6;
+    // Missing fields already have defaults. Preserve explicit switches and custom text.
+    if (self.schemaVersion < kWXSettingsSchemaVersion) {
+        self.schemaVersion = kWXSettingsSchemaVersion;
         changed = YES;
-        NSLog(@"[WeChatPoints] migrated to schema 6: 5-paragraph boss notice template & auto-sync defaults");
-    }
-    if (self.schemaVersion < 7) {
-        // v0.20.2：去掉客户通知首行称呼外侧的［ ］方括号
-        NSString *(^stripBrackets)(NSString *) = ^NSString *(NSString *s) {
-            if (![s isKindOfClass:[NSString class]] || !s.length) return s;
-            NSString *r = [s stringByReplacingOccurrencesOfString:@"［{客户名}］" withString:@"{客户名}"];
-            r = [r stringByReplacingOccurrencesOfString:@"［{称呼}］" withString:@"{称呼}"];
-            return r;
-        };
-        self.noticeTemplate = stripBrackets(self.noticeTemplate);
-        self.subNoticeTemplate = stripBrackets(self.subNoticeTemplate);
-        NSArray *(^stripBlocks)(NSArray *) = ^NSArray *(NSArray *arr) {
-            if (![arr isKindOfClass:[NSArray class]]) return arr;
-            NSMutableArray *out = [NSMutableArray arrayWithCapacity:arr.count];
-            for (id item in arr) {
-                if ([item isKindOfClass:[NSDictionary class]] && [item[@"text"] isKindOfClass:[NSString class]]) {
-                    NSMutableDictionary *m = [item mutableCopy];
-                    m[@"text"] = stripBrackets(m[@"text"]);
-                    [out addObject:m];
-                } else {
-                    [out addObject:item];
-                }
-            }
-            return out;
-        };
-        self.noticeBlocks = stripBlocks(self.noticeBlocks);
-        self.subNoticeBlocks = stripBlocks(self.subNoticeBlocks);
-        self.schemaVersion = 7;
-        changed = YES;
-        NSLog(@"[WeChatPoints] migrated to schema 7: stripped fullwidth brackets around salutation");
-    }
-    if (self.schemaVersion < 8) {
-        // v0.21.4 R3：客户通知里的排名、推荐、运费补贴、截止日期统一默认关闭（之后手动开启会持久保存）
-        self.showRankInNotice = NO;
-        self.showReferralCountInNotice = NO;
-        self.showFreightBalanceInNotice = NO;
-        self.showFreightExpiryInNotice = NO;
-        self.schemaVersion = 8;
-        changed = YES;
-        NSLog(@"[WeChatPoints] migrated to schema 8: default off rank/referral/freight/expiry in notice");
     }
     return changed;
 }
@@ -520,6 +496,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
     if (WXMemberRecoveryBlocked()) return NO;
     [self.lock lock];
     NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    if (self.settingsReadBlocked) { [self.lock unlock]; return NO; }
     NSString *safePrefix = [self.prefix stringByTrimmingCharactersInSet:ws];
     NSString *safeAlias = [self.aliasCommand stringByTrimmingCharactersInSet:ws];
     NSString *safeSettings = [self.settingsCommand stringByTrimmingCharactersInSet:ws];
@@ -584,7 +561,12 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         @"upgradeReminderTemplate": self.upgradeReminderTemplate ?: kWXDefaultUpgradeReminderTemplate,
         @"upgradeBenefitTemplate":  self.upgradeBenefitTemplate  ?: kWXDefaultUpgradeBenefitTemplate
     };
-    BOOL ok = [d writeToFile:[self settingsPath] atomically:YES];
+    // Keep fields added by a later plugin when the user temporarily rolls back.
+    NSMutableDictionary *values = [[NSDictionary dictionaryWithContentsOfFile:[self settingsPath]] mutableCopy]
+        ?: [NSMutableDictionary dictionary];
+    [values addEntriesFromDictionary:d];
+    BOOL ok = [values writeToFile:[self settingsPath] atomically:YES];
+    if (ok) WXWriteRecoveryCopy([self settingsPath], values);
     [self.lock unlock];
     return ok;
 }
@@ -654,7 +636,7 @@ static NSInteger WXIntegerValue(id v, NSInteger def) {
         @"会员等级：{等级}\n享受福利：{等级福利}\n{升级提醒}\n会员商城：{专属短链}\n\n"
         @"{排名行}\n伙伴推荐：{累计推荐人数} 人 [握手]\n"
         @"运费补贴：{运费补贴余额} 元\n有效期限：{运费有效期限}\n\n"
-        @"感谢支持，有事随时喊我~";
+        @"{自定义内容}\n感谢支持，有事随时喊我~";
 }
 
 static NSString *WXNoticeExpiryDay(NSDate *exclusiveEnd) {
@@ -859,6 +841,7 @@ static NSString *WXReplaceNoticeTokens(NSString *text, NSDictionary<NSString *, 
 - (void)resetDefaults {
     [self.lock lock];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:WXMemberLevelsBackupKey];
+    [[NSFileManager defaultManager] removeItemAtPath:WXRecoveryCopyPath([self settingsPath]) error:nil];
     [[NSFileManager defaultManager] removeItemAtPath:[self settingsPath] error:nil];
     [self load];
     [self save];
@@ -1433,8 +1416,11 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
 
 // 回调和超时均在主线程竞争同一个出口，迟到的短链仅缓存，不再回填。
 - (void)prepareNoticeLinkForCustomer:(NSString *)customer enabled:(BOOL)enabled completion:(void (^)(void))completion {
-    if (!enabled || self.testMode || !self.showMemberLinkInNotice || !customer.length ||
-        [WXPointsStore.sharedStore memberShortLinkForWxid:customer].length || !WXSyncService.sharedService.hasRepKey) {
+    BOOL configured = !self.testMode && customer.length && WXSyncService.sharedService.hasRepKey;
+    BOOL history = configured && [[WXPointsStore.sharedStore customersNeedingHistory] containsObject:customer];
+    BOOL linkNeeded = configured && enabled && self.showMemberLinkInNotice &&
+        ![WXPointsStore.sharedStore memberShortLinkForWxid:customer].length;
+    if (!history && !linkNeeded) {
         completion();
         return;
     }
@@ -1444,10 +1430,24 @@ static NSString *WXCustomBlocksText(NSArray<NSDictionary *> *blocks, BOOL spacin
         pending = nil;
         if (callback) callback();
     };
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), finish);
-    [WXSyncService.sharedService fetchMemberLinkForWxid:customer completion:^(NSString *link, NSError *error) {
-        finish();
-    }];
+    dispatch_group_t work = dispatch_group_create();
+    if (history) {
+        dispatch_group_enter(work);
+        // Enqueue behind the local order's main-thread outbox handoff.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [WXSyncService.sharedService bidirectionalSyncWithCompletion:^(NSDictionary *result, NSError *error) {
+                dispatch_group_leave(work);
+            }];
+        });
+    }
+    if (linkNeeded) {
+        dispatch_group_enter(work);
+        [WXSyncService.sharedService fetchMemberLinkForWxid:customer completion:^(NSString *link, NSError *error) {
+            dispatch_group_leave(work);
+        }];
+    }
+    dispatch_group_notify(work, dispatch_get_main_queue(), finish);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (history ? 3 : 1) * NSEC_PER_SEC), dispatch_get_main_queue(), finish);
 }
 
 @end

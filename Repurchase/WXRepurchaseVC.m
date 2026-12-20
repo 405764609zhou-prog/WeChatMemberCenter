@@ -535,7 +535,9 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
     _avatarL.textColor = col;
     _avatarL.backgroundColor = [col colorWithAlphaComponent:0.12];
     _nameL.text = displayName;
-    NSString *state = [WXRepCommon stateTitle:c.state];
+    BOOL handled = [WXRepCommon isFollowedToday:c.wxid];
+    if (handled) col = WXUIAccent();
+    NSString *state = handled ? @"今日已跟进" : [WXRepCommon stateTitle:c.state];
     _stateL.text = state;
     _stateL.textColor = col;
     _stateL.backgroundColor = [col colorWithAlphaComponent:0.13];
@@ -578,7 +580,7 @@ static NSString *WXRepBuildWebPrompt(WXRepCustomer *c, NSString *extra) {
         _tagsL.hidden = YES;
     }
 
-    _actionL.text = WXRepQueueAction(c.state);
+    _actionL.text = handled ? @"" : WXRepQueueAction(c.state);
     _actionL.hidden = _actionL.text.length == 0;
 }
 @end
