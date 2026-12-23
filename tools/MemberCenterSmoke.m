@@ -146,10 +146,15 @@
 
 @interface MemberCenterSmoke : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
+@property (nonatomic) BOOL didStartSmoke;
 @property (nonatomic, strong) NSMutableArray<NSString *> *failures;
 @property (nonatomic, strong) NSMutableString *progress;
 @property (nonatomic, copy) NSSet<NSString *> *previewNames;
 @property (nonatomic) NSTimeInterval startedAt;
+@end
+
+@interface MemberCenterSmokeSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow *window;
 @end
 
 @interface WXSettingsVC (MemberCenterSmokeDesign)
@@ -241,12 +246,30 @@ static UIView *ViewWithIdentifier(UIView *view, NSString *identifier) {
     self.startedAt = NSProcessInfo.processInfo.systemUptime;
     NSString *previews = NSProcessInfo.processInfo.environment[@"MEMBER_CENTER_SMOKE_PREVIEWS"];
     if (previews) self.previewNames = [NSSet setWithArray:[previews componentsSeparatedByString:@" "]];
+    return YES;
+}
+
+- (UISceneConfiguration *)application:(UIApplication *)application
+configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession
+                              options:(UISceneConnectionOptions *)options {
+    UISceneConfiguration *config = [[UISceneConfiguration alloc] initWithName:@"Default Configuration"
+                                                                 sessionRole:connectingSceneSession.role];
+    config.delegateClass = [MemberCenterSmokeSceneDelegate class];
+    return config;
+}
+
+- (void)attachToWindowScene:(UIWindowScene *)windowScene {
+    if (self.window) return;
     [self recordStage:@"Create the workbench window"];
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[WXMemberWorkbenchVC new]];
     [self.window makeKeyAndVisible];
+}
+
+- (void)startSmokeIfNeeded {
+    if (self.didStartSmoke) return;
+    self.didStartSmoke = YES;
     dispatch_async(dispatch_get_main_queue(), ^{ [self exerciseMemberCenter]; });
-    return YES;
 }
 
 - (void)check:(BOOL)ok message:(NSString *)message {
@@ -3622,6 +3645,27 @@ static CGFloat WXSmokeRelativeLuminance(UIColor *color, UITraitCollection *trait
     cfg.memberLinkTemplate = prevLinkTpl;
     [cfg save];
 }
+@end
+
+@implementation MemberCenterSmokeSceneDelegate
+
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
+    if (![scene isKindOfClass:[UIWindowScene class]]) return;
+    MemberCenterSmoke *smoke = (MemberCenterSmoke *)UIApplication.sharedApplication.delegate;
+    [smoke attachToWindowScene:(UIWindowScene *)scene];
+    self.window = smoke.window;
+}
+
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    if (![scene isKindOfClass:[UIWindowScene class]]) return;
+    MemberCenterSmoke *smoke = (MemberCenterSmoke *)UIApplication.sharedApplication.delegate;
+    if (!smoke.window) {
+        [smoke attachToWindowScene:(UIWindowScene *)scene];
+        self.window = smoke.window;
+    }
+    [smoke startSmokeIfNeeded];
+}
+
 @end
 
 int main(int argc, char *argv[]) {
